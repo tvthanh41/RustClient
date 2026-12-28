@@ -51,7 +51,7 @@ use crate::widgets::clipboard::ClipboardSink;
 use crate::widgets::edit::{EditInteraction, FixedMetrics, TextMetrics};
 use crate::widgets::page_set::PageSetModel;
 use crate::widgets::registry::{behavior_for, Behavior};
-use crate::widgets::rich_text::{link_target_script, rich_text_spec};
+use crate::widgets::rich_text::{link_target_script, link_tooltip_text, rich_text_spec};
 use crate::widgets::scroll::{thumb_button, ScrollInteraction};
 use crate::widgets::text::text_spec;
 use crate::widgets::tooltip::{measure_tooltip_size, place_tooltip, tip_text, TooltipManager};
@@ -133,9 +133,16 @@ pub struct OpenScreen {
     pub(crate) page_sets: Vec<PageSetBinding>,
     /// Caret có hiện ở lượt `tick` trước (để phát hiện đảo pha).
     caret_visible: bool,
+    hovered_rich_link: Option<(WidgetId, RectI, jx2_text::LinkTarget)>,
 }
 
 impl OpenScreen {
+    pub fn hovered_rich_link(&self) -> Option<(WidgetId, RectI, &jx2_text::LinkTarget)> {
+        self.hovered_rich_link
+            .as_ref()
+            .map(|(id, rect, target)| (*id, *rect, target))
+    }
+
     /// Bindings cuộn của màn hình này.
     pub fn scrolls(&self) -> &ScrollInteraction {
         &self.scrolls
@@ -788,6 +795,7 @@ impl DawnUiShell {
         screen.scrolls = scrolls;
         screen.page_sets = collect_page_sets(&screen.tree);
         screen.caret_visible = false;
+        screen.hovered_rich_link = None;
         screen.sync_page_sets();
         self.sync_screen_scrolls(index, false);
         self.tree_revision += 1;
@@ -848,6 +856,7 @@ impl DawnUiShell {
             scrolls,
             page_sets,
             caret_visible: false,
+            hovered_rich_link: None,
         };
         open.sync_page_sets();
         let index = match layer {
@@ -961,6 +970,7 @@ impl DawnUiShell {
                     result.actions.push(action);
                 }
                 screen.caret_visible = false;
+                screen.hovered_rich_link = None;
             }
             self.tooltips.hide();
             self.tooltip_visible = false;
@@ -1031,6 +1041,7 @@ impl DawnUiShell {
                     if screen.buttons.clear_hover(&mut screen.tree) {
                         result.redraw = true;
                     }
+                    result.redraw |= screen.hovered_rich_link.take().is_some();
                 }
             } else {
                 // 1. Cây: capture/bubble + kéo cửa sổ `Moveable=1`.
@@ -1164,6 +1175,7 @@ impl DawnUiShell {
                     if clear_popup_menu_hover(screen) {
                         result.redraw = true;
                     }
+                    result.redraw |= screen.hovered_rich_link.take().is_some();
                 }
             }
         } else if matches!(event, UiEvent::MouseMove { .. }) {
@@ -1178,6 +1190,7 @@ impl DawnUiShell {
                 if clear_popup_menu_hover(screen) {
                     result.redraw = true;
                 }
+                result.redraw |= screen.hovered_rich_link.take().is_some();
             }
             let hid = self.tooltips.update(None, now_ms);
             result.redraw |= hid;
@@ -1350,7 +1363,15 @@ impl DawnUiShell {
                         .and_then(|resolver| resolver(screen, widget_id, ctx))
                         .filter(|text| !text.trim().is_empty())
                         .map(std::sync::Arc::<str>::from)
-                        .or_else(|| tip_text(widget));
+                        .or_else(|| tip_text(widget))
+                        .or_else(|| {
+                            screen
+                                .hovered_rich_link()
+                                .filter(|(id, _, _)| *id == widget_id)
+                                .map(|(_, _, target)| {
+                                    std::sync::Arc::<str>::from(link_tooltip_text(target))
+                                })
+                        });
                     if let Some(tip) = tip {
                         // Đo bằng **đúng** `metrics` như doc comment của hàm này cam kết,
                         // và bóc thẻ rich-text trước khi đo (B6).
@@ -1511,6 +1532,9 @@ impl DawnUiShell {
             return CursorKind::Arrow;
         };
         let screen = &self.screens[index];
+        if screen.hovered_rich_link.is_some() {
+            return CursorKind::Hand;
+        }
         let dragging = screen.tree.is_dragging() || screen.scrolls.is_dragging();
         cursor::cursor_for(&screen.tree, point, dragging)
     }
@@ -1815,6 +1839,23 @@ fn handle_widget_models(
     dims: Option<&std::cell::RefCell<Box<dyn SpriteDimensions>>>,
     result: &mut ShellResult,
 ) {
+    if matches!(event, UiEvent::MouseMove { .. }) {
+        let next = hit_test_tree(&screen.tree, pos, dims).and_then(|id| {
+            let widget = screen.tree.widget(id)?;
+            if behavior_for(&widget.class) != Behavior::RichText {
+                return None;
+            }
+            let rich = rich_text_spec(widget)?;
+            let style = text_spec(widget)?;
+            rich.link_hit_at(widget.absolute, &style, metrics, None, pos)
+                .map(|(rect, target)| (id, rect, target.clone()))
+        });
+        if screen.hovered_rich_link != next {
+            screen.hovered_rich_link = next;
+            result.redraw = true;
+        }
+        return;
+    }
     if let UiEvent::MouseDown {
         button: MouseButton::Left,
         ..
@@ -1885,8 +1926,8 @@ fn handle_widget_models(
             if behavior_for(&class) == Behavior::RichText {
                 if let Some(widget) = screen.tree.widget(hit) {
                     if let (Some(rich), Some(style)) = (rich_text_spec(widget), text_spec(widget)) {
-                        if let Some(target) =
-                            rich.link_at(bounds, style.font, style.row_space, metrics, pos)
+                        if let Some((_, target)) =
+                            rich.link_hit_at(bounds, &style, metrics, None, pos)
                         {
                             result
                                 .actions
@@ -1919,7 +1960,7 @@ fn tooltip_context(screen: &OpenScreen, widget_id: WidgetId, cursor: PointI) -> 
     }
 }
 
-/// Widget under cursor with either a dynamic tooltip or non-empty `$Tip` property.
+/// Widget under the cursor with a dynamic, static, or rich link tooltip.
 fn tip_target(
     screen: &OpenScreen,
     point: Option<PointI>,
@@ -1947,7 +1988,9 @@ fn tip_target(
             .map(|widget| tip_text(widget).is_some())
             .unwrap_or(false)
     };
-    hit_test_tree(&screen.tree, point, dims).filter(has_tip)
+    hit_test_tree(&screen.tree, point, dims)
+        .filter(has_tip)
+        .or_else(|| screen.hovered_rich_link().map(|(id, _, _)| id))
 }
 
 /// Sự kiện có phải `Esc` vừa nhấn xuống không.

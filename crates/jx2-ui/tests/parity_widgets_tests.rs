@@ -481,10 +481,7 @@ fn rich_text_interactive_tags_emit_script_on_click() {
         },
         0,
     );
-    assert_eq!(
-        res.scripts,
-        vec![r#"ActionPoint("Zhao","talk")"#.to_string()]
-    );
+    assert_eq!(res.scripts, vec!["ActionPoint('Zhao,talk')".to_string()]);
 }
 
 #[test]
