@@ -32,6 +32,7 @@ use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const LEGACY_HELPER_HASH: u32 = 0xba19_49a7;
 const VIEWPORT: (u32, u32) = (800, 600);
 
 fn open_real_paks() -> Vec<PakArchive> {
@@ -83,6 +84,7 @@ fn build_real_host() -> ScreenHost {
 
     let mut docs = world_item_layouts();
     docs.push(legacy_f3);
+    docs.push(load_pak_layout(&paks, LEGACY_HELPER_HASH));
     docs.push(prepare_legacy_f4_layout(&load_pak_layout(
         &paks,
         LEGACY_F4_INVENTORY_HASH,
@@ -348,7 +350,10 @@ fn f3_and_f4_btn_help_widgets_are_enabled_and_open_help_panel() {
     // Click F4 BtnHelp through ScreenHost::handle_input and assert HelpUiState opens.
     click_widget(&mut host, LEGACY_F4_INVENTORY_HASH, "BtnHelp", &mut now_ms);
     assert!(
-        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731),
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_HELPER_HASH),
         "clicking F4 BtnHelp must open the help panel"
     );
 }

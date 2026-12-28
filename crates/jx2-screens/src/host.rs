@@ -15923,6 +15923,11 @@ mod tests {
         );
         let mut docs = world_item_layouts();
         docs.push(opt_doc);
+        let help_archives: Vec<PakArchive> = ["update_c.pak", "ui.pak"]
+            .into_iter()
+            .map(|name| PakArchive::open(data_dir.join(name)).expect("help archive"))
+            .collect();
+        ParityHostStates::load_layouts(&help_archives, &mut docs);
         let shell = DawnUiShell::new(
             LayoutLoader::from_docs(docs),
             (800, 600),
@@ -15994,7 +15999,8 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| s.hash == help::HELP_PANEL_HASH));
+            .any(|s| s.hash == help::LEGACY_HELPER_HASH));
+        assert_eq!(host.shell.close_top(), Some(help::LEGACY_HELPER_HASH));
         let _ = click(&mut host, "BtnPopMenu", 100);
         assert!(host.options.is_resolution_dropdown_open());
         let drop_res = host.handle_input(

@@ -123,3 +123,11 @@ Audited against `z_unpacked.exe` RTTI (`.\?AVKUi*@@`) and all `15` shipped PAKs.
 
 **Census notes:** `KUiCharm*` (4 classes) map to `R-11`; `KUiYunBiao` and `KUiLargeMsg` map to `R-13`; `KUiCdkeyActivity` (`0x7cb7_808d`, `\ui\第三版\cdkey.ini`, `vt=0x008902d8`) is consumed by `TASK-15-34`'s `help.rs` replacement; all other activity/system classes are scheduled under their domain owners (`R-11`, `R-13`, `R-15A/B`, `R-08A`, `R-14`, `R-10`) rather than duplicate `FEAT-15` overlay tasks.
 
+
+## 2026-12-28 TASK-15-34-03 Help test fixtures
+
+The disk-only help fixture returned `None` from `WorldSimulation::new` even with both UI archives installed. The tests now mount `update_c.pak` and `NPC_FIXTURE_ARCHIVE_PRECEDENCE` as in `options_stage2_wiring`. Keeping the early return would silently skip packet and widget assertions.
+
+A `git grep -inE '0x4A58_3731|0x5d92_10a2' -- crates` sweep identified two additional isolated loaders. The F4 and interactive bar click tests now register the shipped simple and detailed layouts respectively and assert the specific destination hash. Loading just those documents preserves the tests' isolated UI stacks. Entering a full world would introduce unrelated HUDs into their hit tests. Normalization is verified in `host::help` and production loading in `system_huds_parity_tests`.
+
+Only trusteeship has a status destination (`txtSomeInfo`) in these bindings. Retaining the old shared overlay messages would display a submitted activation code in trusteeship when switching panels. Keep `status_line` scoped to trusteeship, preserve CD-key packet behavior, and omit the old overlay feedback instead of inventing a CD-key status widget.

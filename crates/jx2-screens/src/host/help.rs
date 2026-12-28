@@ -3,73 +3,134 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_app::{GameSessionParityExt, ParityS2cEvent};
 use jx2_protocol::{C2sActCdkGetAward, C2sActiveCode};
 use jx2_ui::render::PakSpriteSource;
-use jx2_ui::widgets::TextMetrics;
-use jx2_ui::{parse_layout, DrawList, OpenScreen, PointI, UiAction, WidgetFlags};
+use jx2_ui::{
+    load_layout_from_pak, LayoutDoc, OpenScreen, RawValue, UiAction, WidgetFlags, WndClass,
+};
+use jx2_vfs::PakArchive;
 
-use crate::host::meridian::push_overlay_text;
+use crate::host::enhance::prepare_legacy_parity_doc;
 use crate::host::trade::set_text_prop;
 use crate::host::world_huds::SCRIPT_INTERACTIVE_HELP;
-use crate::host::{ParityModuleCtx, ParityScreenModule};
+use crate::host::{open_preferred_world_screen, ParityModuleCtx, ParityScreenModule};
 use crate::minimap::set_widget_button;
-use crate::role_select::prepend_panel_and_edit_backgrounds;
 use crate::script_bridge::OpenTarget;
 
-// TODO(FEAT-23-STAGE2): replace synthetic placeholder hashes with verified PAK INI hashes.
-pub const LEGACY_HELPER_HASH: u32 = 0x5d92_10a1;
-pub const LEGACY_HELPER2_HASH: u32 = 0x5d92_10a2;
-pub const LEGACY_TRUSTEESHIP_HASH: u32 = 0x6b21_4401;
-pub(crate) const HELP_PANEL_HASH: u32 = 0x4A58_3731;
+/// Legacy `KUiHelper` (`\ui\第三版\简单帮助界面.ini`, `update_c.pak` shadowing `ui.pak`, `vt=0x0088d74c`).
+pub const LEGACY_HELPER_HASH: u32 = 0xba19_49a7;
+/// Legacy `KUiHelper2` (`\ui\第三版\详细帮助界面.ini`, `ui.pak`, `vt=0x0089574c`).
+pub const LEGACY_HELPER2_HASH: u32 = 0xf8f5_17a8;
+/// Legacy `KUiTrusteeship` (`\ui\第三版\离线托管.ini`, `ui.pak`, `vt=0x00892e04`).
+pub const LEGACY_TRUSTEESHIP_HASH: u32 = 0x97e4_70c1;
+/// Legacy `KUiCdkeyActivity` (`\ui\第三版\cdkey.ini`, `update_c.pak` shadowing `ui.pak`, `vt=0x008902d8`).
+pub const LEGACY_CDKEY_ACTIVITY_HASH: u32 = 0x7cb7_808d;
 
 const SCRIPT_HELP_CLOSE: &str = "__jx2_help_close()";
 const SCRIPT_HELP_TAB_HELPER: &str = "__jx2_help_tab:helper";
+const SCRIPT_HELP_TAB_HELPER2: &str = "__jx2_help_tab:helper2";
 const SCRIPT_HELP_TAB_TRUSTEESHIP: &str = "__jx2_help_tab:trusteeship";
 const SCRIPT_HELP_TAB_CDKEY: &str = "__jx2_help_tab:cdkey";
-const SCRIPT_HELP_TOPIC_PREV: &str = "__jx2_help_topic_prev()";
-const SCRIPT_HELP_TOPIC_NEXT: &str = "__jx2_help_topic_next()";
 const SCRIPT_HELP_TRUSTEESHIP_TOGGLE: &str = "__jx2_help_trusteeship_toggle()";
 const SCRIPT_HELP_CDKEY_REDEEM: &str = "__jx2_help_cdkey_redeem()";
 const SCRIPT_HELP_CDK_AWARD: &str = "__jx2_help_cdk_award()";
 
-const HELP_TOPICS: [(&str, &str); 4] = [
-    (
-        "Điều khiển cơ bản",
-        "Chuột trái: Di chuyển / Tấn công | Chuột phải: Kỹ năng phụ | F1: Trợ giúp",
-    ),
-    (
-        "Giao diện nhân vật (F3 / F4 / F5)",
-        "F3: Thuộc tính | F4: Hành trang | F5: Võ công & Kỹ năng sống",
-    ),
-    (
-        "Ủy thác rời mạng (Trusteeship)",
-        "Chọn chế độ ủy thác và bật để tích lũy kinh nghiệm khi rời mạng.",
-    ),
-    (
-        "Nhập mã quà tặng (CD-Key)",
-        "Nhập mã kích hoạt sự kiện và nhấn Đổi quà để nhận thưởng.",
-    ),
-];
+fn prepare_helper_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_HELPER_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("Main") {
+            // Shipped `简单帮助界面.ini` marks `Main` untyped with `Hide=1`; unhide as splash image.
+            sec.class = WndClass::WndImage;
+            sec.explicit.insert("._WndType", RawValue::text("WndImage"));
+            sec.explicit.insert("Hide", RawValue::text("0"));
+        } else if sec.name.eq_ignore_ascii_case("Main_01") {
+            sec.class = WndClass::WndImage;
+            sec.explicit.insert("._WndType", RawValue::text("WndImage"));
+            sec.explicit.insert("Hide", RawValue::text("1"));
+        }
+    }
+    out
+}
 
-const HELP_PANEL_INI: &[u8] = b"\
-[Main]\n._WndType=WndWindow\nLeft=150\nTop=64\nWidth=500\nHeight=380\n\
-[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=280\nHeight=22\nFont=14\nColor=255,232,160\n$Text=HELP / TRUSTEESHIP / CD-KEY\n\
-[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=432\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
-[BtnHelper]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=40\nWidth=110\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Helper (F1)\n\
-[BtnTrusteeship]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=134\nTop=40\nWidth=120\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Trusteeship\n\
-[BtnCdKey]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=262\nTop=40\nWidth=110\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=CD-Key\n\
-[EditCdKey]\n._WndType=WndEdit\n._Parent=Main\nLeft=16\nTop=116\nWidth=316\nHeight=24\nFont=12\nColor=255,255,255\nMaxLen=31\n$Text=\n\
-[BtnCdkAward]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=340\nTop=116\nWidth=144\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Claim Award\n\
-[BtnTopicPrev]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=338\nWidth=88\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Prev Topic\n\
-[BtnTopicNext]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=112\nTop=338\nWidth=88\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Topic\n\
-[BtnTrusteeshipToggle]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=208\nTop=338\nWidth=136\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Toggle Trustee\n\
-[BtnRedeem]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=352\nTop=338\nWidth=132\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Redeem Code\n";
+fn prepare_helper2_layout(doc: &LayoutDoc) -> LayoutDoc {
+    // `prepare_legacy_parity_doc` anchors unlinked sections to first section (`ImgMain`).
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_HELPER2_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("TxtTitle") {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        } else if sec.name.eq_ignore_ascii_case("BtnClose") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_CLOSE));
+        }
+    }
+    out
+}
+
+fn prepare_trusteeship_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_TRUSTEESHIP_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("BtnHelp") || sec.name.eq_ignore_ascii_case("BtnClose") {
+            // Shipped `离线托管.ini` leaves `BtnHelp`/`BtnClose` untyped at `0x0`.
+            sec.class = WndClass::WndButton;
+            sec.explicit
+                .insert("._WndType", RawValue::text("WndButton"));
+            sec.explicit.insert("Width", RawValue::text("18"));
+            sec.explicit.insert("Height", RawValue::text("18"));
+            let script = if sec.name.eq_ignore_ascii_case("BtnHelp") {
+                SCRIPT_HELP_TAB_HELPER2
+            } else {
+                SCRIPT_HELP_CLOSE
+            };
+            sec.explicit.insert("Script", RawValue::text(script));
+        } else if sec.name.eq_ignore_ascii_case("WndTitle")
+            || sec.name.eq_ignore_ascii_case("ItemDesc")
+            || sec.name.eq_ignore_ascii_case("txtSomeInfo")
+            || sec.name.to_ascii_lowercase().starts_with("wnddescription")
+        {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        } else if sec.name.eq_ignore_ascii_case("BtnTrusteeship") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_TRUSTEESHIP_TOGGLE));
+        } else if sec.name.eq_ignore_ascii_case("BtnCancel") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_CLOSE));
+        }
+    }
+    out
+}
+
+fn prepare_cdkey_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_CDKEY_ACTIVITY_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("WndBeInvite") {
+            // Shipped `cdkey.ini` hides `WndBeInvite` (`Hide=1`); reveal so `[editinput]` is usable.
+            sec.explicit.insert("Hide", RawValue::text("0"));
+        } else if sec.name.eq_ignore_ascii_case("editinput") {
+            sec.explicit.insert("Height", RawValue::text("20"));
+        } else if sec.name.eq_ignore_ascii_case("closeBtn") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_CLOSE));
+        } else if sec.name.eq_ignore_ascii_case("BtnActive") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_CDKEY_REDEEM));
+        } else if sec.name.eq_ignore_ascii_case("btnactive0")
+            || sec.name.eq_ignore_ascii_case("btnactive1")
+        {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_HELP_CDK_AWARD));
+        }
+    }
+    out
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum HelpTab {
     #[default]
     Helper,
+    Helper2,
     Trusteeship,
     CdKey,
 }
@@ -77,15 +138,26 @@ pub(crate) enum HelpTab {
 impl HelpTab {
     fn from_raw_target(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "helper2" | "faq" | "equipguide" => Self::Helper2,
             "trusteeship" => Self::Trusteeship,
             "cdkey" | "activecode" => Self::CdKey,
             _ => Self::Helper,
         }
     }
 
+    fn screen_hash(self) -> u32 {
+        match self {
+            Self::Helper => LEGACY_HELPER_HASH,
+            Self::Helper2 => LEGACY_HELPER2_HASH,
+            Self::Trusteeship => LEGACY_TRUSTEESHIP_HASH,
+            Self::CdKey => LEGACY_CDKEY_ACTIVITY_HASH,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Helper => "KUiHelper / Hướng dẫn",
+            Self::Helper2 => "KUiHelper2 / Hướng dẫn chi tiết",
             Self::Trusteeship => "KUiTrusteeship / Ủy thác",
             Self::CdKey => "KUiCdkeyActivity / Mã quà",
         }
@@ -95,7 +167,6 @@ impl HelpTab {
 #[derive(Debug, Default)]
 pub(crate) struct HelpUiState {
     pub(crate) active_tab: HelpTab,
-    pub(crate) topic_index: usize,
     pub(crate) trusteeship_active: bool,
     pub(crate) cdkey_input: String,
     pub(crate) status_line: String,
@@ -104,13 +175,7 @@ pub(crate) struct HelpUiState {
 impl HelpUiState {
     pub(crate) fn apply_open_arg(&mut self, arg: &str) {
         let trimmed = arg.trim();
-        if let Ok(idx) = trimmed.parse::<usize>() {
-            if (1..=HELP_TOPICS.len()).contains(&idx) {
-                self.topic_index = idx - 1;
-                return;
-            }
-        }
-        if !trimmed.is_empty() {
+        if self.active_tab == HelpTab::Trusteeship && !trimmed.is_empty() {
             self.status_line = trimmed.to_owned();
         }
     }
@@ -118,7 +183,10 @@ impl HelpUiState {
     fn is_own_screen_hash(hash: u32) -> bool {
         matches!(
             hash,
-            HELP_PANEL_HASH | LEGACY_HELPER_HASH | LEGACY_HELPER2_HASH | LEGACY_TRUSTEESHIP_HASH
+            LEGACY_CDKEY_ACTIVITY_HASH
+                | LEGACY_HELPER_HASH
+                | LEGACY_HELPER2_HASH
+                | LEGACY_TRUSTEESHIP_HASH
         )
     }
 
@@ -136,50 +204,55 @@ impl HelpUiState {
 
     fn open_panel(&self, ctx: &mut ParityModuleCtx<'_>) {
         self.close_screens(ctx.shell);
-        let doc = parse_layout(HELP_PANEL_INI, HELP_PANEL_HASH);
-        ctx.shell.loader_mut().upsert(doc);
-        if ctx.shell.open(HELP_PANEL_HASH) {
-            if let Some(screen) = ctx
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == HELP_PANEL_HASH)
-            {
-                set_text_prop(screen, "WndTitle", self.active_tab.label());
-                set_widget_button(screen, "BtnClose", Some(SCRIPT_HELP_CLOSE));
-                set_widget_button(screen, "BtnHelper", Some(SCRIPT_HELP_TAB_HELPER));
-                set_widget_button(screen, "BtnTrusteeship", Some(SCRIPT_HELP_TAB_TRUSTEESHIP));
-                set_widget_button(screen, "BtnCdKey", Some(SCRIPT_HELP_TAB_CDKEY));
-                set_widget_button(screen, "BtnTopicPrev", Some(SCRIPT_HELP_TOPIC_PREV));
-                set_widget_button(screen, "BtnTopicNext", Some(SCRIPT_HELP_TOPIC_NEXT));
-                set_widget_button(
-                    screen,
-                    "BtnTrusteeshipToggle",
-                    Some(SCRIPT_HELP_TRUSTEESHIP_TOGGLE),
-                );
-                set_widget_button(screen, "BtnRedeem", Some(SCRIPT_HELP_CDKEY_REDEEM));
-                set_widget_button(screen, "BtnCdkAward", Some(SCRIPT_HELP_CDK_AWARD));
-
-                let show_cdkey = self.active_tab == HelpTab::CdKey;
-                if let Some(award_id) = screen.tree.find("BtnCdkAward") {
-                    if let Some(w) = screen.tree.widget_mut(award_id) {
-                        w.flags.set(WidgetFlags::HIDDEN, !show_cdkey);
-                        w.flags.set(WidgetFlags::INTERACTIVE, show_cdkey);
-                    }
+        let target = self.active_tab.screen_hash();
+        let Some(hash) = open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            target,
+            target,
+            false,
+        ) else {
+            return;
+        };
+        let Some(screen) = ctx.shell.screens_mut().iter_mut().find(|s| s.hash == hash) else {
+            return;
+        };
+        match hash {
+            LEGACY_HELPER2_HASH => set_text_prop(screen, "TxtTitle", self.active_tab.label()),
+            LEGACY_TRUSTEESHIP_HASH => set_text_prop(screen, "WndTitle", self.active_tab.label()),
+            LEGACY_CDKEY_ACTIVITY_HASH => {
+                if let Some(parent) = screen
+                    .tree
+                    .find("WndBeInvite")
+                    .and_then(|id| screen.tree.widget_mut(id))
+                {
+                    parent.flags.remove(WidgetFlags::HIDDEN);
                 }
-                if let Some(edit_id) = screen.tree.find("EditCdKey") {
-                    if let Some(w) = screen.tree.widget_mut(edit_id) {
-                        w.flags.set(WidgetFlags::HIDDEN, !show_cdkey);
-                        w.flags.set(WidgetFlags::INTERACTIVE, show_cdkey);
+                if let Some(edit_id) = screen.tree.find("editinput") {
+                    if let Some(edit) = screen.tree.widget_mut(edit_id) {
+                        edit.flags.remove(WidgetFlags::HIDDEN);
+                        edit.flags.insert(WidgetFlags::INTERACTIVE);
                     }
-                    if show_cdkey {
-                        screen.set_edit_text(edit_id, &self.cdkey_input);
-                        let _ = screen.focus_edit(edit_id, ctx.now_ms);
-                    } else {
-                        let _ = screen.blur_edit();
-                    }
+                    screen.set_edit_text(edit_id, &self.cdkey_input);
+                    let _ = screen.focus_edit(edit_id, ctx.now_ms);
                 }
             }
+            _ => {}
+        }
+        self.sync_status_widget(ctx.shell);
+    }
+
+    fn sync_status_widget(&self, shell: &mut jx2_ui::DawnUiShell) {
+        if self.status_line.is_empty() {
+            return;
+        }
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_TRUSTEESHIP_HASH)
+        {
+            set_text_prop(screen, "txtSomeInfo", &self.status_line);
         }
     }
 
@@ -188,9 +261,9 @@ impl HelpUiState {
             if let Some(screen) = shell
                 .screens()
                 .iter()
-                .find(|s| Self::is_own_screen_hash(s.hash))
+                .find(|s| s.hash == LEGACY_CDKEY_ACTIVITY_HASH)
             {
-                if let Some(edit_id) = screen.tree.find("EditCdKey") {
+                if let Some(edit_id) = screen.tree.find("editinput") {
                     self.cdkey_input = screen.edit_value(edit_id).trim().to_owned();
                 }
             }
@@ -205,8 +278,8 @@ fn parse_help_open_target(raw: &str) -> Option<&str> {
         .trim_matches(|c| matches!(c, '"' | '\'' | '[' | ']'))
         .trim();
     match trimmed.to_ascii_lowercase().as_str() {
-        "help" | "helper" | "faq" | "newplayer" | "trusteeship" | "cdkey" | "activecode"
-        | "equipguide" => Some(trimmed),
+        "help" | "helper" | "helper2" | "faq" | "newplayer" | "trusteeship" | "cdkey"
+        | "activecode" | "equipguide" => Some(trimmed),
         _ => None,
     }
 }
@@ -217,15 +290,48 @@ fn parse_open_script_target(script: &str) -> Option<&str> {
 }
 
 impl ParityScreenModule for HelpUiState {
+    fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
+        for (hash, prepare) in [
+            (
+                LEGACY_HELPER_HASH,
+                prepare_helper_layout as fn(&LayoutDoc) -> LayoutDoc,
+            ),
+            (LEGACY_HELPER2_HASH, prepare_helper2_layout),
+            (LEGACY_TRUSTEESHIP_HASH, prepare_trusteeship_layout),
+            (LEGACY_CDKEY_ACTIVITY_HASH, prepare_cdkey_layout),
+        ] {
+            if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
+                if let Ok(doc) = load_layout_from_pak(archive, hash) {
+                    docs.push(prepare(&doc));
+                }
+            }
+        }
+    }
+
     fn bind_widgets(
         &self,
         screen: &mut OpenScreen,
         _pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
+        let buttons: &[(&str, &str)] = match screen.hash {
+            LEGACY_HELPER2_HASH => &[("BtnClose", SCRIPT_HELP_CLOSE)],
+            LEGACY_TRUSTEESHIP_HASH => &[
+                ("BtnClose", SCRIPT_HELP_CLOSE),
+                ("BtnCancel", SCRIPT_HELP_CLOSE),
+                ("BtnHelp", SCRIPT_HELP_TAB_HELPER2),
+                ("BtnTrusteeship", SCRIPT_HELP_TRUSTEESHIP_TOGGLE),
+            ],
+            LEGACY_CDKEY_ACTIVITY_HASH => &[
+                ("closeBtn", SCRIPT_HELP_CLOSE),
+                ("BtnActive", SCRIPT_HELP_CDKEY_REDEEM),
+                ("btnactive0", SCRIPT_HELP_CDK_AWARD),
+                ("btnactive1", SCRIPT_HELP_CDK_AWARD),
+            ],
+            _ => return,
+        };
+        for &(name, script) in buttons {
+            set_widget_button(screen, name, Some(script));
         }
-        set_widget_button(screen, "BtnClose", Some(SCRIPT_HELP_CLOSE));
     }
 
     fn handle_open_target(
@@ -266,8 +372,8 @@ impl ParityScreenModule for HelpUiState {
                     .shell
                     .screens()
                     .iter()
-                    .find(|s| Self::is_own_screen_hash(s.hash))
-                    .and_then(|s| s.tree.find("EditCdKey"))
+                    .find(|s| s.hash == LEGACY_CDKEY_ACTIVITY_HASH)
+                    .and_then(|s| s.tree.find("editinput"))
                     == Some(*widget);
                 if is_cdkey_edit {
                     self.cdkey_input = text.trim().to_owned();
@@ -303,16 +409,9 @@ impl ParityScreenModule for HelpUiState {
                         self.open_panel(ctx);
                         true
                     }
-                    SCRIPT_HELP_TOPIC_PREV => {
-                        self.topic_index = if self.topic_index == 0 {
-                            HELP_TOPICS.len() - 1
-                        } else {
-                            self.topic_index - 1
-                        };
-                        true
-                    }
-                    SCRIPT_HELP_TOPIC_NEXT => {
-                        self.topic_index = (self.topic_index + 1) % HELP_TOPICS.len();
+                    SCRIPT_HELP_TAB_HELPER2 => {
+                        self.active_tab = HelpTab::Helper2;
+                        self.open_panel(ctx);
                         true
                     }
                     SCRIPT_HELP_TRUSTEESHIP_TOGGLE => {
@@ -322,23 +421,22 @@ impl ParityScreenModule for HelpUiState {
                         } else {
                             "Ủy thác rời mạng: ĐÃ TẮT".into()
                         };
+                        self.sync_status_widget(ctx.shell);
                         true
                     }
                     SCRIPT_HELP_CDKEY_REDEEM => {
                         let code = self.read_cdkey_edit(ctx.shell);
                         if code.is_empty() {
-                            self.status_line = "Vui lòng nhập mã CD-Key hợp lệ.".into();
-                        } else if let Some(param) = code
+                            return true;
+                        }
+                        if let Some(param) = code
                             .strip_prefix("award:")
                             .and_then(|s| s.trim().parse::<u32>().ok())
                         {
                             ctx.session
                                 .send_act_cdk_get_award(C2sActCdkGetAward { param });
-                            self.status_line = format!("Đã gửi yêu cầu nhận thưởng CDK #{param}.");
                         } else {
-                            ctx.session
-                                .send_active_code(C2sActiveCode { code: code.clone() });
-                            self.status_line = format!("Đã gửi yêu cầu kiểm tra mã: {code}");
+                            ctx.session.send_active_code(C2sActiveCode { code });
                         }
                         true
                     }
@@ -347,15 +445,9 @@ impl ParityScreenModule for HelpUiState {
                         if let Ok(param) = code.parse::<u32>() {
                             ctx.session
                                 .send_act_cdk_get_award(C2sActCdkGetAward { param });
-                            self.status_line = format!("Đã gửi yêu cầu nhận thưởng CDK #{param}.");
                         } else if code.is_empty() {
                             ctx.session
                                 .send_act_cdk_get_award(C2sActCdkGetAward { param: 0 });
-                            self.status_line =
-                                "Đã gửi yêu cầu nhận thưởng CDK mặc định (#0).".into();
-                        } else {
-                            self.status_line =
-                                "ID phần thưởng CDK phải là số nguyên không âm.".into();
                         }
                         true
                     }
@@ -370,97 +462,6 @@ impl ParityScreenModule for HelpUiState {
         false
     }
 
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        _session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        let Some((root_rect, clip)) = prepend_panel_and_edit_backgrounds(
-            screen,
-            part,
-            viewport,
-            [20, 24, 36, 232],
-            [118, 128, 152, 255],
-            &["EditCdKey"],
-        ) else {
-            return;
-        };
-        match self.active_tab {
-            HelpTab::Helper => {
-                let (title, body) = HELP_TOPICS[self.topic_index % HELP_TOPICS.len()];
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 80, 464, 24),
-                    &format!(
-                        "Chủ đề {}/{}: {title}",
-                        self.topic_index + 1,
-                        HELP_TOPICS.len()
-                    ),
-                    [255, 224, 140],
-                );
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 112, 464, 120),
-                    body,
-                    [225, 232, 244],
-                );
-            }
-            HelpTab::Trusteeship => {
-                let state = if self.trusteeship_active {
-                    "BẬT"
-                } else {
-                    "TẮT"
-                };
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 84, 464, 24),
-                    &format!("Trạng thái ủy thác: {state}"),
-                    [160, 235, 180],
-                );
-            }
-            HelpTab::CdKey => {
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 84, 464, 24),
-                    &format!(
-                        "Mã CD-Key: {}",
-                        if self.cdkey_input.is_empty() {
-                            "<trống>"
-                        } else {
-                            &self.cdkey_input
-                        }
-                    ),
-                    [220, 232, 248],
-                );
-            }
-        }
-        if !self.status_line.is_empty() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 296, 464, 24),
-                &self.status_line,
-                [255, 200, 120],
-            );
-        }
-    }
-
     fn reset(&mut self) {
         *self = Self::default();
     }
@@ -469,33 +470,49 @@ impl ParityScreenModule for HelpUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jx2_app::GameSession;
     use jx2_protocol::ClientPacket;
-    use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::{DawnUiShell, LayoutLoader};
-    use jx2_vfs::{FindFileMode, VirtualFileSystem};
+    use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+    use jx2_ui::{DawnUiShell, DrawList, LayoutLoader, PointI};
+    use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
     use jx2_world::WorldSimulation;
 
-    fn test_session() -> Option<GameSession> {
+    fn load_help_docs(state: &HelpUiState) -> Option<Vec<LayoutDoc>> {
+        let data = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        let paths = [data.join("update_c.pak"), data.join("ui.pak")];
+        if paths.iter().any(|p| !p.is_file()) {
+            eprintln!("Skipping help test because client archives are missing");
+            return None;
+        }
+        let archives = paths.map(|path| PakArchive::open(path).expect("open help archive"));
+        let mut docs = Vec::new();
+        state.load_layouts(&archives, &mut docs);
+        Some(docs)
+    }
+
+    fn test_session() -> GameSession {
         let client_path = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
-        let vfs = std::sync::Arc::new(VirtualFileSystem::new(
-            if client_path.exists() {
-                client_path
-            } else {
-                std::path::Path::new(".")
-            },
-            FindFileMode::DiskFirst,
-        ));
-        let sim = WorldSimulation::new(vfs).ok()?;
-        Some(GameSession::new(sim))
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            vfs.add_package(
+                PakArchive::open(client_path.join("data").join(pak)).expect("world archive"),
+            );
+        }
+        GameSession::new(WorldSimulation::new(std::sync::Arc::new(vfs)).expect("world simulation"))
     }
 
     #[test]
     fn help_handles_run_script_and_open_screen_for_help_and_trusteeship() {
-        let Some(mut session) = test_session() else {
+        let mut state = HelpUiState::default();
+        let Some(docs) = load_help_docs(&state) else {
             return;
         };
+        let mut session = test_session();
         let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(Vec::new()),
+            LayoutLoader::from_docs(docs),
             (800, 600),
             Box::new(MemoryClipboard::default()),
         );
@@ -509,44 +526,141 @@ mod tests {
             now_ms: 100,
         };
 
-        let mut state = HelpUiState::default();
         assert!(state.handle_ui_action(&UiAction::OpenScreen("[[trusteeship]]".into()), &mut ctx));
         assert_eq!(state.active_tab, HelpTab::Trusteeship);
-        assert!(ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| s.hash == HELP_PANEL_HASH));
+        assert_eq!(ctx.shell.screens()[0].hash, LEGACY_TRUSTEESHIP_HASH);
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_HELP_TRUSTEESHIP_TOGGLE.into()),
+            &mut ctx
+        ));
+        let screen = &ctx.shell.screens()[0];
+        let info = screen
+            .tree
+            .widget(screen.tree.find("txtSomeInfo").unwrap())
+            .unwrap();
+        assert!(!state.status_line.is_empty());
+        assert_eq!(
+            info.props.get_text("$Text").as_deref(),
+            Some(state.status_line.as_str())
+        );
 
         assert!(state.handle_ui_action(&UiAction::RunScript("Open([[help]])".into()), &mut ctx));
         assert_eq!(state.active_tab, HelpTab::Helper);
-
+        assert_eq!(ctx.shell.screens()[0].hash, LEGACY_HELPER_HASH);
         assert!(state.handle_ui_action(&UiAction::OpenScreen("help".into()), &mut ctx));
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| s.hash == HELP_PANEL_HASH));
+        assert!(ctx.shell.screens().is_empty());
 
+        assert!(state.handle_ui_action(&UiAction::OpenScreen("helper2".into()), &mut ctx));
+        assert_eq!(ctx.shell.screens()[0].hash, LEGACY_HELPER2_HASH);
         assert!(state.handle_ui_action(
             &UiAction::RunScript("Open([[trusteeship]])".into()),
             &mut ctx
         ));
         assert_eq!(state.active_tab, HelpTab::Trusteeship);
-        assert!(ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| s.hash == HELP_PANEL_HASH));
+        assert_eq!(ctx.shell.screens()[0].hash, LEGACY_TRUSTEESHIP_HASH);
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_HELP_TAB_HELPER2.into()),
+            &mut ctx
+        ));
+        assert_eq!(ctx.shell.screens()[0].hash, LEGACY_HELPER2_HASH);
+    }
+
+    #[test]
+    fn help_load_layouts_registers_all_four_pak_hashes_and_omits_synthetic_overlay() {
+        let state = HelpUiState::default();
+        let Some(docs) = load_help_docs(&state) else {
+            return;
+        };
+        let hashes = [0xba19_49a7, 0xf8f5_17a8, 0x97e4_70c1, 0x7cb7_808d];
+        for hash in hashes {
+            assert!(
+                docs.iter().any(|doc| doc.hash == hash),
+                "missing layout {hash:#x}"
+            );
+        }
+        let session = test_session();
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        for hash in hashes {
+            assert!(shell.open(hash));
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == hash)
+                .unwrap();
+            state.bind_widgets(screen, None);
+            let widget = |name: &str| {
+                screen
+                    .tree
+                    .find(name)
+                    .and_then(|id| screen.tree.widget(id))
+                    .unwrap_or_else(|| panic!("missing {name} in {hash:#x}"))
+            };
+            let check_script = |name: &str, script: &str| {
+                assert_eq!(
+                    widget(name).props.get_text("Script").as_deref(),
+                    Some(script),
+                    "script for {name}"
+                )
+            };
+            match hash {
+                LEGACY_HELPER_HASH => {
+                    assert!(!widget("Main").flags.contains(WidgetFlags::HIDDEN));
+                    assert!(widget("Main_01").flags.contains(WidgetFlags::HIDDEN));
+                }
+                LEGACY_HELPER2_HASH => {
+                    assert!(screen.tree.find("ImgMain").is_some());
+                    assert_eq!(widget("TxtTitle").class, WndClass::WndText);
+                    check_script("BtnClose", SCRIPT_HELP_CLOSE);
+                }
+                LEGACY_TRUSTEESHIP_HASH => {
+                    for name in ["BtnHelp", "BtnClose"] {
+                        let rect = widget(name).absolute;
+                        assert!(rect.width > 0 && rect.height > 0);
+                    }
+                    check_script("BtnHelp", SCRIPT_HELP_TAB_HELPER2);
+                    check_script("BtnClose", SCRIPT_HELP_CLOSE);
+                    check_script("BtnCancel", SCRIPT_HELP_CLOSE);
+                    check_script("BtnTrusteeship", SCRIPT_HELP_TRUSTEESHIP_TOGGLE);
+                    for name in ["WndTitle", "txtSomeInfo"] {
+                        assert_eq!(widget(name).class, WndClass::WndText);
+                    }
+                }
+                LEGACY_CDKEY_ACTIVITY_HASH => {
+                    assert!(!widget("WndBeInvite").flags.contains(WidgetFlags::HIDDEN));
+                    assert!(widget("editinput").absolute.height > 0);
+                    check_script("closeBtn", SCRIPT_HELP_CLOSE);
+                    check_script("BtnActive", SCRIPT_HELP_CDKEY_REDEEM);
+                    check_script("btnactive0", SCRIPT_HELP_CDK_AWARD);
+                    check_script("btnactive1", SCRIPT_HELP_CDK_AWARD);
+                }
+                _ => unreachable!(),
+            }
+            let mut part = DrawList::default();
+            state.draw_screen_overlay(
+                screen,
+                &mut part,
+                (800, 600),
+                &session,
+                PointI::new(0, 0),
+                &FixedMetrics { per_char: 8 },
+            );
+            assert!(part.is_empty());
+        }
     }
 
     #[test]
     fn cdkey_edit_and_redeem_sends_active_code_and_award_packets() {
-        let Some(mut session) = test_session() else {
+        let mut state = HelpUiState::default();
+        let Some(docs) = load_help_docs(&state) else {
             return;
         };
+        let mut session = test_session();
         let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(Vec::new()),
+            LayoutLoader::from_docs(docs),
             (800, 600),
             Box::new(MemoryClipboard::default()),
         );
@@ -560,15 +674,29 @@ mod tests {
             now_ms: 100,
         };
 
-        let mut state = HelpUiState::default();
         assert!(state.handle_ui_action(&UiAction::OpenScreen("cdkey".into()), &mut ctx));
         let screen = ctx
             .shell
             .screens_mut()
             .iter_mut()
-            .find(|s| s.hash == HELP_PANEL_HASH)
-            .expect("help screen");
-        let edit_id = screen.tree.find("EditCdKey").expect("EditCdKey");
+            .find(|s| s.hash == LEGACY_CDKEY_ACTIVITY_HASH)
+            .expect("CD-key screen");
+        let edit_id = screen.tree.find("editinput").expect("editinput");
+        let parent_id = screen.tree.find("WndBeInvite").unwrap();
+        for id in [parent_id, edit_id] {
+            assert!(!screen
+                .tree
+                .widget(id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        assert!(screen
+            .tree
+            .widget(edit_id)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::INTERACTIVE));
         screen.set_edit_text(edit_id, "JX2-2026-VIP");
 
         assert!(state.handle_ui_action(
@@ -576,6 +704,10 @@ mod tests {
             &mut ctx
         ));
         assert_eq!(state.cdkey_input, "JX2-2026-VIP");
+        assert!(
+            state.status_line.is_empty(),
+            "CD-key must stay out of trusteeship"
+        );
         let sent = ctx.session.drain_outbound_packets();
         assert_eq!(
             sent,
@@ -588,9 +720,9 @@ mod tests {
             .shell
             .screens_mut()
             .iter_mut()
-            .find(|s| s.hash == HELP_PANEL_HASH)
-            .expect("help screen");
-        let edit_id = screen.tree.find("EditCdKey").expect("EditCdKey");
+            .find(|s| s.hash == LEGACY_CDKEY_ACTIVITY_HASH)
+            .expect("CD-key screen");
+        let edit_id = screen.tree.find("editinput").expect("editinput");
         screen.set_edit_text(edit_id, "42");
         assert!(
             state.handle_ui_action(&UiAction::RunScript(SCRIPT_HELP_CDK_AWARD.into()), &mut ctx)
@@ -606,9 +738,9 @@ mod tests {
             .shell
             .screens_mut()
             .iter_mut()
-            .find(|s| s.hash == HELP_PANEL_HASH)
-            .expect("help screen");
-        let edit_id = screen.tree.find("EditCdKey").expect("EditCdKey");
+            .find(|s| s.hash == LEGACY_CDKEY_ACTIVITY_HASH)
+            .expect("CD-key screen");
+        let edit_id = screen.tree.find("editinput").expect("editinput");
         screen.set_edit_text(edit_id, "   ");
         assert!(state.handle_ui_action(
             &UiAction::RunScript(SCRIPT_HELP_CDKEY_REDEEM.into()),
