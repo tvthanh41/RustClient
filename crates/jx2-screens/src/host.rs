@@ -4938,6 +4938,15 @@ impl ScreenHost {
         result
     }
 
+    fn apply_compose_progress_update(&mut self, update: Option<Option<(i32, i32, String)>>) {
+        if let Some(state) = update {
+            match state {
+                Some((cur, max, label)) => self.set_compose_progress(cur, max, &label),
+                None => self.set_compose_progress(0, 0, ""),
+            }
+        }
+    }
+
     fn sync_f3_preview_state(&mut self) {
         let Some(world) = self.world.as_mut() else {
             return;
@@ -5190,6 +5199,7 @@ impl ScreenHost {
             }
         }
 
+        let mut compose_progress_update = None;
         if let Some(world) = self.world.as_mut() {
             let in_guild = matches!(
                 world.session.guild_view(),
@@ -5236,7 +5246,9 @@ impl ScreenHost {
                 }
                 world.parity.tick(&mut parity_ctx, metrics);
             }
+            compose_progress_update = world.parity.crafting.sync_compose_progress_snapshot();
         }
+        self.apply_compose_progress_update(compose_progress_update);
 
         self.drain_and_apply_do_script_actions(now_ms);
 
@@ -14084,6 +14096,7 @@ impl ScreenHost {
                 }
                 world.parity.tick(&mut parity_ctx, metrics);
             }
+            let compose_progress_update = world.parity.crafting.sync_compose_progress_snapshot();
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
             {
@@ -14272,6 +14285,7 @@ impl ScreenHost {
             self.drain_and_apply_do_script_actions(now_ms);
             self.sync_legacy_party_hud_visibility();
             self.sync_f3_preview_state();
+            self.apply_compose_progress_update(compose_progress_update);
 
             if self.game_transport.is_connected() {
                 if let Some(world) = self.world.as_mut() {

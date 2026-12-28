@@ -1,3 +1,8 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_screens::host::LEGACY_COMPOSE_PROGRESS_HASH;
+use jx2_ui::{parse_layout, OpenScreen, WidgetFlags, WndClass};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,6 +23,13 @@ const COMPOSE_MOUNT: u32 = 0x4A58_3614;
 const BAGUA_COMPOSE: u32 = 0x4A58_3615;
 
 fn crafting_host() -> ScreenHost {
+    crafting_host_with_shell(DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    ))
+}
+fn crafting_host_with_shell(shell: DawnUiShell) -> ScreenHost {
     let client = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
     let data = jx2_vfs::resolve_or_default_child(client, "data");
     let mut vfs = VirtualFileSystem::new(client, FindFileMode::PakFirst);
@@ -31,11 +43,7 @@ fn crafting_host() -> ScreenHost {
     let vfs = Arc::new(vfs);
     let session =
         GameSession::new(WorldSimulation::new(Arc::clone(&vfs)).expect("world simulation"));
-    let shell = DawnUiShell::new(
-        LayoutLoader::from_docs(world_item_layouts()),
-        (800, 600),
-        Box::new(MemoryClipboard::default()),
-    );
+
     let mut host = ScreenHost::new(VIEWPORT, shell);
     host.attach_world_items(session, &vfs, None)
         .expect("attach world items");
@@ -135,5 +143,118 @@ fn open_target_table_and_doscript_reach_all_five_craft_sub_screens() {
             );
         }
         previous = Some(expected);
+    }
+}
+
+fn screen(host: &ScreenHost, hash: u32) -> &OpenScreen {
+    host.shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("missing screen {hash:#x}"))
+}
+fn hidden(screen: &OpenScreen, name: &str) -> bool {
+    let tree = &screen.tree;
+    tree.widget(tree.find(name).unwrap())
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+fn hud_hidden(host: &ScreenHost) -> bool {
+    let tree = &screen(host, LEGACY_COMPOSE_PROGRESS_HASH).tree;
+    tree.widget(tree.root().unwrap())
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+fn text<'a>(screen: &'a OpenScreen, name: &str) -> std::borrow::Cow<'a, str> {
+    let tree = &screen.tree;
+    let w = tree
+        .widget(tree.find(name).unwrap_or_else(|| panic!("missing {name}")))
+        .unwrap();
+    assert_eq!(w.class, WndClass::WndText);
+    w.props.get_text("$Text").unwrap()
+}
+
+#[test]
+fn compose_confirm_drives_hud_progress_and_hides_on_complete_without_clobbering_direct_calls() {
+    let mut docs = world_item_layouts();
+    docs.push(parse_layout(b"[Main]\n._WndType=WndWindow\nWidth=200\nHeight=30\n[txtLabel]\n._Parent=Main\n._WndType=WndText\nWidth=200\nHeight=20\n",LEGACY_COMPOSE_PROGRESS_HASH));
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_COMPOSE_PROGRESS_HASH, false, false));
+    let mut host = crafting_host_with_shell(shell);
+    let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+    host.set_compose_progress(2, 10, "Manual");
+    host.tick_with(16, &metrics);
+    assert!(!hud_hidden(&host));
+    assert!(text(screen(&host, LEGACY_COMPOSE_PROGRESS_HASH), "txtLabel").contains("Manual"));
+    host.set_compose_progress(0, 0, "");
+    assert!(hud_hidden(&host));
+    feed_and_tick(
+        &mut host,
+        ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open([[compose]])")),
+        20,
+    );
+    let compose = screen(&host, COMPOSE_ITEM);
+    assert!(hidden(compose, "CancelCompose"));
+    let rect = compose
+        .tree
+        .widget(compose.tree.find("Confirm").unwrap())
+        .unwrap()
+        .absolute;
+    let logical = (
+        (rect.x + rect.width / 2) as f32,
+        (rect.y + rect.height / 2) as f32,
+    );
+    let button = MouseButton::Left;
+    let _ = host.handle_input(&InputEvent::MouseDown { button, logical }, 24, &metrics);
+    let _ = host.handle_input(&InputEvent::MouseUp { button, logical }, 28, &metrics);
+    host.tick_with(32, &metrics);
+    assert!(!hud_hidden(&host));
+    assert!(text(screen(&host, LEGACY_COMPOSE_PROGRESS_HASH), "txtLabel").contains('%'));
+    assert!(!hidden(screen(&host, COMPOSE_ITEM), "CancelCompose"));
+    for tick in 1..=200 {
+        host.tick_with(32 + 16 * tick, &metrics);
+        if hud_hidden(&host) {
+            break;
+        }
+    }
+    assert!(hud_hidden(&host));
+    assert!(hidden(screen(&host, COMPOSE_ITEM), "CancelCompose"));
+}
+
+#[test]
+fn bagua_and_compose_mount_hide_img_effect_and_promote_text_widgets() {
+    use economy_legacy_common::{enter_legacy_economy_world, feed_world_s2c, legacy_data_dir};
+    let Some(data) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data);
+    for (script, hash) in [
+        ("Open([[bagua]])", 0x14f2_0c20),
+        ("Open([[siling]])", 0x7f02_2fda),
+    ] {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, script)),
+        );
+        h.now_ms += 16;
+        h.host.tick(h.now_ms);
+        let panel = screen(&h.host, hash);
+        assert!(hidden(panel, "ImgEffect"));
+        if hash == 0x14f2_0c20 {
+            assert!(hidden(panel, "BtnCancelCompose"));
+            assert!(text(panel, "txtNeedMoney").starts_with("Need: "));
+            assert_eq!(text(panel, "txtLinqi"), "Linqi: N/A");
+            assert!(!text(panel, "txtDescription").is_empty());
+        } else {
+            assert!(text(panel, "txtChanceContent").contains('%'));
+            assert!(text(panel, "txtCostContent").starts_with("Silver: "));
+            assert!(!text(panel, "txtRuleDesc").is_empty());
+        }
     }
 }
