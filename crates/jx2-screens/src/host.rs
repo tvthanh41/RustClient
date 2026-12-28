@@ -8344,23 +8344,33 @@ impl ScreenHost {
                         && world.skill_ui.level_picker.is_none()
                     {
                         let quest_view = world.session.quest_log_view();
-                        if let Some(selected) = quest_log::hit_quest_row(
-                            &self.shell,
-                            &quest_view,
-                            self.last_cursor,
-                            world.quest_ui.scroll_offset,
-                        ) {
-                            world.quest_ui.selected = Some(selected);
+                        let (quest_row_hit, quest_detail_hit) =
+                            if world.quest_ui.show_acceptable_tab {
+                                (None, None)
+                            } else {
+                                (
+                                    quest_log::hit_quest_row(
+                                        &self.shell,
+                                        &quest_view,
+                                        self.last_cursor,
+                                        world.quest_ui.scroll_offset,
+                                    ),
+                                    quest_log::hit_quest_detail_action(
+                                        &self.shell,
+                                        &quest_view,
+                                        &world.quest_ui,
+                                        self.last_cursor,
+                                    ),
+                                )
+                            };
+                        if let Some(selected) = quest_row_hit {
+                            if world.quest_ui.selected != Some(selected) {
+                                world.quest_ui.selected = Some(selected);
+                                world.quest_ui.reset_detail_scroll();
+                            }
                             result.consumed = true;
                             result.redraw = true;
-                        } else if let Some((quest_screen_id, action)) =
-                            quest_log::hit_quest_detail_action(
-                                &self.shell,
-                                &quest_view,
-                                &world.quest_ui,
-                                self.last_cursor,
-                            )
-                        {
+                        } else if let Some((quest_screen_id, action)) = quest_detail_hit {
                             if let Some(screen) = self
                                 .shell
                                 .screens_mut()
@@ -12427,6 +12437,12 @@ impl ScreenHost {
                     | quest_log::SCRIPT_QUEST_CLOSE
                     | quest_log::SCRIPT_QUEST_SCROLL_UP
                     | quest_log::SCRIPT_QUEST_SCROLL_DOWN
+                    | quest_log::SCRIPT_QUEST_HELP
+                    | quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP
+                    | quest_log::SCRIPT_QUEST_DETAIL_SCROLL_DOWN
+                    | quest_log::SCRIPT_QUEST_SCROLL_INDEX
+                    | quest_log::SCRIPT_QUEST_LIST_SCROLL
+                    | quest_log::SCRIPT_QUEST_STEP_SCROLL
                     | quest_log::SCRIPT_QUEST_CANCEL_CONFIRM
                     | quest_log::SCRIPT_QUEST_CANCEL_DISMISS
                     | chat::SCRIPT_CHAT_SEND
@@ -13288,6 +13304,42 @@ impl ScreenHost {
                     );
                 }
                 quest_log::SCRIPT_QUEST_SCROLL_DOWN => {
+                    let quest_view = world.session.quest_log_view();
+                    quest_log::step_quest_log_scroll(
+                        &self.shell,
+                        &quest_view,
+                        &mut world.quest_ui.scroll_offset,
+                        true,
+                    );
+                }
+                quest_log::SCRIPT_QUEST_HELP => {
+                    world.quest_ui.toggle_help();
+                }
+                quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP => {
+                    world.quest_ui.step_detail_scroll(false, 8);
+                }
+                quest_log::SCRIPT_QUEST_DETAIL_SCROLL_DOWN
+                | quest_log::SCRIPT_QUEST_STEP_SCROLL => {
+                    world.quest_ui.step_detail_scroll(true, 8);
+                }
+                quest_log::SCRIPT_QUEST_SCROLL_INDEX => {
+                    world.quest_ui.toggle_acceptable_tab();
+                    world.quest_ui.reset_detail_scroll();
+                    let can_view = world.session.acceptable_quests_view();
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == quest_log::LEGACY_F11_QUEST_FRAME_HASH)
+                    {
+                        quest_log::sync_task_can_widgets(
+                            screen,
+                            &can_view,
+                            world.quest_ui.show_acceptable_tab,
+                        );
+                    }
+                }
+                quest_log::SCRIPT_QUEST_LIST_SCROLL => {
                     let quest_view = world.session.quest_log_view();
                     quest_log::step_quest_log_scroll(
                         &self.shell,
@@ -14780,6 +14832,13 @@ impl ScreenHost {
                         screen,
                         world.role_status_show_bar_text,
                     );
+                } else if screen.hash == quest_log::LEGACY_F11_QUEST_FRAME_HASH {
+                    let can_view = world.session.acceptable_quests_view();
+                    quest_log::sync_task_can_widgets(
+                        screen,
+                        &can_view,
+                        world.quest_ui.show_acceptable_tab,
+                    );
                 } else if screen.hash == world_huds::LEGACY_SYSTEM_STATUS_HASH {
                     world_huds::sync_system_status_hud(screen, realm_name);
                 } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
@@ -14957,6 +15016,9 @@ impl ScreenHost {
                 .iter()
                 .any(|s| quest_log::is_quest_log_hash(s.hash))
                 .then(|| world.session.quest_log_view());
+            let quest_can_view = quest_view
+                .is_some()
+                .then(|| world.session.acceptable_quests_view());
             let chat_view = world.chat_view_arc();
             let local_dw_id = skill_screen::local_player_dw_id(&world.session);
             let has_legacy_party_hud = self
@@ -15213,6 +15275,7 @@ impl ScreenHost {
                                 part,
                                 viewport,
                                 quest_view,
+                                quest_can_view.as_ref(),
                                 &world.quest_ui,
                             );
                         }

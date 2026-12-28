@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use crate::host::trade::{set_text_prop, set_widget_visible};
-use crate::minimap::{
-    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
-};
+use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use jx2_quest::{
     AcceptableQuestView, QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus,
     QuestTaskCanView,
@@ -23,17 +21,11 @@ pub const LEGACY_TASK_CANCEL_HASH: u32 = 0x425c_3f5d;
 pub(crate) const SCRIPT_QUEST_CLOSE: &str = "QuestLogClose()";
 pub(crate) const SCRIPT_QUEST_SCROLL_UP: &str = "QuestLogScrollUp()";
 pub(crate) const SCRIPT_QUEST_SCROLL_DOWN: &str = "QuestLogScrollDown()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_HELP: &str = "QuestLogHelp()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_DETAIL_SCROLL_UP: &str = "QuestDetailScrollUp()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_DETAIL_SCROLL_DOWN: &str = "QuestDetailScrollDown()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_SCROLL_INDEX: &str = "QuestScrollIndex()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_LIST_SCROLL: &str = "QuestListScroll()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
 pub(crate) const SCRIPT_QUEST_STEP_SCROLL: &str = "QuestStepScroll()";
 pub(crate) const SCRIPT_QUEST_CANCEL_CONFIRM: &str = "QuestCancelConfirm()";
 pub(crate) const SCRIPT_QUEST_CANCEL_DISMISS: &str = "QuestCancelDismiss()";
@@ -294,17 +286,34 @@ pub(crate) fn bind_legacy_quest_log_widgets(
             }
         }
     }
-    for hidden in [
-        "TxtCanBeReceivedTip",
-        "TxtNoCanBeReceivedTask",
-        "TxtCanNotBeReceivedTip",
-        "TxtNoCanNotBeReceivedTask",
-        "TxtLevelLimitTip",
-        "ScrollIndex",
-    ] {
-        hide_widget(screen, hidden);
+    for (name, rect) in TASK_CAN_TIP_LAYOUTS {
+        set_widget_local_rect(screen, name, rect);
+        set_widget_visible(screen, name, false);
     }
+    set_widget_local_rect(screen, "ScrollIndex", RectI::new(196, 56, 15, 260));
+    set_widget_local_rect(screen, "ScrollIndex_Btn", RectI::new(0, 0, 15, 15));
+    set_widget_visible(screen, "ScrollIndex", true);
+    set_widget_local_rect(screen, "ListIndex_Scroll", RectI::new(227, 20, 17, 240));
+    set_widget_local_rect(screen, "ListTaskStep_Scroll", RectI::new(259, 20, 17, 240));
+    screen.tree.reflow();
     strip_missing_sprites(screen, sprite_exists);
+}
+
+const TASK_CAN_TIP_LAYOUTS: [(&str, RectI); 5] = [
+    ("TxtCanBeReceivedTip", RectI::new(12, 56, 180, 14)),
+    ("TxtNoCanBeReceivedTask", RectI::new(12, 74, 180, 14)),
+    ("TxtCanNotBeReceivedTip", RectI::new(12, 196, 180, 14)),
+    ("TxtNoCanNotBeReceivedTask", RectI::new(12, 214, 180, 14)),
+    ("TxtLevelLimitTip", RectI::new(12, 310, 180, 14)),
+];
+
+fn set_widget_local_rect(screen: &mut OpenScreen, name: &str, rect: RectI) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.local = rect;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -317,7 +326,6 @@ pub(crate) struct QuestLogUiState {
     pub show_acceptable_tab: bool,
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help, KUiTaskCan tab, and detail scroll into ScreenHost.
 impl QuestLogUiState {
     pub(crate) fn toggle_help(&mut self) {
         self.show_help = !self.show_help;
@@ -340,9 +348,20 @@ impl QuestLogUiState {
     }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire KUiTaskCan widget synchronization and row projection in ScreenHost.
-pub(crate) fn sync_task_can_widgets(screen: &mut OpenScreen, can_view: &QuestTaskCanView) {
+/// Synchronizes `KUiTaskCan` (`0x617a4d01`) tip visibility and counts for the acceptable-quests tab.
+pub(crate) fn sync_task_can_widgets(
+    screen: &mut OpenScreen,
+    can_view: &QuestTaskCanView,
+    show_acceptable_tab: bool,
+) {
     if screen.hash != LEGACY_F11_QUEST_FRAME_HASH {
+        return;
+    }
+    set_widget_visible(screen, "ScrollIndex", true);
+    if !show_acceptable_tab {
+        for (name, _) in TASK_CAN_TIP_LAYOUTS {
+            set_widget_visible(screen, name, false);
+        }
         return;
     }
     let has_acceptable = !can_view.can_receive.is_empty();
@@ -352,8 +371,6 @@ pub(crate) fn sync_task_can_widgets(screen: &mut OpenScreen, can_view: &QuestTas
     set_widget_visible(screen, "TxtCanNotBeReceivedTip", true);
     set_widget_visible(screen, "TxtNoCanNotBeReceivedTask", !has_unacceptable);
     set_widget_visible(screen, "TxtLevelLimitTip", true);
-    set_widget_visible(screen, "ScrollIndex", true);
-
     set_text_prop(
         screen,
         "TxtCanBeReceivedTip",
@@ -376,7 +393,6 @@ pub(crate) fn sync_task_can_widgets(screen: &mut OpenScreen, can_view: &QuestTas
     }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): render KUiTaskCan acceptable/unacceptable rows in ScreenHost.
 pub(crate) fn build_task_can_rows(can_view: &QuestTaskCanView) -> Vec<AcceptableQuestView> {
     let mut rows = Vec::with_capacity(can_view.can_receive.len() + can_view.cannot_receive.len());
     rows.extend(can_view.can_receive.iter().cloned());
@@ -481,6 +497,18 @@ fn quest_log_areas(screen: &OpenScreen, root: RectI) -> (RectI, RectI) {
             DETAIL_WIDTH,
             root.height - DETAIL_Y_OFFSET,
         ),
+    )
+}
+
+fn detail_content_area(detail_area: RectI, show_help: bool) -> RectI {
+    if !show_help {
+        return detail_area;
+    }
+    RectI::new(
+        detail_area.x,
+        detail_area.y + DETAIL_ROW_HEIGHT,
+        detail_area.width,
+        (detail_area.height - DETAIL_ROW_HEIGHT).max(0),
     )
 }
 
@@ -601,6 +629,7 @@ pub(crate) fn draw_quest_log_overlay(
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &QuestLogView,
+    can_view: Option<&QuestTaskCanView>,
     ui: &QuestLogUiState,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
@@ -631,65 +660,145 @@ pub(crate) fn draw_quest_log_overlay(
         part.stats.quads += bg.stats.quads;
     }
 
-    let (list_area, detail_area) = quest_log_areas(screen, root.absolute);
+    let (list_area, base_detail_area) = quest_log_areas(screen, root.absolute);
+    let detail_area = detail_content_area(base_detail_area, ui.show_help);
     let rows = build_rows(view);
-    if rows.is_empty() {
-        let rect = list_row_rect(list_area, 0);
+    if !ui.show_acceptable_tab {
+        if rows.is_empty() {
+            let rect = list_row_rect(list_area, 0);
+            let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from("NO QUESTS"),
+                    [240, 240, 240],
+                    rect,
+                    scissor,
+                    false,
+                );
+            }
+        } else {
+            for visible in visible_rows(&rows, list_area, root.absolute, viewport, ui.scroll_offset)
+            {
+                match visible.row {
+                    QuestRow::Header(title) => {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(*title),
+                            [255, 216, 128],
+                            visible.rect,
+                            visible.scissor,
+                            false,
+                        );
+                    }
+                    QuestRow::Entry(entry) => {
+                        let is_selected = ui.selected == Some((entry.family, entry.quest_id));
+                        let fill = if is_selected {
+                            [60, 72, 96, 230]
+                        } else {
+                            [30, 36, 48, 220]
+                        };
+                        append_solid_box(
+                            part,
+                            screen.root,
+                            visible.rect,
+                            fill,
+                            [82, 92, 112, 255],
+                            visible.scissor,
+                        );
+                        let label = format!("{} - {}", entry.title, status_label(entry.status));
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(label.as_str()),
+                            [240, 240, 240],
+                            visible.rect,
+                            visible.scissor,
+                            true,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    if ui.show_help {
+        let rect = RectI::new(
+            base_detail_area.x,
+            base_detail_area.y,
+            base_detail_area.width,
+            DETAIL_ROW_HEIGHT,
+        );
         let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
         if !scissor.is_empty() {
             push_text(
                 part,
                 screen.root,
-                Arc::from("NO QUESTS"),
-                [240, 240, 240],
+                Arc::from(
+                    "F11 HELP: Click ScrollIndex for Acceptable Quests; use Up/Down to scroll.",
+                ),
+                [200, 225, 255],
                 rect,
                 scissor,
-                false,
+                true,
             );
         }
-        return;
     }
 
-    for visible in visible_rows(&rows, list_area, root.absolute, viewport, ui.scroll_offset) {
-        match visible.row {
-            QuestRow::Header(title) => {
-                push_text(
-                    part,
-                    screen.root,
-                    Arc::from(*title),
-                    [255, 216, 128],
-                    visible.rect,
-                    visible.scissor,
-                    false,
+    if ui.show_acceptable_tab {
+        if let Some(can_view) = can_view {
+            let rows = build_task_can_rows(can_view);
+            let clip_bounds = detail_area
+                .intersect(&root.absolute)
+                .intersect(&viewport_rect);
+            if rows.is_empty() {
+                let rect = RectI::new(
+                    detail_area.x,
+                    detail_area.y,
+                    detail_area.width,
+                    DETAIL_ROW_HEIGHT,
                 );
-            }
-            QuestRow::Entry(entry) => {
-                let is_selected = ui.selected == Some((entry.family, entry.quest_id));
-                let fill = if is_selected {
-                    [60, 72, 96, 230]
-                } else {
-                    [30, 36, 48, 220]
-                };
-                append_solid_box(
-                    part,
-                    screen.root,
-                    visible.rect,
-                    fill,
-                    [82, 92, 112, 255],
-                    visible.scissor,
-                );
-                let label = format!("{} - {}", entry.title, status_label(entry.status));
-                push_text(
-                    part,
-                    screen.root,
-                    Arc::from(label.as_str()),
-                    [240, 240, 240],
-                    visible.rect,
-                    visible.scissor,
-                    true,
-                );
+                let scissor = rect.intersect(&clip_bounds);
+                if !scissor.is_empty() {
+                    push_text(
+                        part,
+                        screen.root,
+                        Arc::from("NO ACCEPTABLE QUESTS"),
+                        [240, 240, 240],
+                        rect,
+                        scissor,
+                        false,
+                    );
+                }
+            } else {
+                for (idx, q) in rows.iter().enumerate() {
+                    let y = detail_area.y
+                        + (idx as i32 - ui.detail_scroll_offset as i32) * DETAIL_ROW_HEIGHT;
+                    let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_ROW_HEIGHT);
+                    let scissor = rect.intersect(&clip_bounds);
+                    if !scissor.is_empty() {
+                        let label = format!(
+                            "{} (Lv.{}) [{}]",
+                            q.name,
+                            q.level,
+                            if q.can_accept { "ACCEPT" } else { "LOCKED" }
+                        );
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(label.as_str()),
+                            [240, 240, 240],
+                            rect,
+                            scissor,
+                            false,
+                        );
+                    }
+                }
             }
         }
+        return;
     }
 
     let Some((sel_family, sel_id)) = ui.selected else {
@@ -956,6 +1065,9 @@ pub(crate) fn hit_quest_detail_action(
     ui: &QuestLogUiState,
     cursor: PointI,
 ) -> Option<(ScreenId, QuestDetailAction)> {
+    if ui.show_acceptable_tab {
+        return None;
+    }
     let screen = shell
         .screens()
         .iter()
@@ -973,7 +1085,8 @@ pub(crate) fn hit_quest_detail_action(
         .entries
         .iter()
         .find(|e| e.family == sel_family && e.quest_id == sel_id)?;
-    let (_, detail_area) = quest_log_areas(screen, root.absolute);
+    let (_, base_detail_area) = quest_log_areas(screen, root.absolute);
+    let detail_area = detail_content_area(base_detail_area, ui.show_help);
     let viewport = shell.viewport();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let layout = build_detail_layout_with_scroll(
@@ -1283,7 +1396,7 @@ mod tests {
             }],
             cannot_receive: vec![],
         };
-        sync_task_can_widgets(screen, &can_view);
+        sync_task_can_widgets(screen, &can_view, true);
         assert_eq!(build_task_can_rows(&can_view).len(), 1);
         let tip_id = screen.tree.find("TxtCanBeReceivedTip").unwrap();
         let tip = screen.tree.widget(tip_id).unwrap();
@@ -1292,6 +1405,46 @@ mod tests {
             tip.props.get_text("$Text").as_deref(),
             Some("Acceptable (1)")
         );
+
+        let mut non_overlap_rects: Vec<RectI> = TASK_CAN_TIP_LAYOUTS
+            .iter()
+            .map(|(name, _)| {
+                screen
+                    .tree
+                    .widget(screen.tree.find(name).unwrap())
+                    .unwrap()
+                    .local
+            })
+            .collect();
+        non_overlap_rects.push(
+            screen
+                .tree
+                .widget(screen.tree.find("ScrollIndex").unwrap())
+                .unwrap()
+                .local,
+        );
+        for i in 0..non_overlap_rects.len() {
+            for j in (i + 1)..non_overlap_rects.len() {
+                assert!(
+                    non_overlap_rects[i]
+                        .intersect(&non_overlap_rects[j])
+                        .is_empty(),
+                    "rects {i} and {j} must not overlap: {:?} vs {:?}",
+                    non_overlap_rects[i],
+                    non_overlap_rects[j]
+                );
+            }
+        }
+
+        sync_task_can_widgets(screen, &can_view, false);
+        let tip = screen.tree.widget(tip_id).unwrap();
+        assert!(tip.flags.contains(WidgetFlags::HIDDEN));
+        assert!(!screen
+            .tree
+            .widget(screen.tree.find("ScrollIndex").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
 
         let mut ui = QuestLogUiState::default();
         ui.toggle_help();
