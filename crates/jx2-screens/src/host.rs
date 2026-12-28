@@ -9098,34 +9098,33 @@ impl ScreenHost {
                                     shop::ShopClickOutcome::OpenBuyModal(buy_idx) => {
                                         let view = world.session.merchant_shop_view();
                                         if let Some(entry) = view.item_by_buy_idx(buy_idx) {
-                                            if !entry.coin_guarded {
-                                                let name = if entry.name.is_empty() {
-                                                    format!("Goods #{}", entry.goods_id)
-                                                } else {
-                                                    entry.name.clone()
-                                                };
-                                                world.shop_ui.pending_buy =
-                                                    Some(shop::PendingShopBuy {
-                                                        buy_idx: entry.buy_idx,
-                                                        name,
-                                                        unit_price_copper: entry.unit_price_copper,
-                                                        count: SHOP_MIN_BUY_COUNT,
-                                                    });
-                                                world.shop_ui.modal_status_banner = None;
-                                                let _ = open_preferred_world_screen(
-                                                    &mut self.shell,
-                                                    self.pak_source.as_ref(),
-                                                    self.audio.as_ref(),
-                                                    shop::LEGACY_SHOP_BUY_MODAL_HASH,
-                                                    shop::SHOP_BUY_MODAL_HASH,
-                                                    true,
-                                                );
-                                                shop::sync_legacy_shop_widgets(
-                                                    &mut self.shell,
-                                                    &view,
-                                                    &mut world.shop_ui,
-                                                );
-                                            }
+                                            let name = if entry.name.is_empty() {
+                                                format!("Goods #{}", entry.goods_id)
+                                            } else {
+                                                entry.name.clone()
+                                            };
+                                            world.shop_ui.pending_buy =
+                                                Some(shop::PendingShopBuy {
+                                                    buy_idx: entry.buy_idx,
+                                                    name,
+                                                    unit_price_copper: entry.unit_price_copper,
+                                                    coin: entry.coin,
+                                                    count: SHOP_MIN_BUY_COUNT,
+                                                });
+                                            world.shop_ui.modal_status_banner = None;
+                                            let _ = open_preferred_world_screen(
+                                                &mut self.shell,
+                                                self.pak_source.as_ref(),
+                                                self.audio.as_ref(),
+                                                shop::LEGACY_SHOP_BUY_MODAL_HASH,
+                                                shop::SHOP_BUY_MODAL_HASH,
+                                                true,
+                                            );
+                                            shop::sync_legacy_shop_widgets(
+                                                &mut self.shell,
+                                                &view,
+                                                &mut world.shop_ui,
+                                            );
                                         }
                                     }
                                     shop::ShopClickOutcome::ConfirmBuy => {

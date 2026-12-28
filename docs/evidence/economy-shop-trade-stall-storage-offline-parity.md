@@ -183,3 +183,9 @@ Direct verification against `D:\Games\Volam\Client-2021-Offline-Original\data\{u
 
 - The approved per-task branch is `feat/TASK-14-15-02`, created from `main`. This supersedes the historical feature branch in the task preflight.
 - `cargo metadata --format-version 1 --no-deps` and `crates/jx2-screens/Cargo.toml` identify `jx2-client` as a binary of package `jx2-screens`. Cargo rejected the package selector `-p jx2-client`. Use `cargo check -p jx2-screens --bin jx2-client` for this gate.
+
+## 2026-12-28 Addendum — TASK-16-08-01: Exhaustive `CoinShopError` match in `GameSession::shop_buy` & client check package
+
+- **Decision:** In `GameSession::shop_buy` (`crates/jx2-app/src/game_session.rs`), handle `CoinShopError::Expired | CoinShopError::InsufficientYinpiao` with `unreachable!("IBShop-only CoinShopError variant cannot be returned by MerchantShopState::validate_buy_with_coin")` (merchant validation in `crates/jx2-app/src/shop.rs:508-540` never returns those two IBShop-only variants), and run the client check gate via `cargo check -p jx2-screens --bin jx2-client` (since `-p jx2-client` is a binary target, not a Cargo package).
+- **Alternatives considered:** (1) add extra `ShopError` variants for IBShop errors (out of scope; `ShopError` is for merchant shop operations); (2) silently map them to `ShopError::NotOpen` or `ShopError::CoinCurrencyUnsupported` (misleading error message); (3) make `ShopError` carry `#[from] CoinShopError` (breaking `ShopError` API and existing merchant error strings).
+- **Rationale:** Keeps `ShopError` minimal per Step 1 while enforcing an explicit exhaustive match over `CoinShopError` with zero silent misclassification.

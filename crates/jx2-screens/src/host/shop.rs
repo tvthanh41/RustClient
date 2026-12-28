@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::host::trade::{
     ensure_button_idle_frame, ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect,
     resolve_item_icon_sprite, set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled,
-    widget_hit,
+    set_widget_visible, widget_hit,
 };
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -257,7 +257,7 @@ pub(crate) fn bind_legacy_shop_widgets(
                 w.flags.remove(WidgetFlags::DUMMY);
             }
             set_widget_edit(screen, "EditCount", "4", false, Some(14));
-            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+            for field in ["TxtGold", "TxtSilver", "TxtCoin", "TxtMoneySY"] {
                 ensure_text_height(screen, field, 14);
             }
             for hidden in ["TxtMoneySY", "ImgMoneySY", "TxtTotalWeight", "ImgWeight"] {
@@ -348,13 +348,31 @@ pub(crate) fn sync_legacy_shop_widgets(
                         }
                     }
                     set_text_prop(screen, "TxtName", &buy.name);
-                    let total =
-                        u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
-                    let total_i32 = i32::try_from(total).unwrap_or(i32::MAX);
-                    let d = split_copper(total_i32);
-                    set_text_prop(screen, "TxtGold", &d.gold.to_string());
-                    set_text_prop(screen, "TxtSilver", &d.silver.to_string());
-                    set_text_prop(screen, "TxtCoin", &d.copper.to_string());
+                    let is_coin = buy.coin > 0;
+                    for widget in [
+                        "ImgGold",
+                        "TxtGold",
+                        "ImgSliver",
+                        "TxtSilver",
+                        "ImgCopper",
+                        "TxtCoin",
+                    ] {
+                        set_widget_visible(screen, widget, !is_coin);
+                    }
+                    for widget in ["ImgMoneySY", "TxtMoneySY"] {
+                        set_widget_visible(screen, widget, is_coin);
+                    }
+                    if is_coin {
+                        let total_coin = u64::from(buy.coin).saturating_mul(u64::from(buy.count));
+                        set_text_prop(screen, "TxtMoneySY", &total_coin.to_string());
+                    } else {
+                        let total =
+                            u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
+                        let d = split_copper(i32::try_from(total).unwrap_or(i32::MAX));
+                        set_text_prop(screen, "TxtGold", &d.gold.to_string());
+                        set_text_prop(screen, "TxtSilver", &d.silver.to_string());
+                        set_text_prop(screen, "TxtCoin", &d.copper.to_string());
+                    }
                 }
             }
             LEGACY_SHOP_SELL_MODAL_HASH => {
@@ -402,6 +420,7 @@ pub(crate) struct PendingShopBuy {
     pub buy_idx: u8,
     pub name: String,
     pub unit_price_copper: u32,
+    pub coin: u32,
     pub count: u16,
 }
 
@@ -504,6 +523,7 @@ pub(crate) fn format_shop_error(err: ShopError) -> String {
         ShopError::InvalidLocation => "Invalid repair slot".to_owned(),
         ShopError::CoinCurrencyUnsupported => "Coin items unavailable (U-3)".to_owned(),
         ShopError::InsufficientSilver => "Insufficient bag silver".to_owned(),
+        ShopError::InsufficientCoins => "Insufficient bag coins".to_owned(),
     }
 }
 
@@ -790,28 +810,25 @@ fn draw_legacy_shop_grid(
         };
         let sprite = resolve_item_icon_sprite(catalog, key, &mut *sprite_exists);
         if sprite != SpriteKey::SOLID {
-            let tint = if entry.coin_guarded {
-                [160, 120, 120, 220]
-            } else {
-                [255, 255, 255, 255]
-            };
             part.items.push(DrawItem::Quad(UiQuad {
                 widget: grid_id,
                 key: sprite,
                 dst: rect,
-                tint,
+                tint: [255, 255, 255, 255],
                 scissor,
                 stretch: true,
                 src: None,
             }));
             part.stats.quads += 1;
         } else {
-            let (bg, border) = if entry.coin_guarded {
-                ([44, 30, 34, 225], [148, 86, 92, 230])
-            } else {
-                ([38, 50, 72, 220], [136, 164, 202, 255])
-            };
-            append_solid_box(part, grid_id, rect, bg, border, scissor);
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [38, 50, 72, 220],
+                [136, 164, 202, 255],
+                scissor,
+            );
             let label = format!("#{}", entry.goods_id);
             push_text(
                 part,
@@ -901,7 +918,6 @@ pub(crate) fn draw_shop_overlay(
         }
         let item = view.page_items.get(slot_idx);
         let (bg, border) = match item {
-            Some(entry) if entry.coin_guarded => ([44, 30, 34, 225], [148, 86, 92, 230]),
             Some(_) => ([38, 50, 72, 232], [136, 164, 202, 255]),
             None => ([24, 28, 36, 205], [68, 76, 92, 210]),
         };
@@ -914,37 +930,27 @@ pub(crate) fn draw_shop_overlay(
                 entry.name.clone()
             };
             let title_rect = RectI::new(rect.x + 6, rect.y + 3, (rect.width - 12).max(1), 16);
-            let title_color = if entry.coin_guarded {
-                [172, 156, 156]
-            } else {
-                [236, 240, 248]
-            };
             push_text(
                 part,
                 screen.root,
                 Arc::from(title.as_str()),
-                title_color,
+                [236, 240, 248],
                 title_rect,
                 scissor,
             );
 
-            let price_line = if entry.coin_guarded {
-                format!("COIN ONLY ({})", entry.coin)
+            let price_line = if entry.coin > 0 {
+                format!("{} Xu", entry.coin)
             } else {
                 let signed_price = i32::try_from(entry.unit_price_copper).unwrap_or(i32::MAX);
                 format_copper(signed_price)
-            };
-            let price_color = if entry.coin_guarded {
-                [220, 128, 128]
-            } else {
-                [248, 216, 124]
             };
             let price_rect = RectI::new(rect.x + 6, rect.y + 21, (rect.width - 12).max(1), 16);
             push_text(
                 part,
                 screen.root,
                 Arc::from(price_line.as_str()),
-                price_color,
+                [248, 216, 124],
                 price_rect,
                 scissor,
             );
@@ -1048,10 +1054,14 @@ pub(crate) fn draw_buy_modal_overlay(
             );
         }
 
-        let unit_i32 = i32::try_from(buy.unit_price_copper).unwrap_or(i32::MAX);
         let (unit_rect, unit_clip) = clipped_rect(root, panel_clip, 14, 56, 312, 18);
         if !unit_clip.is_empty() {
-            let label = format!("Unit: {}   Qty: {}", format_copper(unit_i32), buy.count);
+            let label = if buy.coin > 0 {
+                format!("Unit: {} Xu   Qty: {}", buy.coin, buy.count)
+            } else {
+                let unit_i32 = i32::try_from(buy.unit_price_copper).unwrap_or(i32::MAX);
+                format!("Unit: {}   Qty: {}", format_copper(unit_i32), buy.count)
+            };
             push_text(
                 part,
                 screen.root,
@@ -1062,15 +1072,20 @@ pub(crate) fn draw_buy_modal_overlay(
             );
         }
 
-        let total = u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
-        let total_i32 = i32::try_from(total).unwrap_or(i32::MAX);
         let (total_rect, total_clip) = clipped_rect(root, panel_clip, 14, 78, 312, 18);
         if !total_clip.is_empty() {
-            let label = format!(
-                "Total: {}   Bag: {}",
-                format_copper(total_i32),
-                format_copper(view.bag_silver)
-            );
+            let label = if buy.coin > 0 {
+                let total_coin = u64::from(buy.coin).saturating_mul(u64::from(buy.count));
+                format!("Total: {total_coin} Xu")
+            } else {
+                let total = u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
+                let total_i32 = i32::try_from(total).unwrap_or(i32::MAX);
+                format!(
+                    "Total: {}   Bag: {}",
+                    format_copper(total_i32),
+                    format_copper(view.bag_silver)
+                )
+            };
             push_text(
                 part,
                 screen.root,
@@ -1524,11 +1539,6 @@ pub(crate) fn handle_shop_click(
         if ui.mode == ShopMode::Buy {
             if let Some(slot_idx) = shop_cell_at(shell, cursor, view.page_items.len()) {
                 if let Some(entry) = view.page_items.get(slot_idx) {
-                    if entry.coin_guarded {
-                        ui.status_banner =
-                            Some(format_shop_error(ShopError::CoinCurrencyUnsupported));
-                        return Some(ShopClickOutcome::Consumed);
-                    }
                     return Some(ShopClickOutcome::OpenBuyModal(entry.buy_idx));
                 }
             }
@@ -1550,10 +1560,6 @@ pub(crate) fn handle_shop_click(
     if ui.mode == ShopMode::Buy {
         if let Some(slot_idx) = shop_cell_at(shell, cursor, view.page_items.len()) {
             if let Some(entry) = view.page_items.get(slot_idx) {
-                if entry.coin_guarded {
-                    ui.status_banner = Some(format_shop_error(ShopError::CoinCurrencyUnsupported));
-                    return Some(ShopClickOutcome::Consumed);
-                }
                 return Some(ShopClickOutcome::OpenBuyModal(entry.buy_idx));
             }
         }
@@ -1683,12 +1689,128 @@ mod tests {
         );
         assert_eq!(
             handle_shop_click(&shell, &view, coin_cell, &mut buy_ui),
-            Some(ShopClickOutcome::Consumed)
+            Some(ShopClickOutcome::OpenBuyModal(1))
         );
+        assert!(buy_ui.status_banner.is_none());
+    }
+
+    #[test]
+    fn sync_legacy_buy_modal_toggles_xu_vs_silver_widgets_and_sell_steppers_stay_disabled() {
+        let buy_layout = parse_layout(
+            b"[ImgMain]\n._WndType=WndWindow\nWidth=240\nHeight=160\n\
+              \n[TxtName]\n._WndType=WndText\n._Parent=ImgMain\nWidth=100\nHeight=14\n\
+              \n[EditCount]\n._WndType=WndEdit\n._Parent=ImgMain\nWidth=40\nHeight=14\n\
+              \n[ImgGold]\n._WndType=WndImage\n._Parent=ImgMain\nWidth=14\nHeight=14\n\
+              \n[TxtGold]\n._WndType=WndText\n._Parent=ImgMain\nWidth=40\nHeight=0\n\
+              \n[ImgSliver]\n._WndType=WndImage\n._Parent=ImgMain\nWidth=14\nHeight=14\n\
+              \n[TxtSilver]\n._WndType=WndText\n._Parent=ImgMain\nWidth=40\nHeight=0\n\
+              \n[ImgCopper]\n._WndType=WndImage\n._Parent=ImgMain\nWidth=14\nHeight=14\n\
+              \n[TxtCoin]\n._WndType=WndText\n._Parent=ImgMain\nWidth=40\nHeight=0\n\
+              \n[ImgMoneySY]\n._WndType=WndImage\n._Parent=ImgMain\nWidth=14\nHeight=14\n\
+              \n[TxtMoneySY]\n._WndType=WndText\n._Parent=ImgMain\nWidth=40\nHeight=0\n\
+              \n[BtnOK]\n._WndType=WndButton\n._Parent=ImgMain\nWidth=40\nHeight=14\n\
+              \n[BtnCancel]\n._WndType=WndButton\n._Parent=ImgMain\nWidth=40\nHeight=14\n",
+            LEGACY_SHOP_BUY_MODAL_HASH,
+        );
+        let sell_layout = parse_layout(
+            b"[ImgMain]\n._WndType=WndWindow\nWidth=240\nHeight=160\n\
+              \n[BtnIncrease]\n._WndType=WndButton\n._Parent=ImgMain\nWidth=14\nHeight=14\n\
+              \n[BtnDecrease]\n._WndType=WndButton\n._Parent=ImgMain\nWidth=14\nHeight=14\n",
+            LEGACY_SHOP_SELL_MODAL_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![buy_layout, sell_layout]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_SHOP_BUY_MODAL_HASH));
+        assert!(shell.open(LEGACY_SHOP_SELL_MODAL_HASH));
+        for screen in shell.screens_mut() {
+            bind_legacy_shop_widgets(screen, |_| true);
+        }
+
+        fn widget<'a>(shell: &'a DawnUiShell, hash: u32, name: &str) -> &'a jx2_ui::Widget {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|screen| screen.hash == hash)
+                .unwrap();
+            screen.tree.widget(screen.tree.find(name).unwrap()).unwrap()
+        }
+
+        let buy_hash = LEGACY_SHOP_BUY_MODAL_HASH;
+        let coin_widgets = ["ImgMoneySY", "TxtMoneySY"];
+        let silver_widgets = [
+            "ImgGold",
+            "TxtGold",
+            "ImgSliver",
+            "TxtSilver",
+            "ImgCopper",
+            "TxtCoin",
+        ];
+        assert_eq!(widget(&shell, buy_hash, "TxtMoneySY").local.height, 14);
+        for name in coin_widgets {
+            assert!(widget(&shell, buy_hash, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        for name in ["BtnIncrease", "BtnDecrease"] {
+            assert!(widget(&shell, LEGACY_SHOP_SELL_MODAL_HASH, name)
+                .flags
+                .contains(WidgetFlags::DISABLED));
+        }
+
+        let view = MerchantShopView::default();
+        let mut ui = ShopUiState {
+            pending_buy: Some(PendingShopBuy {
+                buy_idx: 0,
+                name: "Bach Cau Hoan".into(),
+                unit_price_copper: 0,
+                coin: 5,
+                count: 3,
+            }),
+            ..ShopUiState::default()
+        };
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        for name in coin_widgets {
+            assert!(!widget(&shell, buy_hash, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
         assert_eq!(
-            buy_ui.status_banner.as_deref(),
-            Some("Coin items unavailable (U-3)")
+            widget(&shell, buy_hash, "TxtMoneySY").props.get("$Text"),
+            Some(&RawValue::text("15"))
         );
+        for name in silver_widgets {
+            assert!(widget(&shell, buy_hash, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+
+        ui.pending_buy = Some(PendingShopBuy {
+            buy_idx: 1,
+            name: "Herb".into(),
+            unit_price_copper: 10_205,
+            coin: 0,
+            count: 2,
+        });
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        for name in coin_widgets {
+            assert!(widget(&shell, buy_hash, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        for name in silver_widgets {
+            assert!(!widget(&shell, buy_hash, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        for (name, text) in [("TxtGold", "2"), ("TxtSilver", "4"), ("TxtCoin", "10")] {
+            assert_eq!(
+                widget(&shell, buy_hash, name).props.get("$Text"),
+                Some(&RawValue::text(text))
+            );
+        }
     }
 
     #[test]

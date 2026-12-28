@@ -878,7 +878,7 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
-    // Open shop_id=52 (has coin > 0 items) and verify stale modal cleared + U-3 coin badge & click guard.
+    // Opening shop 52 closes the stale modal and exposes items priced in Xu.
     h.send_s2c_and_wait(
         &ServerPacket::OpenSaleSync(S2cOpenSaleSync {
             shop_id: 52,
@@ -890,34 +890,42 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     h.host.tick(h.now_ms);
     assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
-    let coin_texts = draw_texts(&h.host, h.now_ms, &metrics);
-    assert!(coin_texts.iter().any(|t| t.starts_with("COIN ONLY (")));
-    let (coin_x, coin_y) = {
-        let dl = h.host.draw_list(h.now_ms, &metrics);
-        let cmd = dl
-            .texts()
-            .find(|t| t.text.starts_with("COIN ONLY ("))
-            .expect("COIN ONLY text");
-        (cmd.rect.center().x, cmd.rect.center().y)
-    };
-
-    // In Sell mode, clicking a coin-guarded goods cell must NOT emit the coin-error banner.
     click_text_button(&mut h.host, "SELL", h.now_ms, &metrics);
     h.now_ms += 16;
-    click_panel(&mut h.host, coin_x, coin_y, h.now_ms, &metrics);
+    click_text_button(&mut h.host, "1 Xu", h.now_ms, &metrics);
     h.now_ms += 16;
-    assert!(!draw_texts(&h.host, h.now_ms, &metrics)
-        .iter()
-        .any(|t| t.contains("Coin items unavailable (U-3)")));
+    assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
     click_text_button(&mut h.host, "BUY", h.now_ms, &metrics);
     h.now_ms += 16;
-    click_panel(&mut h.host, coin_x, coin_y, h.now_ms, &metrics);
+    click_text_button(&mut h.host, "1 Xu", h.now_ms, &metrics);
     h.now_ms += 16;
-    assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
+    assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
+    let texts = draw_texts(&h.host, h.now_ms, &metrics);
+    assert!(texts.iter().any(|t| t == "Unit: 1 Xu   Qty: 1"));
+    assert!(texts.iter().any(|t| t == "Total: 1 Xu"));
+
+    click_text_button(&mut h.host, "CONFIRM BUY", h.now_ms, &metrics);
+    assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
     assert!(draw_texts(&h.host, h.now_ms, &metrics)
         .iter()
-        .any(|t| t.contains("Coin items unavailable (U-3)")));
+        .any(|t| t == "Insufficient bag coins"));
+    assert!(h.c2s_rx.try_recv().is_err());
+
+    let coin_id = 0x5555_0002;
+    let mut coin_sync =
+        S2cItemSync::new(coin_id, 2, 1, 198, 1, 0, ItemGridCoord::new(ROOM_BAG, 1, 0));
+    coin_sync.cur_durability = 2;
+    coin_sync.max_durability = 999;
+    h.send_s2c_and_wait(&ServerPacket::ItemSync(Box::new(coin_sync)), |s| {
+        s.inventory().and_then(|inv| inv.item(coin_id)).is_some()
+    });
+    click_text_button(&mut h.host, "CONFIRM BUY", h.now_ms, &metrics);
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::for_bag(0, 1).unwrap())
+    );
+    assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
     // 7. Shop -> Storage transition (S2C 0x32/0x0e) keeps F4_INVENTORY_HASH open for KUiStoreBox.
     h.send_s2c_and_wait(
