@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sRandomTaskCallBack, C2sRollAItem, C2sWantedBossHandler, ClientPacket};
+use jx2_protocol::{
+    C2sNotifyBig, C2sNotifyEnvelope, C2sRandomTaskCallBack, C2sRollAItem, C2sWantedBossHandler,
+    ClientPacket,
+};
 use jx2_script::ScriptHostCommand;
 use jx2_social::ChatSendRequest;
 use jx2_ui::layout::{RawValue, WndClass};
@@ -45,6 +48,12 @@ const SCRIPT_BOUNTY_WANTED_QUERY: &str = "__jx2_bounty_wanted_query()";
 const SCRIPT_BOUNTY_WANTED_ACCEPT: &str = "__jx2_bounty_wanted_accept()";
 const SCRIPT_BOUNTY_DICE_ROLL: &str = "__jx2_bounty_dice_roll()";
 const SCRIPT_BOUNTY_DICE_PASS: &str = "__jx2_bounty_dice_pass()";
+const SCRIPT_BOUNTY_WANTED_SUB_PREFIX: &str = "__jx2_bounty_wanted_sub:";
+const SCRIPT_BOUNTY_DICE_GREED: &str = "__jx2_bounty_dice_greed()";
+const SCRIPT_BOUNTY_MONTHLY_AWARD: &str = "__jx2_bounty_monthly_award()";
+const ROLL_ACTION_PASS: u8 = 0;
+const ROLL_ACTION_NEED: u8 = 1;
+const ROLL_ACTION_GREED: u8 = 2;
 const SCRIPT_BOUNTY_DAILY_TAB_PREFIX: &str = "__jx2_bounty_daily_tab:";
 const SCRIPT_BOUNTY_MONTHLY_TAB_PREFIX: &str = "__jx2_bounty_monthly_tab:";
 const SCRIPT_BOUNTY_MONTHLY_PAGE_PREV: &str = "__jx2_bounty_monthly_page:prev";
@@ -170,7 +179,7 @@ impl BountyTab {
         match raw.trim().to_ascii_lowercase().as_str() {
             "dailyguide" | "yunbiao" => Self::DailyGuide,
             "monthlygoals" => Self::MonthlyGoals,
-            "dice" => Self::Dice,
+            "dice" | "diceweave" => Self::Dice,
             "newtaskinfo" | "taskface" => Self::KillerOwn,
             "taskcancel" => Self::KillerCreate,
             _ => Self::KillerAll,
@@ -270,7 +279,7 @@ impl BountyUiState {
                 .find(|s| s.hash == open_hash)
             {
                 self.bind_bounty_widgets(screen, ctx.pak_source);
-                self.sync_widget_labels(screen);
+                self.sync_widget_labels(screen, ctx.session);
             }
         }
     }
@@ -280,7 +289,6 @@ impl BountyUiState {
         screen: &mut OpenScreen,
         pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     ) {
-        // TODO(FEAT-15-44-03): distinguish BtnGreed action byte when TASK-15-44-03 wires typed C2S 0x52 RollAItem.
         for (name, script) in [
             ("BtnClose", SCRIPT_BOUNTY_CLOSE),
             ("btnClose", SCRIPT_BOUNTY_CLOSE),
@@ -291,10 +299,38 @@ impl BountyUiState {
             ("pageUp", SCRIPT_BOUNTY_MONTHLY_PAGE_PREV),
             ("pageDown", SCRIPT_BOUNTY_MONTHLY_PAGE_NEXT),
             ("BtnNeed", SCRIPT_BOUNTY_DICE_ROLL),
-            ("BtnGreed", SCRIPT_BOUNTY_DICE_ROLL),
+            ("BtnGreed", SCRIPT_BOUNTY_DICE_GREED),
         ] {
             if screen.tree.find(name).is_some() {
                 set_widget_button(screen, name, Some(script));
+            }
+        }
+        if matches!(screen.hash, LEGACY_DICE_FRAME_HASH | LEGACY_DICE_HASH) {
+            set_widget_button(screen, "BtnClose", Some(SCRIPT_BOUNTY_DICE_PASS));
+        }
+        if screen.hash == LEGACY_DAILY_GUIDE_HASH {
+            set_widget_button(
+                screen,
+                "listData_btnShow",
+                Some(&format!("{SCRIPT_BOUNTY_WANTED_SUB_PREFIX}0")),
+            );
+            set_widget_button(
+                screen,
+                "listData_btnGoto",
+                Some(&format!("{SCRIPT_BOUNTY_WANTED_SUB_PREFIX}2")),
+            );
+        }
+        if screen.hash == LEGACY_MONTHLY_GOALS_HASH {
+            for idx in 0..3 {
+                let name = format!("WndButton{idx}");
+                if screen.tree.find(&name).is_some() {
+                    set_widget_button(screen, &name, Some(SCRIPT_BOUNTY_MONTHLY_AWARD));
+                    if let Some(id) = screen.tree.find(&name) {
+                        if let Some(w) = screen.tree.widget_mut(id) {
+                            w.class = WndClass::WndLabeledBtn;
+                        }
+                    }
+                }
             }
         }
         for (name, idx) in [("btnRegistration", 0), ("btnAward", 1), ("btnPage", 2)] {
@@ -321,7 +357,7 @@ impl BountyUiState {
         });
     }
 
-    fn sync_widget_labels(&self, screen: &mut OpenScreen) {
+    fn sync_widget_labels(&self, screen: &mut OpenScreen, session: &GameSession) {
         let summary = self.status_banner.clone().unwrap_or_else(|| {
             format!(
                 "{} | Task: {} | Roll: {} | GTask: {}",
@@ -333,23 +369,42 @@ impl BountyUiState {
         });
         match screen.hash {
             LEGACY_DAILY_GUIDE_HASH => {
-                set_text_prop(screen, "txtTitle", &summary);
+                let cond_count = session.activity_interface_conditions().len();
+                let title = if cond_count > 0 {
+                    format!("{summary} | Conditions: {cond_count}")
+                } else {
+                    summary
+                };
+                set_text_prop(screen, "txtTitle", &title);
                 set_widget_visible(screen, "RegDialog", self.daily_sub_tab == 0);
                 set_widget_visible(screen, "Award", self.daily_sub_tab == 1);
                 set_widget_visible(screen, "listData", self.daily_sub_tab != 1);
                 set_widget_visible(screen, "Award_btnCant", false);
                 set_widget_visible(screen, "Award_btnNotGet", false);
             }
-            LEGACY_MONTHLY_GOALS_HASH => set_text_prop(
-                screen,
-                "head",
-                &format!(
+            LEGACY_MONTHLY_GOALS_HASH => {
+                let base = format!(
                     "{} [Tab {} / Page {}]",
                     self.active_tab.label(),
                     self.monthly_sub_tab + 1,
                     self.monthly_page + 1
-                ),
-            ),
+                );
+                let goals = session.monthly_goals();
+                let head_text = if goals.is_empty() {
+                    base
+                } else if let Some(e) = self.selected_monthly_goal_entry(session) {
+                    format!(
+                        "{base} ({} goals: #{} {})",
+                        goals.len(),
+                        e.task_index,
+                        e.title
+                    )
+                } else {
+                    format!("{base} ({} goals)", goals.len())
+                };
+                set_text_prop(screen, "head", &head_text);
+                set_widget_visible(screen, "awardSquare0", !goals.is_empty());
+            }
             LEGACY_DICE_FRAME_HASH | LEGACY_DICE_HASH => set_text_prop(
                 screen,
                 "TimeInfo",
@@ -391,7 +446,7 @@ impl BountyUiState {
         payload
     }
 
-    // TODO(FEAT-15-44): populate WantedBoss UI payload fields (R-13).
+    /// Emits `C2S 0x6a` WantedBoss handler (`z_unpacked.exe 0x00559360`, sub-opcodes `0x00..=0x05`).
     fn emit_wanted_boss(
         &self,
         session: &mut GameSession,
@@ -409,13 +464,40 @@ impl BountyUiState {
         }));
     }
 
-    // TODO(FEAT-15-44): populate RollAItem UI payload fields (R-13).
+    /// Emits `C2S 0x52` RollAItem (`SO2GameSvrD 0x0066a5f4`, Need `1` / Greed `2` / Pass `0`).
     fn emit_roll_a_item(&self, session: &mut GameSession, action: u8, roll_id: u32, item_id: u32) {
         session.queue_client_packet(ClientPacket::RollAItem(C2sRollAItem {
             action,
             roll_id,
             item_id,
         }));
+    }
+
+    /// Emits `C2S 0x55/0x09` (`mg_GetTaskAward`, `SO2GameSvrD 0x006647cb`).
+    fn emit_monthly_goals_award(&self, session: &mut GameSession, task_index: u32, param2: u32) {
+        session.queue_client_packet(ClientPacket::Notify(C2sNotifyEnvelope::Big(
+            C2sNotifyBig::monthly_goals_task_award(task_index, param2),
+        )));
+    }
+
+    fn selected_monthly_goal_entry<'a>(
+        &self,
+        session: &'a GameSession,
+    ) -> Option<&'a jx2_quest::MonthlyGoalEntry> {
+        let entries = session.monthly_goals().entries();
+        let target_type = i32::from(self.monthly_sub_tab) + 1;
+        let idx = usize::from(self.monthly_page);
+        entries
+            .values()
+            .filter(|e| e.task_type == target_type)
+            .nth(idx)
+            .or_else(|| entries.values().nth(idx))
+            .or_else(|| entries.values().next())
+    }
+
+    fn selected_monthly_goal_index(&self, session: &GameSession) -> u32 {
+        self.selected_monthly_goal_entry(session)
+            .map_or(self.active_bounty_id, |e| e.task_index)
     }
 
     fn execute_say_emote(
@@ -456,13 +538,13 @@ impl BountyUiState {
         true
     }
 
-    #[cfg(test)]
+    /// Updates active dice-roll identifiers from live S2C context.
     pub(crate) fn set_roll_context(&mut self, roll_id: u32, item_id: u32) {
         self.active_roll_id = roll_id;
         self.active_roll_item_id = item_id;
     }
 
-    #[cfg(test)]
+    /// Updates the active bounty/wanted task ID from live S2C context.
     pub(crate) fn set_active_bounty_id(&mut self, bounty_id: u32) {
         self.active_bounty_id = bounty_id;
     }
@@ -602,7 +684,7 @@ impl ParityScreenModule for BountyUiState {
                     .iter_mut()
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
-                    self.sync_widget_labels(screen);
+                    self.sync_widget_labels(screen, ctx.session);
                 }
                 return true;
             }
@@ -616,9 +698,26 @@ impl ParityScreenModule for BountyUiState {
                     .iter_mut()
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
-                    self.sync_widget_labels(screen);
+                    self.sync_widget_labels(screen, ctx.session);
                 }
                 return true;
+            }
+        }
+        if let Some(sub_str) = script.strip_prefix(SCRIPT_BOUNTY_WANTED_SUB_PREFIX) {
+            if let Ok(sub_cmd) = sub_str.trim().parse::<u8>() {
+                if sub_cmd <= 0x05 {
+                    self.emit_wanted_boss(
+                        ctx.session,
+                        sub_cmd,
+                        self.active_bounty_id,
+                        u32::from(self.daily_sub_tab),
+                        0,
+                    );
+                    self.status_banner = Some(format!(
+                        "Requested WantedBoss sub 0x{sub_cmd:02x} (0x6a/{sub_cmd:#04x})"
+                    ));
+                    return true;
+                }
             }
         }
         match script.as_str() {
@@ -630,7 +729,7 @@ impl ParityScreenModule for BountyUiState {
                     .iter_mut()
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
-                    self.sync_widget_labels(screen);
+                    self.sync_widget_labels(screen, ctx.session);
                 }
                 true
             }
@@ -642,7 +741,7 @@ impl ParityScreenModule for BountyUiState {
                     .iter_mut()
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
-                    self.sync_widget_labels(screen);
+                    self.sync_widget_labels(screen, ctx.session);
                 }
                 true
             }
@@ -671,21 +770,44 @@ impl ParityScreenModule for BountyUiState {
             SCRIPT_BOUNTY_DICE_ROLL => {
                 self.emit_roll_a_item(
                     ctx.session,
-                    1,
+                    ROLL_ACTION_NEED,
                     self.active_roll_id,
                     self.active_roll_item_id,
                 );
                 self.status_banner = Some("Rolled dice for item (0x52/1)".to_owned());
                 true
             }
+            SCRIPT_BOUNTY_DICE_GREED => {
+                self.emit_roll_a_item(
+                    ctx.session,
+                    ROLL_ACTION_GREED,
+                    self.active_roll_id,
+                    self.active_roll_item_id,
+                );
+                self.status_banner = Some("Greed-rolled dice for item (0x52/2)".to_owned());
+                true
+            }
             SCRIPT_BOUNTY_DICE_PASS => {
                 self.emit_roll_a_item(
                     ctx.session,
-                    0,
+                    ROLL_ACTION_PASS,
                     self.active_roll_id,
                     self.active_roll_item_id,
                 );
                 self.status_banner = Some("Passed dice roll (0x52/0)".to_owned());
+                self.close_screens(ctx.shell);
+                true
+            }
+            SCRIPT_BOUNTY_MONTHLY_AWARD => {
+                let task_index = self.selected_monthly_goal_index(ctx.session);
+                self.emit_monthly_goals_award(
+                    ctx.session,
+                    task_index,
+                    u32::from(self.monthly_sub_tab),
+                );
+                self.status_banner = Some(format!(
+                    "Claimed monthly goal award #{task_index} (0x55/0x09)"
+                ));
                 true
             }
             _ => false,
@@ -695,14 +817,26 @@ impl ParityScreenModule for BountyUiState {
     fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
         if let ParityS2cEvent::GTaskNotify(pkt) = event {
             self.gtask_notify_count = self.gtask_notify_count.saturating_add(1);
-            self.active_bounty_id = u32::from(pkt.param_c);
+            self.set_active_bounty_id(u32::from(pkt.param_c));
+            // Populate roll context only when `param_d` carries a non-zero item ID.
+            if pkt.param_d != 0 {
+                self.set_roll_context(u32::from(pkt.param_c), pkt.param_d);
+            }
             self.status_banner = Some(format!(
                 "GTask notify: task={} state={}",
                 pkt.param_c, pkt.param_b
             ));
-            // S2C 0x33/0x17 (`CDC 0x8f`) opens Bounty/YunBiao; see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §3–§4.
-            self.active_tab = BountyTab::DailyGuide;
-            self.open_active_tab(ctx);
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| Self::is_own_screen_hash(s.hash))
+            {
+                self.sync_widget_labels(screen, ctx.session);
+            } else {
+                self.active_tab = BountyTab::DailyGuide;
+                self.open_active_tab(ctx);
+            }
             return true;
         }
         false
@@ -715,7 +849,7 @@ impl ParityScreenModule for BountyUiState {
             .iter_mut()
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
-            self.sync_widget_labels(screen);
+            self.sync_widget_labels(screen, ctx.session);
         }
     }
 
@@ -1100,6 +1234,211 @@ mod tests {
             );
             assert_eq!(draw_list.stats.quads, 0);
             assert_eq!(draw_list.stats.texts, 0);
+        }
+    }
+
+    #[test]
+    fn diceweave_wanted_boss_subs_roll_actions_and_monthly_goals_award() {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = data_dir.join(pak_name);
+            let archive = PakArchive::open(&pak_path)
+                .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let mut archives = Vec::new();
+        for pak_name in ["update_c.pak", "ui.pak"] {
+            archives.push(PakArchive::open(data_dir.join(pak_name)).expect("open update_c/ui pak"));
+        }
+
+        let mut session =
+            GameSession::new(WorldSimulation::new(vfs.clone()).expect("WorldSimulation::new"));
+        session
+            .attach_quest_catalog_from_vfs(vfs.as_ref())
+            .expect("attach_quest_catalog_from_vfs");
+        assert_eq!(session.monthly_goals().len(), 120);
+        assert_eq!(session.activity_interface_conditions().len(), 537);
+
+        let mut state = BountyUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        state.load_layouts(&archives, &mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 10,
+        };
+
+        assert!(state.handle_open_target(OpenTarget::Bounty, "DiceWeave", &mut ctx));
+        assert_eq!(state.active_tab(), BountyTab::Dice);
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_DICE_FRAME_HASH)
+                .expect("LEGACY_DICE_FRAME_HASH open");
+            assert_eq!(
+                widget_script_of(screen, "BtnClose").as_deref(),
+                Some(SCRIPT_BOUNTY_DICE_PASS)
+            );
+            assert_eq!(
+                widget_script_of(screen, "BtnNeed").as_deref(),
+                Some(SCRIPT_BOUNTY_DICE_ROLL)
+            );
+            assert_eq!(
+                widget_script_of(screen, "BtnGreed").as_deref(),
+                Some(SCRIPT_BOUNTY_DICE_GREED)
+            );
+        }
+
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::GTaskNotify(S2cGTaskNotify {
+                param_a: 1,
+                param_b: 3,
+                param_c: 404,
+                param_d: 909,
+            }),
+            &mut ctx
+        ));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_DICE_FRAME_HASH)
+                .expect("dice screen still open after GTaskNotify");
+            let time_text = widget_text_of(screen, "TimeInfo").unwrap_or_default();
+            assert!(time_text.contains("Roll #404 (Item 909)"), "{time_text}");
+        }
+
+        ctx.session.drain_outbound_packets();
+        for sub in 0..=5u8 {
+            assert!(state.handle_ui_action(
+                &UiAction::RunScript(format!("{SCRIPT_BOUNTY_WANTED_SUB_PREFIX}{sub}")),
+                &mut ctx
+            ));
+        }
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BOUNTY_DICE_ROLL.to_owned()),
+            &mut ctx
+        ));
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BOUNTY_DICE_GREED.to_owned()),
+            &mut ctx
+        ));
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BOUNTY_DICE_PASS.to_owned()),
+            &mut ctx
+        ));
+        let pkts = ctx.session.drain_outbound_packets();
+        let wanted: Vec<_> = pkts
+            .iter()
+            .filter_map(|p| match p {
+                ClientPacket::WantedBossHandler(w) => Some(w),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(wanted.len(), 6);
+        for (sub, w) in (0..=5u8).zip(wanted.iter()) {
+            assert_eq!(w.sub_cmd, sub);
+            assert_eq!(w.param1, 404);
+        }
+        let rolls: Vec<_> = pkts
+            .iter()
+            .filter_map(|p| match p {
+                ClientPacket::RollAItem(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rolls.len(), 3);
+        for (action, r) in [1u8, 2, 0].into_iter().zip(rolls.iter()) {
+            assert_eq!(r.action, action);
+            assert_eq!(r.roll_id, 404);
+            assert_eq!(r.item_id, 909);
+        }
+        assert_eq!(pkts.len(), 9);
+        assert!(pkts.iter().all(|p| matches!(
+            p,
+            ClientPacket::WantedBossHandler(_) | ClientPacket::RollAItem(_)
+        )));
+
+        assert!(state.handle_open_target(OpenTarget::Bounty, "monthlygoals", &mut ctx));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_MONTHLY_GOALS_HASH)
+                .expect("LEGACY_MONTHLY_GOALS_HASH open");
+            let head_text = widget_text_of(screen, "head").unwrap_or_default();
+            assert!(
+                head_text.contains("Monthly Goals [Tab 1 / Page 1]")
+                    && head_text.contains("(120 goals:"),
+                "{head_text}"
+            );
+            let award_id = screen.tree.find("awardSquare0").expect("awardSquare0");
+            assert!(screen.tree.is_visible(award_id));
+            assert_eq!(
+                widget_script_of(screen, "WndButton0").as_deref(),
+                Some(SCRIPT_BOUNTY_MONTHLY_AWARD)
+            );
+            let btn0_id = screen.tree.find("WndButton0").expect("WndButton0");
+            assert_eq!(
+                screen.tree.widget(btn0_id).unwrap().class,
+                WndClass::WndLabeledBtn
+            );
+        }
+        let expected_task_index = state.selected_monthly_goal_index(ctx.session);
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BOUNTY_MONTHLY_AWARD.to_owned()),
+            &mut ctx
+        ));
+        let pkts = ctx.session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::Notify(C2sNotifyEnvelope::Big(b))
+                if b.sub_opcode == C2sNotifyBig::SUB_MONTHLY_GOALS_TASK_AWARD
+                    && b.param1 == state.selected_monthly_goal_index(ctx.session)
+                    && b.param1 == expected_task_index
+        )));
+
+        assert!(state.handle_open_target(OpenTarget::Bounty, "dailyguide", &mut ctx));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_DAILY_GUIDE_HASH)
+                .expect("LEGACY_DAILY_GUIDE_HASH open");
+            let title = widget_text_of(screen, "txtTitle").unwrap_or_default();
+            assert!(title.contains("Conditions: 537"), "{title}");
+            assert_eq!(
+                widget_script_of(screen, "listData_btnShow").as_deref(),
+                Some("__jx2_bounty_wanted_sub:0")
+            );
+            assert_eq!(
+                widget_script_of(screen, "listData_btnGoto").as_deref(),
+                Some("__jx2_bounty_wanted_sub:2")
+            );
         }
     }
 

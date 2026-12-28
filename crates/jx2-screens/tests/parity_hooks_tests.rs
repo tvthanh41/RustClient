@@ -633,6 +633,7 @@ fn open_target_table_covers_3v3_xvxrank_and_stage1_targets() {
         ("NewTaskInfo", OpenTarget::Bounty),
         ("TaskFace", OpenTarget::Bounty),
         ("TaskCancel", OpenTarget::Bounty),
+        ("DiceWeave", OpenTarget::Bounty),
         ("tongcreate", OpenTarget::Friends),
         ("SeriesPlate", OpenTarget::Collection),
         ("PetBook", OpenTarget::PetBook),
