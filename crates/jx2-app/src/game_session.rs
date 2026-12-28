@@ -23,9 +23,10 @@ use jx2_item::{
     EquipmentView, IbShopCatalog, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
     ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails,
     ResolvedBookAppendix, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger, VipCardEntry,
-    EQUIP_SLOT_COUNT, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY,
-    ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
-    VIP_CARD_ACTIVATE_TIME_TASK_ID, VIP_CARD_ID_TASK_ID, VIP_CARD_MONTHLY_YM_TASK_ID,
+    EQUIP_SLOT_COUNT, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_GUILD_BOX, ROOM_HAND,
+    ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER,
+    ROOM_TRADE_SELF, VIP_CARD_ACTIVATE_TIME_TASK_ID, VIP_CARD_ID_TASK_ID,
+    VIP_CARD_MONTHLY_YM_TASK_ID,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, CrossMapAdvance,
@@ -823,6 +824,7 @@ pub struct GameSession {
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
     guild_base_refresh_epoch: u64,
+    guild_box_open: bool,
     silver: SilverLedger,
     trade: TradeSessionState,
     seller_stall: SellerStallState,
@@ -924,6 +926,7 @@ impl GameSession {
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
             guild_base_refresh_epoch: 0,
+            guild_box_open: false,
             silver: SilverLedger::default(),
             trade: TradeSessionState::default(),
             seller_stall: SellerStallState::default(),
@@ -2497,6 +2500,61 @@ impl GameSession {
         }
         if target.room == ROOM_STORAGE {
             self.storage.validate_storage_coord(target.x, target.y)?;
+        }
+        if self.request_item_move(item_id, target, requirements) {
+            Ok(())
+        } else {
+            Err(StorageError::InvalidMove)
+        }
+    }
+
+    /// Opens the guild storage box locally (`ROOM_GUILD_BOX = 19`, 5×12) with no C2S packet.
+    pub fn open_guild_box_local(&mut self) {
+        self.guild_box_open = true;
+    }
+
+    /// Closes the guild storage box locally (`ROOM_GUILD_BOX = 19`) with no C2S packet.
+    pub fn close_guild_box_local(&mut self) {
+        self.guild_box_open = false;
+    }
+
+    /// Returns whether the guild storage box (`ROOM_GUILD_BOX = 19`) is currently open locally.
+    #[must_use]
+    pub const fn is_guild_box_open(&self) -> bool {
+        self.guild_box_open
+    }
+
+    /// Moves an item involving `ROOM_GUILD_BOX` (`19`, 5×12) while the guild box is open over `C2S 0x25` (`C2sPlayerMoveItem`).
+    pub fn guild_box_move_item(
+        &mut self,
+        item_id: u32,
+        target: InventoryLocation,
+        requirements: EquipRequirements,
+    ) -> Result<(), StorageError> {
+        if !self.guild_box_open {
+            return Err(StorageError::NotOpen);
+        }
+        let session = self
+            .items
+            .as_ref()
+            .ok_or(StorageError::ItemsNotConfigured)?;
+        let placed = session
+            .inventory
+            .item(item_id)
+            .ok_or(StorageError::InvalidLocation)?;
+        let src = placed.location;
+        if src.room != ROOM_GUILD_BOX && target.room != ROOM_GUILD_BOX {
+            return Err(StorageError::InvalidLocation);
+        }
+        let guild_room = session
+            .inventory
+            .room_view(ROOM_GUILD_BOX)
+            .ok_or(StorageError::InvalidLocation)?;
+        if (src.room == ROOM_GUILD_BOX && (src.x >= guild_room.width || src.y >= guild_room.height))
+            || (target.room == ROOM_GUILD_BOX
+                && (target.x >= guild_room.width || target.y >= guild_room.height))
+        {
+            return Err(StorageError::InvalidLocation);
         }
         if self.request_item_move(item_id, target, requirements) {
             Ok(())
@@ -6549,6 +6607,7 @@ impl GameSession {
                 self.party.reset();
                 self.guild.reset();
                 self.guild_base_refresh_epoch = 0;
+                self.guild_box_open = false;
                 self.silver.reset();
                 self.trade.reset();
                 self.clear_trade_rooms();
@@ -6583,6 +6642,7 @@ impl GameSession {
                 self.silver.set_initial(p.bag_silver, p.storage_silver);
                 self.shop.close_local();
                 self.equip_shop.close_local();
+                self.guild_box_open = false;
                 if self.storage_owner_dw_id != Some(p.player_id) {
                     self.storage.reset();
                     self.storage_owner_dw_id = Some(p.player_id);
@@ -6732,6 +6792,9 @@ impl GameSession {
                     .is_err())
         {
             return reject_local("move", item_id, "storage coord invalid");
+        }
+        if !self.guild_box_open && (src.room == ROOM_GUILD_BOX || target.room == ROOM_GUILD_BOX) {
+            return reject_local("move", item_id, "guild box closed");
         }
         let Some(target_room) = session.inventory.room_view(target.room) else {
             return reject_local("move", item_id, "no target room");
