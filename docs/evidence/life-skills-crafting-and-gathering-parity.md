@@ -121,3 +121,14 @@
 | `enhance.rs:495-502` `C2sBaGuaSuit::Sub2 { params: [0; 4] }` | `TASK-15-38` (`R-07`, `EnhanceUiState`) | `TASK-15-39` fixes `crafting.rs:255-261` only; `EnhanceUiState` belongs to `TASK-15-38`. |
 | `C2S 0x26/0x26` typed sub-opcode registry | `TASK-05-21` (`R-06B`) | `TASK-15-39` emits the 6-byte frame via existing `C2sNotify::new(0x26, 1)` for legacy `OperationRequest(0x2a, 0, 1)`. |
 | `LEGACY_LIFE_SKILL_ICON_HASH` (`0x2af9_7e06`) | Already live (`skill_screen.rs:25`, `host.rs:1298,1303-1308`) | `crafting.rs:35,162,365` is a dead duplicate load to prune in `TASK-15-39`. |
+
+## 2026-12-28 Addendum — TASK-15-39-01 implementation
+
+- The user directed execution on the clean, `main`-derived `feat/TASK-15-39-01` branch. The task’s historical branch name identifies the original feature plan.
+- The routing tests use the installed client VFS to initialize `WorldSimulation` and `GameSession` through the public APIs used by `parity_hooks_tests.rs`. The integration tests register fallback panel layouts through `world_item_layouts()` and inject encoded server packets through `GameSession::feed_network_frame`. The F5 unit test supplies a synthetic `CraftCatalog` and omits the VFS from `ParityModuleCtx` so crafting selection is independent of the installed skill tables.
+
+## 2026-12-28 Addendum — TASK-15-39-01: Baseline sibling-test exception
+
+- **Decision:** Accept 2 pre-existing `system_huds_parity_tests` failures as documented baseline exceptions; do not hold `TASK-15-39-01` or fix `KUiLoading` on this branch.
+- **Alternatives considered:** (1) hold the task until `TASK-15-48-05` remediates `KUiLoading` and rebase; (2) fix the out-of-scope `KUiLoading` guard here; (3) accept documented baseline exceptions with 100% of owned/affected behavior passing.
+- **Rationale:** `anti_enthrallment_switches_stage_buttons_tip_and_click_message` (`system_huds_parity_tests.rs:856`) and `notice_func_zone_gates_buttons_by_map_id_and_dispatches_open` (`:1301`) fail identically on clean baseline `067fb91b` via the `TASK-15-48-02` `enter_legacy_economy_world`/`KUiLoading` cached-`VfsFailure` click-blocking regression. Neither overlaps `TASK-15-39-01`'s ACs, STOP gates, or Pre-flight (no `world_huds.rs`/`AntiEnthrallment`/`NoticeFuncZone` changes); 14/16 tests in that suite pass, including all crafting/opensync-adjacent tests, and the `3v3`/`topscore` dispatches are covered by `script_bridge_tests` (6/6) and `parity_hooks_tests` (13/13). Matches the `TASK-10-20-03` and `TASK-14-15-02` precedents. `KUiLoading` remediation stays tracked separately (`TASK-15-48-05`) before Feature Review / full workspace gate.

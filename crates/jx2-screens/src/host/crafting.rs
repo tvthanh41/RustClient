@@ -9,7 +9,7 @@ use jx2_app::{GameSession, GameSessionParityExt};
 use jx2_item::CraftCatalog;
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCatchLifeSkill, C2sComposeSilingMountBegin, C2sComposeSilingMountCancel,
-    C2sItemCompose, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
+    C2sItemCompose, C2sSwordCollectorClean, C2sSwordCollectorUpgrade, S2cOpenUiSync,
 };
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -22,6 +22,7 @@ use jx2_vfs::{PakArchive, VirtualFileSystem};
 use crate::host::enhance::{
     collect_bagua_compose_item_ids, collect_enhance_and_bag_items, LEGACY_BAGUA_COMPOSE_ENH_HASH,
 };
+use crate::host::skill_screen::LiveSkillRecipeOpen;
 use crate::host::trade::{set_text_prop, set_widget_enabled, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
@@ -29,7 +30,6 @@ use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_COMPOSE_ITEM_HASH: u32 = 0x082c_4d08; // \ui\第三版\物品合成.ini
 pub const LEGACY_NEW_GATHER_HASH: u32 = 0xd034_c259; // \ui\第三版\快捷采集.ini
-pub const LEGACY_LIFE_SKILL_ICON_HASH: u32 = 0x2af9_7e06; // \ui\第三版\生活技能.ini
 pub const LEGACY_SWORD_COLLECTOR_HASH: u32 = 0xc992_b1b5; // \ui\第三版\UpgradeSwordCollectorEquipment.ini
 pub const LEGACY_COMPOSE_MOUNT_HASH: u32 = 0x7f02_2fda; // \ui\第三版\ComposeMount.ini
 
@@ -155,7 +155,6 @@ impl CraftingUiState {
             hash,
             LEGACY_COMPOSE_ITEM_HASH
                 | LEGACY_NEW_GATHER_HASH
-                | LEGACY_LIFE_SKILL_ICON_HASH
                 | LEGACY_SWORD_COLLECTOR_HASH
                 | LEGACY_COMPOSE_MOUNT_HASH
                 | LEGACY_BAGUA_COMPOSE_ENH_HASH
@@ -210,6 +209,67 @@ impl CraftingUiState {
                 (LEGACY_COMPOSE_MOUNT_HASH, COMPOSE_MOUNT_PANEL_HASH)
             }
         }
+    }
+
+    fn open_craft_screen(&mut self, screen_kind: ActiveCraftScreen, ctx: &mut ParityModuleCtx<'_>) {
+        self.reconcile_open_state(ctx.shell);
+        self.ensure_loaded(ctx.vfs);
+        self.close_all_craft_screens(ctx.shell);
+        self.active_screen = Some(screen_kind);
+        self.selected_item_id = collect_enhance_and_bag_items(ctx.session)
+            .into_iter()
+            .next()
+            .map(|(id, _)| id);
+        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
+        if let Some(open_hash) = crate::host::open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            legacy_hash,
+            fallback_hash,
+            false,
+        ) {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == open_hash)
+            {
+                bind_craft_buttons(screen, ctx.pak_source);
+            }
+        }
+        self.sync_craft_widgets(ctx.shell, ctx.session);
+    }
+
+    pub(crate) fn open_live_skill_recipe(
+        &mut self,
+        open: &LiveSkillRecipeOpen,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        self.ensure_loaded(ctx.vfs);
+        let Some(skill_id) = open.skill_id.map(u32::from) else {
+            self.open_craft_screen(ActiveCraftScreen::ComposeItem, ctx);
+            return true;
+        };
+        let is_gather = match self.catalog.as_ref() {
+            Some(catalog) if catalog.gather_skill(skill_id).is_some() => true,
+            Some(catalog) if catalog.compose_skill(skill_id).is_some() => false,
+            _ => open.skill_type == Some(0),
+        };
+        if is_gather {
+            self.selected_gather_skill_id = skill_id;
+            self.open_craft_screen(ActiveCraftScreen::NewGather, ctx);
+        } else {
+            if let Some(first_recipe_id) = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.recipes_for_skill(skill_id).first().map(|r| r.id))
+            {
+                self.selected_recipe_id = first_recipe_id;
+            }
+            self.open_craft_screen(ActiveCraftScreen::ComposeItem, ctx);
+        }
+        true
     }
 
     fn submit_confirm(&mut self, ctx: &mut ParityModuleCtx<'_>) -> bool {
@@ -823,7 +883,6 @@ impl ParityScreenModule for CraftingUiState {
         for hash in [
             LEGACY_COMPOSE_ITEM_HASH,
             LEGACY_NEW_GATHER_HASH,
-            LEGACY_LIFE_SKILL_ICON_HASH,
             LEGACY_SWORD_COLLECTOR_HASH,
             LEGACY_COMPOSE_MOUNT_HASH,
             LEGACY_BAGUA_COMPOSE_ENH_HASH,
@@ -850,6 +909,19 @@ impl ParityScreenModule for CraftingUiState {
         Self::is_own_screen_hash(screen.hash)
     }
 
+    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        // The legacy dispatcher falls through from offline trade to mount compose.
+        let screen_kind = match event.ui_id {
+            S2cOpenUiSync::UI_ID_SWORD_COLLECTOR => ActiveCraftScreen::SwordCollector,
+            S2cOpenUiSync::UI_ID_OFFLINE_TRADE | S2cOpenUiSync::UI_ID_MOUNT_COMPOSE => {
+                ActiveCraftScreen::ComposeMount
+            }
+            _ => return false,
+        };
+        self.open_craft_screen(screen_kind, ctx);
+        true
+    }
+
     fn handle_open_target(
         &mut self,
         target: OpenTarget,
@@ -860,7 +932,6 @@ impl ParityScreenModule for CraftingUiState {
             return false;
         }
         self.reconcile_open_state(ctx.shell);
-        self.ensure_loaded(ctx.vfs);
         let screen_kind = match raw_target.trim().to_ascii_lowercase().as_str() {
             "bagua" => ActiveCraftScreen::BaguaCompose,
             "swordcollector" => ActiveCraftScreen::SwordCollector,
@@ -870,34 +941,9 @@ impl ParityScreenModule for CraftingUiState {
         };
         if self.active_screen == Some(screen_kind) {
             self.close_all_craft_screens(ctx.shell);
-            self.sync_craft_widgets(ctx.shell, ctx.session);
             return true;
         }
-        self.close_all_craft_screens(ctx.shell);
-        self.active_screen = Some(screen_kind);
-        self.selected_item_id = collect_enhance_and_bag_items(ctx.session)
-            .into_iter()
-            .next()
-            .map(|(id, _)| id);
-        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
-        if let Some(open_hash) = crate::host::open_preferred_world_screen(
-            ctx.shell,
-            ctx.pak_source,
-            ctx.audio,
-            legacy_hash,
-            fallback_hash,
-            false,
-        ) {
-            if let Some(screen) = ctx
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == open_hash)
-            {
-                bind_craft_buttons(screen, ctx.pak_source);
-            }
-        }
-        self.sync_craft_widgets(ctx.shell, ctx.session);
+        self.open_craft_screen(screen_kind, ctx);
         true
     }
 
@@ -1007,7 +1053,8 @@ impl ParityScreenModule for CraftingUiState {
 mod tests {
     use super::*;
     use jx2_item::{
-        default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_ENHANCE,
+        default_profile_rooms, ComposeSkillDef, CraftRecipeDef, EquipmentSlot, GatherSkillDef,
+        ItemKey, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_ENHANCE,
     };
     use jx2_protocol::{
         ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
@@ -1017,6 +1064,128 @@ mod tests {
     use jx2_vfs::FindFileMode;
     use jx2_world::WorldSimulation;
     use std::path::PathBuf;
+
+    #[test]
+    fn open_live_skill_recipe_branches_gather_vs_compose_and_prunes_life_skill_icon() {
+        assert!(!CraftingUiState::is_own_screen_hash(0x2af9_7e06));
+
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            vfs.add_package(PakArchive::open(pak_path).expect("open pak"));
+        }
+        let mut session = GameSession::new(WorldSimulation::new(Arc::new(vfs)).expect("sim"));
+        let mut catalog = CraftCatalog::default();
+        catalog.gather_skills.insert(
+            1,
+            GatherSkillDef {
+                id: 1,
+                name: "Gather".into(),
+                action: String::new(),
+                item_exp: 0,
+                height_change: 0,
+                time_ticks: 0,
+                belong: 0,
+                left_stuff: String::new(),
+                icon: String::new(),
+                gather_list_file: String::new(),
+                drop_rate_file: String::new(),
+                exp_setting_file: String::new(),
+                desc: String::new(),
+            },
+        );
+        catalog.compose_skills.insert(
+            2,
+            ComposeSkillDef {
+                id: 2,
+                name: "Compose".into(),
+                belong: 0,
+                icon: String::new(),
+                desc: String::new(),
+                level_exp_file: String::new(),
+                bgm_file: String::new(),
+            },
+        );
+        catalog.recipes.push(CraftRecipeDef {
+            id: 42,
+            name: "Recipe".into(),
+            belong_skill_id: 2,
+            produce: ItemKey {
+                genre: 0,
+                detail: 0,
+                particular: 0,
+            },
+            secondary_produce: None,
+            stuffs: Vec::new(),
+            tool: None,
+            need_more: 0,
+            level: 1,
+            stamina_cost: 0,
+            exp_gain: 0,
+            recipe_detail: 0,
+            make_time_ticks: 0,
+            equip_type: 0,
+            identify: false,
+        });
+        let mut state = CraftingUiState {
+            catalog: Some(catalog),
+            selected_gather_skill_id: 0,
+            ..CraftingUiState::default()
+        };
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 16,
+        };
+        let mut open = LiveSkillRecipeOpen {
+            widget_name: "TabPage_1_btnSkill1".into(),
+            target_screen: "crafting",
+            skill_type: Some(0),
+            skill_id: Some(1),
+            level: Some(1),
+        };
+
+        assert!(state.open_live_skill_recipe(&open, &mut ctx));
+        assert_eq!(state.active_screen, Some(ActiveCraftScreen::NewGather));
+        assert_eq!(state.selected_gather_skill_id, 1);
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == NEW_GATHER_PANEL_HASH));
+
+        open.skill_type = Some(1);
+        open.skill_id = Some(2);
+        assert!(state.open_live_skill_recipe(&open, &mut ctx));
+        assert_eq!(state.active_screen, Some(ActiveCraftScreen::ComposeItem));
+        assert_eq!(state.selected_recipe_id, 42);
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == COMPOSE_ITEM_PANEL_HASH));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == NEW_GATHER_PANEL_HASH));
+    }
 
     #[test]
     fn crafting_gather_bagua_sword_and_siling_emit_expected_packets() {

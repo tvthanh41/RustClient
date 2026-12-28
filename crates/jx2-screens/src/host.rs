@@ -12415,13 +12415,32 @@ impl ScreenHost {
                     } else {
                         "TabPage_1_btnSkill4"
                     };
-                    if let Some(_open) = skill_screen::resolve_live_skill_recipe_open(
+                    if let Some(open) = skill_screen::resolve_live_skill_recipe_open(
                         &world.session,
                         world.skill_ui.live_skill_page,
                         widget_name,
                     ) {
-                        // TODO(FEAT-15-39-01): pass `_open` to `CraftingUiState::open_live_skill_recipe`.
-                        result.redraw = true;
+                        let vfs = Self::resolve_world_vfs(
+                            self.world_vfs_override.as_ref(),
+                            self.world_bootstrap.as_ref(),
+                        );
+                        let mut parity_ctx = ParityModuleCtx {
+                            shell: &mut self.shell,
+                            session: &mut world.session,
+                            pak_source: self.pak_source.as_ref(),
+                            vfs,
+                            audio: self.audio.as_ref(),
+                            last_cursor: self.last_cursor,
+                            now_ms,
+                        };
+                        if world
+                            .parity
+                            .crafting
+                            .open_live_skill_recipe(&open, &mut parity_ctx)
+                        {
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
                     }
                 }
                 skill_screen::SCRIPT_F5_LIVE_FORWARD => {
