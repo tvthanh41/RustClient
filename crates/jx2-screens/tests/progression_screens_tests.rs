@@ -6,12 +6,13 @@ use economy_legacy_common::{
 };
 use jx2_app::keycodes::KeyCode;
 use jx2_protocol::{
-    C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, S2cPlayerAttrSync, S2cSyncTaskValue,
-    ServerPacket,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, S2cPlayerAttrSync,
+    S2cPlayerCharmSync, S2cSyncTaskValue, ServerPacket,
 };
 use jx2_screens::host::{
-    ScreenHost, LEGACY_CHAT_PANEL_HASH, LEGACY_FAIR_HASH, LEGACY_FAIR_HELP_HASH,
-    LEGACY_MOMENTUM_HASH,
+    ScreenHost, LEGACY_CHARM_FRAME_HASH, LEGACY_CHARM_MAIN_HASH, LEGACY_CHARM_RANK_HASH,
+    LEGACY_CHAT_PANEL_HASH, LEGACY_FAIR_HASH, LEGACY_FAIR_HELP_HASH, LEGACY_MOMENTUM_HASH,
+    LEGACY_PET_BOOK_HASH, LEGACY_PET_COMPOSE_HASH,
 };
 use jx2_ui::{render::FontMetrics, Widget, WidgetFlags, WndClass, LEGACY_F3_FRAME_HASH};
 
@@ -153,4 +154,285 @@ fn fair_screen_and_help_load_real_pak_bind_view_and_emit_c2s_0x55_0x06() {
         );
         wait_for_c2s(&mut h.host,&h.c2s_rx,&mut h.now_ms,|packet|matches!(packet,ClientPacket::Notify(C2sNotifyEnvelope::Big(b)) if b.sub_opcode==C2sNotifyBig::SUB_FAIR_ACTION&&(b.param1,b.param2)==params)).unwrap_or_else(||panic!("Missing Fair action from {button}"));
     }
+}
+
+#[test]
+fn charm_frame_main_rank_load_real_pak_bind_view_and_emit_c2s_0x26_0x33() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    h.host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F6\", \"\", \"Open([[charm]])\")\n",
+        )
+        .expect("shortcut ini");
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::PlayerCharmSync(S2cPlayerCharmSync {
+            values: [120, 80, 0],
+            reserved: [0; 8],
+            charm: 500,
+            tail_value: 3,
+        }),
+    );
+
+    press_key(&mut h.host, KeyCode::F6, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_CHARM_FRAME_HASH));
+    assert!(is_open(&h.host, LEGACY_CHARM_MAIN_HASH));
+
+    let main_rect = widget(&h.host, LEGACY_CHARM_MAIN_HASH, "Main").absolute;
+    assert_eq!(
+        (main_rect.x, main_rect.y, main_rect.width, main_rect.height),
+        (220, 132, 336, 376)
+    );
+    let tab1 = widget(&h.host, LEGACY_CHARM_FRAME_HASH, "btnPageTab_1");
+    assert!(tab1.local.width > 0 && tab1.local.height > 0);
+    assert_eq!(
+        widget(&h.host, LEGACY_CHARM_MAIN_HASH, "Description_richText").class,
+        WndClass::WndRichText
+    );
+    assert_eq!(
+        widget(
+            &h.host,
+            LEGACY_CHARM_MAIN_HASH,
+            "GeneralView_processBar_Label"
+        )
+        .class,
+        WndClass::WndText
+    );
+    assert_eq!(
+        widget(&h.host, LEGACY_CHARM_MAIN_HASH, "GeneralView_txtTotalPoint")
+            .props
+            .get_text("$Text")
+            .unwrap(),
+        "500"
+    );
+    let detail = widget(&h.host, LEGACY_CHARM_MAIN_HASH, "DetailView_txtPoint")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(detail.contains("120/80"), "{detail}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHARM_MAIN_HASH,
+        "Toolbar_btnRankAward",
+        &mut h.now_ms,
+        &metrics,
+    );
+    wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |packet| {
+        matches!(
+            packet,
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(n))
+                if n.sub_opcode == C2sNotify::SUB_CHARM_ACTION && n.param == 0x59
+        )
+    })
+    .expect("Expected C2S 0x26/0x33 charm action 0x59");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHARM_FRAME_HASH,
+        "btnPageTab_1",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(is_open(&h.host, LEGACY_CHARM_RANK_HASH));
+    let rank_main = widget(&h.host, LEGACY_CHARM_RANK_HASH, "Main").absolute;
+    assert_eq!(
+        (rank_main.x, rank_main.y, rank_main.width, rank_main.height),
+        (220, 132, 336, 376)
+    );
+    let list_player = widget(&h.host, LEGACY_CHARM_RANK_HASH, "RankList_listPlayer");
+    let list_rank = widget(&h.host, LEGACY_CHARM_RANK_HASH, "RankList_listRank");
+    assert_eq!(list_player.class, WndClass::WndList);
+    assert_eq!(list_rank.class, WndClass::WndList);
+    assert!(list_rank.local.x >= list_player.local.x + list_player.local.width);
+    assert!(list_rank.local.width <= 130);
+    for name in ["RankNameData", "RankTitleData", "Description"] {
+        assert!(
+            widget(&h.host, LEGACY_CHARM_RANK_HASH, name)
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "{name}"
+        );
+    }
+    let rank_time = widget(&h.host, LEGACY_CHARM_RANK_HASH, "RankTitle_txtTime")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(rank_time.contains("Rank 3"), "{rank_time}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHARM_FRAME_HASH,
+        "btnClose",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(!is_open(&h.host, LEGACY_CHARM_FRAME_HASH));
+    assert!(!is_open(&h.host, LEGACY_CHARM_MAIN_HASH));
+    assert!(!is_open(&h.host, LEGACY_CHARM_RANK_HASH));
+}
+
+#[test]
+fn pet_book_loads_real_pak_binds_summary_and_catalog_and_emits_pet_action() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    h.host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F7\", \"\", \"Open([[petbook]])\")\n",
+        )
+        .expect("shortcut ini");
+    for (task_id, value) in [(2560u32, 4500i32), (2907, 101), (2912, 0)] {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+
+    press_key(&mut h.host, KeyCode::F7, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_PET_BOOK_HASH));
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_BOOK_HASH, "Main").class,
+        WndClass::WndImage
+    );
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_BOOK_HASH, "WndTitle").class,
+        WndClass::WndText
+    );
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_BOOK_HASH, "txtOptMsg").class,
+        WndClass::WndText
+    );
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_BOOK_HASH, "Items").class,
+        WndClass::WndObjectBox
+    );
+    let need_time = widget(&h.host, LEGACY_PET_BOOK_HASH, "txtNeedTime")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(
+        need_time.contains("Speed: 5") && need_time.contains("Lingli: 45"),
+        "{need_time}"
+    );
+    let describe = widget(&h.host, LEGACY_PET_BOOK_HASH, "txtDescribe")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(describe.contains("ExpSpeed: 18"), "{describe}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_PET_BOOK_HASH,
+        "btnStart",
+        &mut h.now_ms,
+        &metrics,
+    );
+    wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |packet| {
+        matches!(
+            packet,
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(n))
+                if n.sub_opcode == C2sNotify::SUB_PET_AUXILIARY && n.param == 0
+        )
+    })
+    .expect("Expected C2S 0x26/0x41 pet auxiliary action");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_PET_BOOK_HASH,
+        "BtnClose",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(!is_open(&h.host, LEGACY_PET_BOOK_HASH));
+}
+
+#[test]
+fn pet_compose_loads_real_pak_binds_rates_and_pet_list() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    h.host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F8\", \"\", \"Open([[petcompose]])\")\n",
+        )
+        .expect("shortcut ini");
+    for (task_id, value) in [(2560u32, 3000i32), (2907, 101), (2908, 102)] {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+
+    press_key(&mut h.host, KeyCode::F8, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_PET_COMPOSE_HASH));
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_COMPOSE_HASH, "Main").class,
+        WndClass::WndImage
+    );
+    assert_eq!(
+        widget(&h.host, LEGACY_PET_COMPOSE_HASH, "WndTitle").class,
+        WndClass::WndText
+    );
+    let list_pet = widget(&h.host, LEGACY_PET_COMPOSE_HASH, "listPet");
+    assert_eq!(list_pet.class, WndClass::WndList);
+    assert_eq!(
+        (list_pet.local.y, list_pet.local.height),
+        (278, 70),
+        "listPet local rect: {:?}",
+        list_pet.local
+    );
+    let screen = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_PET_COMPOSE_HASH)
+        .unwrap();
+    let list_id = screen.tree.find("listPet").unwrap();
+    assert_eq!(screen.tree.list_model(list_id).unwrap().len(), 2);
+    assert!(widget(&h.host, LEGACY_PET_COMPOSE_HASH, "_StrRes")
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+    let list_title = widget(&h.host, LEGACY_PET_COMPOSE_HASH, "txtListTitle")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(
+        list_title.contains("Pets (2)") && list_title.contains("Target Lv.1"),
+        "{list_title}"
+    );
+    let describe = widget(&h.host, LEGACY_PET_COMPOSE_HASH, "txtDescribe")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(describe.contains("Rate(total=4->Lv.1):"), "{describe}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_PET_COMPOSE_HASH,
+        "btnSelStates",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let list_title = widget(&h.host, LEGACY_PET_COMPOSE_HASH, "txtListTitle")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(list_title.contains("Target Lv.2"), "{list_title}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_PET_COMPOSE_HASH,
+        "BtnClose",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(!is_open(&h.host, LEGACY_PET_COMPOSE_HASH));
 }
