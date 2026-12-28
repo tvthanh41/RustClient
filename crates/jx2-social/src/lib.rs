@@ -28,10 +28,10 @@ pub use guild::{
     filter_and_sort_members, parse_tong_totem_tsv, validate_guild_action,
     validate_guild_action_packets, GuildActionError, GuildActionRequest, GuildEventEntry,
     GuildMemberMetadata, GuildMemberSortKey, GuildMemberView, GuildMembershipEffect, GuildNotice,
-    GuildNoticeKind, GuildPanelView, GuildStore, TongTotemEntry, GUILD_REFRESH_COOLDOWN_MS,
-    MAX_GUILD_DECLARATION_TCVN3_BYTES, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES,
-    MAX_GUILD_TEXT_TCVN3_BYTES, MAX_GUILD_TREASURY_SILVER_COPPER, MAX_RECENT_GUILD_EVENTS,
-    TONG_TOTEM_PATH,
+    GuildNoticeKind, GuildPanelView, GuildStore, GuildTotemView, TongTotemEntry,
+    GUILD_REFRESH_COOLDOWN_MS, MAX_GUILD_DECLARATION_TCVN3_BYTES,
+    MAX_GUILD_MEMBER_NAME_TCVN3_BYTES, MAX_GUILD_TEXT_TCVN3_BYTES,
+    MAX_GUILD_TREASURY_SILVER_COPPER, MAX_RECENT_GUILD_EVENTS, TONG_TOTEM_PATH,
 };
 
 pub use mail::{
