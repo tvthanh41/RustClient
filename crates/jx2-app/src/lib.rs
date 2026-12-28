@@ -37,6 +37,9 @@ pub use game_session::{
     MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
+pub use jx2_quest::{
+    PlayerConditionContext, QuestConfigTables, QuestTriggerTables, TaskClearPeriod, TaskWriteResult,
+};
 pub use jx2_world::LocalCombatAttributes;
 pub use news_and_sysmsg::{
     classify_show_chat_side_effect, format_sysmsg, is_known_lua_open_target,
