@@ -1,7 +1,7 @@
 //! Standalone 3D character preview renderer for Role Select, Create Role, and F3 Character views.
 //!
 //! Parses `\ui\common\role_resource.ini` (`0x9080eb56`, GBK encoded) and renders either a
-//! 3-part `NpcRes` paperdoll (`RolePreviewTarget::RoleSelect`) or single-mesh archetype preview
+//! `NpcRes` paperdoll (`RolePreviewTarget::RoleSelect`) or single-mesh archetype preview
 //! (`RolePreviewTarget::CreateRole`) into any `wgpu::TextureView` and viewport rectangle.
 //! See `docs/evidence/role-select-wire-and-3d-preview.md` (§4 and Addendum §3).
 
@@ -12,11 +12,13 @@ use jx2_render::material::{
     decode_subset_texture_rgba, resolve_subset_texture_paths, subset_texture_cache_key,
 };
 use jx2_render::{
-    build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text, hash_gbk_path,
-    read_vfs_gbk, AnimationSetFile, EntityRenderPipeline, EntityTextureCache, MaterialFile,
-    MaterialSubset, MeshFile, Model3D, NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
+    build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text,
+    decorate_trans_matrix, hash_gbk_path, read_vfs_gbk, AnimationSetFile, CharacterBodyType,
+    EntityRenderPipeline, EntityTextureCache, MaterialFile, MaterialSubset, MeshFile, Model3D,
+    NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
 };
 use jx2_vfs::VirtualFileSystem;
+use jx2_world::{decorate_effect_slot_key, mount_aura_decorate_key};
 
 /// VFS path to the legacy role preview resource INI.
 pub const ROLE_RESOURCE_INI_PATH: &str = r"\ui\common\role_resource.ini";
@@ -43,6 +45,8 @@ pub const PREVIEW_FEET_FRAC_FROM_TOP: f32 = (1.0
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const PREVIEW_NEAR: f32 = 10.0;
 const PREVIEW_FAR: f32 = 5000.0;
+const LEGACY_ROLE_DETAIL_HEIGHT: f32 = 300.0;
+const LEGACY_ROLE_DETAIL_SCALE: f32 = 1.9;
 
 const BODY_TYPE_SECTIONS: [&str; 4] = ["ManNormal", "ManStrong", "WomanSexy", "WomanAmoretto"];
 
@@ -62,10 +66,11 @@ pub struct RoleResourceConfig {
     pub camera_look_at: [f32; 3],
     pub role_detail_height: f32,
     pub role_detail_scale: f32,
-    pub model_pos_left: f32,
-    pub model_pos_top: f32,
-    pub model_pos_scale: f32,
     pub role_action_normal: String,
+    pub role_action_selected: String,
+    pub ground_effect_file: String,
+    pub ground_effect_height: f32,
+    pub ground_effect_scale: f32,
     pub new_role_action_normal: String,
     pub body_types: [BodyTypeResource; 4],
 }
@@ -75,12 +80,13 @@ impl Default for RoleResourceConfig {
         Self {
             camera_position: [0.0, 200.0, -400.0],
             camera_look_at: [0.0, 130.0, 0.0],
-            role_detail_height: 300.0,
-            role_detail_scale: 1.9,
-            model_pos_left: 365.0,
-            model_pos_top: 240.0,
-            model_pos_scale: 1.8,
+            role_detail_height: LEGACY_ROLE_DETAIL_HEIGHT,
+            role_detail_scale: LEGACY_ROLE_DETAIL_SCALE,
             role_action_normal: "已建站立00".to_string(),
+            role_action_selected: String::new(),
+            ground_effect_file: r"\image\effect\sfx\其他\脚底光环.3e".into(),
+            ground_effect_height: -150.0,
+            ground_effect_scale: 1.0,
             new_role_action_normal: "新建站立00".to_string(),
             body_types: [
                 BodyTypeResource {
@@ -170,18 +176,16 @@ impl RoleResourceConfig {
                         cfg.role_detail_scale = v;
                     }
                 }
-            } else if current_section.eq_ignore_ascii_case("ModelPos") {
-                if key.eq_ignore_ascii_case("Left") {
+            } else if current_section.eq_ignore_ascii_case("3DEffect") {
+                if key.eq_ignore_ascii_case("File") {
+                    cfg.ground_effect_file = val.to_string();
+                } else if key.eq_ignore_ascii_case("Height") {
                     if let Ok(v) = val.parse::<f32>() {
-                        cfg.model_pos_left = v;
-                    }
-                } else if key.eq_ignore_ascii_case("Top") {
-                    if let Ok(v) = val.parse::<f32>() {
-                        cfg.model_pos_top = v;
+                        cfg.ground_effect_height = v;
                     }
                 } else if key.eq_ignore_ascii_case("Scale") {
                     if let Ok(v) = val.parse::<f32>() {
-                        cfg.model_pos_scale = v;
+                        cfg.ground_effect_scale = v;
                     }
                 }
             } else if current_section.eq_ignore_ascii_case("RoleAction") {
@@ -189,6 +193,10 @@ impl RoleResourceConfig {
                     && !val.is_empty()
                 {
                     cfg.role_action_normal = val.to_string();
+                } else if key.eq_ignore_ascii_case("ActionSelected")
+                    || key.eq_ignore_ascii_case("Selected")
+                {
+                    cfg.role_action_selected = val.to_string();
                 }
             } else if current_section.eq_ignore_ascii_case("NewRoleAction") {
                 if (key.eq_ignore_ascii_case("ActionNormal") || key.eq_ignore_ascii_case("Normal"))
@@ -226,6 +234,32 @@ impl RoleResourceConfig {
         cfg
     }
 
+    /// Normalizes legacy `[RoleDetail]` values for the preview camera and model.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+    #[must_use]
+    pub fn preview_detail_framing(&self) -> (f32, f32) {
+        let height_ratio = if self.role_detail_height.is_finite() && self.role_detail_height > 0.0 {
+            self.role_detail_height / LEGACY_ROLE_DETAIL_HEIGHT
+        } else {
+            1.0
+        };
+        let scale = if self.role_detail_scale.is_finite() && self.role_detail_scale > 0.0 {
+            (self.role_detail_scale / LEGACY_ROLE_DETAIL_SCALE).clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        (PREVIEW_ORTHO_WORLD_HEIGHT * height_ratio, scale)
+    }
+
+    #[must_use]
+    pub fn role_action_for(&self, body_type: u8, selected: bool) -> &str {
+        if selected && !self.role_action_selected.is_empty() {
+            &self.role_action_selected
+        } else {
+            &self.body_type(body_type).action_normal
+        }
+    }
+
     /// Returns the body-type resource config for `body_type` (`0..=3`), falling back to `0`.
     pub fn body_type(&self, body_type: u8) -> &BodyTypeResource {
         self.body_types
@@ -254,10 +288,27 @@ pub enum RolePreviewTarget {
         coat_body_res_id: u16,
         coat_leg_res_id: u16,
         show_coat: bool,
+        main_weapon_res_id: Option<u16>,
+        off_hand_res_id: Option<u16>,
+        mount_res_id: Option<u16>,
+        cap_effect_id: Option<u16>,
+        cloth_effect_id: Option<u16>,
+        foot_effect_id: Option<u16>,
+        horse_effect_id: Option<u16>,
     },
     CreateRole {
         body_type: u8,
     },
+}
+
+/// Resolved `.3e` effect from `DecorateEffectInfo.ini` or `[3DEffect]`.
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewEffectDescriptor {
+    pub key: String,
+    pub effect_path: String,
+    pub slot_name: String,
+    pub local_transform: [[f32; 4]; 4],
 }
 
 /// Mutable camera-yaw, animation clock, and active target for a 3D character preview.
@@ -302,6 +353,15 @@ impl RolePreviewState {
     }
 }
 
+fn character_body_type(body_type: u8) -> CharacterBodyType {
+    match body_type {
+        1 => CharacterBodyType::MuscularMale,
+        2 => CharacterBodyType::SexyFemale,
+        3 => CharacterBodyType::PetiteFemale,
+        _ => CharacterBodyType::StandardMale,
+    }
+}
+
 fn create_depth_target(
     device: &wgpu::Device,
     width: u32,
@@ -334,6 +394,8 @@ pub struct RolePreviewRenderer {
     config: RoleResourceConfig,
     npc_res: Arc<NpcResRegistry>,
     cached_models: HashMap<RolePreviewTarget, Vec<Model3D>>,
+    cached_model_sockets: HashMap<RolePreviewTarget, Vec<Option<&'static str>>>,
+    cached_effects: HashMap<RolePreviewTarget, Vec<PreviewEffectDescriptor>>,
     missing_textures: HashSet<u32>,
 }
 
@@ -406,6 +468,8 @@ impl RolePreviewRenderer {
             config,
             npc_res,
             cached_models: HashMap::new(),
+            cached_model_sockets: HashMap::new(),
+            cached_effects: HashMap::new(),
             missing_textures: HashSet::new(),
         }
     }
@@ -431,6 +495,82 @@ impl RolePreviewRenderer {
     #[must_use]
     pub fn cached_models(&self, target: &RolePreviewTarget) -> Option<&[Model3D]> {
         self.cached_models.get(target).map(Vec::as_slice)
+    }
+
+    #[must_use]
+    pub fn cached_effects(&self, target: &RolePreviewTarget) -> Option<&[PreviewEffectDescriptor]> {
+        self.cached_effects.get(target).map(Vec::as_slice)
+    }
+
+    #[must_use]
+    pub fn resolve_target_effects(
+        &self,
+        target: &RolePreviewTarget,
+    ) -> Vec<PreviewEffectDescriptor> {
+        let mut effects = Vec::new();
+        if let RolePreviewTarget::RoleSelect {
+            cap_effect_id,
+            cloth_effect_id,
+            foot_effect_id,
+            mount_res_id,
+            horse_effect_id,
+            ..
+        } = *target
+        {
+            let mut push_effect = |key: String| {
+                if let Some(entry) = self.npc_res.decorate_effect(&key) {
+                    let path = entry.effect_name.trim();
+                    if !path.is_empty() {
+                        effects.push(PreviewEffectDescriptor {
+                            key,
+                            effect_path: path.into(),
+                            slot_name: entry.slot_name.clone(),
+                            local_transform: decorate_trans_matrix(
+                                entry.trans_scale,
+                                entry.trans_rot,
+                                entry.trans_translate,
+                            ),
+                        });
+                    }
+                }
+            };
+            for (kind, id) in [cap_effect_id, cloth_effect_id, foot_effect_id]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(key) = id.and_then(|id| decorate_effect_slot_key(kind, id)) {
+                    push_effect(key);
+                }
+            }
+            if mount_res_id.is_some_and(|row| row > 0) {
+                if let Some(aura_id) = horse_effect_id {
+                    for key in (0..10).filter_map(|index| mount_aura_decorate_key(aura_id, index)) {
+                        push_effect(key);
+                    }
+                }
+            }
+        }
+
+        let path = self.config.ground_effect_file.trim();
+        if !path.is_empty() {
+            let scale = self.config.ground_effect_scale;
+            let scale = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
+            effects.push(PreviewEffectDescriptor {
+                key: "3DEffect".into(),
+                effect_path: path.into(),
+                slot_name: String::new(),
+                local_transform: decorate_trans_matrix(
+                    [scale; 3],
+                    [0.0; 3],
+                    [0.0, self.config.ground_effect_height, 0.0],
+                ),
+            });
+        }
+        effects
     }
 
     /// Recreates the owned `Depth24Plus` attachment if dimensions changed.
@@ -489,8 +629,12 @@ impl RolePreviewRenderer {
         };
 
         if !self.cached_models.contains_key(target) {
-            let loaded = self.load_target_models(device, queue, vfs, target);
-            self.cached_models.insert(target.clone(), loaded);
+            let (models, sockets) = self.load_target_models(device, queue, vfs, target);
+            self.cached_models.insert(target.clone(), models);
+            self.cached_model_sockets.insert(target.clone(), sockets);
+            // TODO(FEAT-15-46-03): Render cached effects in a .3e pass.
+            self.cached_effects
+                .insert(target.clone(), self.resolve_target_effects(target));
         }
 
         let delta = [
@@ -501,15 +645,16 @@ impl RolePreviewRenderer {
         let target_pt = [0.0, PREVIEW_FRAME_CENTER_Y, 0.0];
         let eye_pt = [delta[0], PREVIEW_FRAME_CENTER_Y + delta[1], delta[2]];
         let aspect = (viewport[2] / viewport[3]).max(1e-3);
+        let (ortho_world_height, model_scale) = self.config.preview_detail_framing();
         let view_proj = build_preview_ortho_view_proj(
             eye_pt,
             target_pt,
-            PREVIEW_ORTHO_WORLD_HEIGHT * aspect,
-            PREVIEW_ORTHO_WORLD_HEIGHT,
+            ortho_world_height * aspect,
+            ortho_world_height,
             PREVIEW_NEAR,
             PREVIEW_FAR,
         );
-        let world_transform = build_preview_world_transform(state.yaw_rad, 1.0, 0.0);
+        let world_transform = build_preview_world_transform(state.yaw_rad, model_scale, 0.0);
         let elapsed_ms = if state.anim_time_s.is_finite() {
             let ms = state.anim_time_s.max(0.0) * 1000.0;
             if ms.is_finite() {
@@ -525,11 +670,31 @@ impl RolePreviewRenderer {
             .cached_models
             .get_mut(target)
             .expect("target inserted into cache");
-        for model in models.iter_mut() {
-            model.world_transform = world_transform;
+        let sockets = &self.cached_model_sockets[target];
+        for (model, socket) in models.iter_mut().zip(sockets) {
+            if socket.is_none() {
+                model.world_transform = world_transform;
+            }
             model.elapsed_ms = elapsed_ms;
             model.is_looping = true;
             model.is_finished = false;
+        }
+        for (index, socket) in sockets.iter().enumerate() {
+            let Some(socket) = socket else { continue };
+            let alias = if *socket == "S_HR" {
+                "s_hand_r"
+            } else {
+                "s_hand_l"
+            };
+            let transform = models
+                .iter()
+                .zip(sockets)
+                .filter(|(_, attach)| attach.is_none())
+                .find_map(|(root, _)| {
+                    root.get_socket_world_matrix(socket)
+                        .or_else(|| root.get_socket_world_matrix(alias))
+                });
+            models[index].world_transform = transform.unwrap_or(world_transform);
         }
 
         let draw_list: Vec<(&Model3D, Option<u32>, [f32; 4])> = models
@@ -566,7 +731,7 @@ impl RolePreviewRenderer {
         queue: &wgpu::Queue,
         vfs: &VirtualFileSystem,
         target: &RolePreviewTarget,
-    ) -> Vec<Model3D> {
+    ) -> (Vec<Model3D>, Vec<Option<&'static str>>) {
         match *target {
             RolePreviewTarget::RoleSelect {
                 body_type,
@@ -577,10 +742,19 @@ impl RolePreviewRenderer {
                 coat_body_res_id,
                 coat_leg_res_id,
                 show_coat,
+                main_weapon_res_id,
+                off_hand_res_id,
+                mount_res_id,
+                ..
             } => {
                 let normalized_body_type = if body_type < 4 { body_type } else { 0 };
-                let body_cfg = self.config.body_type(normalized_body_type).clone();
-                let anim = load_looping_animation(vfs, &body_cfg.ani_path, &body_cfg.action_normal);
+                let body_cfg = self.config.body_type(normalized_body_type);
+                // TODO(FEAT-15-46-03): KUiIbPreview passes selected=true.
+                let anim = load_looping_animation(
+                    vfs,
+                    &body_cfg.ani_path,
+                    self.config.role_action_for(normalized_body_type, false),
+                );
 
                 let parts = [
                     (PlayerPartKind::Leg, leg_res_id, coat_leg_res_id),
@@ -608,7 +782,54 @@ impl RolePreviewRenderer {
                         models.push(model);
                     }
                 }
-                models
+                let mut sockets = vec![None; models.len()];
+                let positive_row = |id: Option<u16>| {
+                    id.and_then(|value| i16::try_from(value).ok())
+                        .filter(|&row| row > 0)
+                };
+                for (id, hand_mode, socket) in [
+                    (main_weapon_res_id, 0, "S_HR"),
+                    (off_hand_res_id, 1, "S_HL"),
+                ] {
+                    if let Some(row) = positive_row(id) {
+                        let weapon = self.npc_res.resolve_weapon_by_row(row, hand_mode);
+                        let part = if hand_mode == 0 {
+                            weapon.right
+                        } else {
+                            weapon.left
+                        };
+                        if let Some(part) = part {
+                            if let Some(model) = self.load_mesh_and_material(
+                                device,
+                                queue,
+                                vfs,
+                                &part.mesh_path,
+                                &part.mtl_path,
+                                None,
+                            ) {
+                                models.push(model);
+                                sockets.push(Some(socket));
+                            }
+                        }
+                    }
+                }
+                if let Some(mount) = positive_row(mount_res_id).and_then(|row| {
+                    self.npc_res
+                        .resolve_mount_by_row(character_body_type(normalized_body_type), row)
+                }) {
+                    if let Some(model) = self.load_mesh_and_material(
+                        device,
+                        queue,
+                        vfs,
+                        &mount.mesh_path,
+                        &mount.mtl_path,
+                        None,
+                    ) {
+                        models.push(model);
+                        sockets.push(None);
+                    }
+                }
+                (models, sockets)
             }
             RolePreviewTarget::CreateRole { body_type } => {
                 let body_cfg = self.config.body_type(body_type).clone();
@@ -619,16 +840,18 @@ impl RolePreviewRenderer {
                 };
                 let anim = load_looping_animation(vfs, &body_cfg.ani_path, action);
 
-                self.load_mesh_and_material(
+                let model = self.load_mesh_and_material(
                     device,
                     queue,
                     vfs,
                     &body_cfg.mesh_body,
                     &body_cfg.mtl_body,
                     anim.as_ref(),
-                )
-                .into_iter()
-                .collect()
+                );
+                match model {
+                    Some(model) => (vec![model], vec![None]),
+                    None => (Vec::new(), Vec::new()),
+                }
             }
         }
     }

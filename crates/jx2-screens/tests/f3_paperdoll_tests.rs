@@ -1,120 +1,25 @@
-use std::cell::RefCell;
-use std::path::Path;
-use std::rc::Rc;
-use std::sync::Arc;
-
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
-use jx2_app::GameSession;
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, world_item_layouts, ScreenHost};
+use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::role_preview::{RolePreviewRenderer, RolePreviewTarget, DEFAULT_PREVIEW_YAW_RAD};
-use jx2_ui::render::{FontMetrics, PakSpriteSource, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
-use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
+use jx2_ui::widgets::FixedMetrics;
 use jx2_ui::{
-    compose_legacy_f3_layout, f3_paperdoll_rect, load_layout_from_pak, prepare_legacy_f4_layout,
-    DawnUiShell, DrawItem, DrawList, LayoutLoader, RectI, WidgetFlags, F3_PAPERDOLL_TEXTURE_ID,
-    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
-    LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
-    LEGACY_F4_INVENTORY_HASH,
+    f3_paperdoll_rect, DrawItem, DrawList, RectI, WidgetFlags, F3_PAPERDOLL_TEXTURE_ID,
+    LEGACY_F3_FRAME_HASH, LEGACY_F4_INVENTORY_HASH,
 };
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
-const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
-const VIEWPORT: (u32, u32) = (800, 600);
+#[path = "support/f3_paperdoll_fixture.rs"]
+mod f3_paperdoll_fixture;
+use f3_paperdoll_fixture::{build_f3_paperdoll_host, VIEWPORT};
+
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     r: 0.04,
     g: 0.07,
     b: 0.10,
     a: 1.0,
 };
-
-fn real_client_vfs() -> Arc<VirtualFileSystem> {
-    let client_path = Path::new(REAL_CLIENT_DIR);
-    let data_dir = client_path.join("data");
-    assert!(
-        data_dir.exists(),
-        "real client data folder missing: {}",
-        data_dir.display()
-    );
-    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in ["update_c.pak"]
-        .into_iter()
-        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
-    {
-        let pak_path = data_dir.join(pak_name);
-        let archive =
-            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
-        vfs.add_package(archive);
-    }
-    Arc::new(vfs)
-}
-
-fn load_pak_layout(ui_paks: &[PakArchive], hash: u32) -> jx2_ui::LayoutDoc {
-    ui_paks
-        .iter()
-        .find(|pak| pak.contains_hash(hash))
-        .and_then(|pak| load_layout_from_pak(pak, hash).ok())
-        .unwrap_or_else(|| panic!("missing legacy layout 0x{hash:08x}"))
-}
-
-fn build_f3_paperdoll_host(
-    strip_role_img: bool,
-) -> (
-    ScreenHost,
-    Arc<VirtualFileSystem>,
-    Rc<RefCell<PakSpriteSource>>,
-) {
-    let client_path = Path::new(REAL_CLIENT_DIR);
-    let data_dir = client_path.join("data");
-    let vfs = real_client_vfs();
-    let pak_source = open_legacy_sprite_source(&data_dir)
-        .expect("open_legacy_sprite_source")
-        .expect("legacy PAK sprite source must exist");
-
-    let ui_paks: Vec<PakArchive> = ["shiina.pak", "ui.pak"]
-        .iter()
-        .filter_map(|name| PakArchive::open(data_dir.join(name)).ok())
-        .collect();
-    let frame = load_pak_layout(&ui_paks, LEGACY_F3_FRAME_HASH);
-    let mut equip = load_pak_layout(&ui_paks, LEGACY_F3_EQUIP_HASH);
-    if strip_role_img {
-        equip
-            .sections
-            .retain(|sec| !sec.name.eq_ignore_ascii_case("RoleImg"));
-    }
-    let tab1 = load_pak_layout(&ui_paks, LEGACY_F3_TAB1_BASE_INFO_HASH);
-    let tab2 = load_pak_layout(&ui_paks, LEGACY_F3_TAB2_PET_HASH);
-    let tab3 = load_pak_layout(&ui_paks, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH);
-    let tab4 = load_pak_layout(&ui_paks, LEGACY_F3_TAB4_MARRIAGE_HASH);
-    let legacy_f3 = compose_legacy_f3_layout(
-        &frame,
-        &equip,
-        [Some(&tab1), Some(&tab2), Some(&tab3), Some(&tab4)],
-    );
-    let legacy_f4 = prepare_legacy_f4_layout(&load_pak_layout(&ui_paks, LEGACY_F4_INVENTORY_HASH));
-
-    let mut docs = world_item_layouts();
-    docs.push(legacy_f3);
-    docs.push(legacy_f4);
-
-    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation init");
-    let session = GameSession::new(sim);
-    let mut loader = LayoutLoader::from_docs(docs);
-    loader.set_exact_width_overrides(true);
-    let mut shell = DawnUiShell::new(
-        loader,
-        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
-        Box::new(MemoryClipboard::default()),
-    );
-    shell.set_sprite_dimensions(Box::new(Rc::clone(&pak_source)));
-    let mut host = ScreenHost::new(VIEWPORT, shell);
-    host.set_world_vfs(Arc::clone(&vfs));
-    host.attach_world_items(session, &vfs, None)
-        .expect("attach_world_items");
-    (host, vfs, pak_source)
-}
 
 fn click_f3_widget(host: &mut ScreenHost, widget_name: &str, now_ms: &mut u32) {
     let metrics = FixedMetrics { per_char: 7 };
@@ -328,6 +233,7 @@ fn f3_tab0_emits_external_quad_at_role_img_and_secondary_tabs_omit_it() {
             coat_body_res_id: 0,
             coat_leg_res_id: 0,
             show_coat: true,
+            ..
         })
     ));
 
@@ -897,6 +803,13 @@ fn f3_paperdoll_headless_gpu_render_and_f4_modal_occlusion() {
         coat_body_res_id: 0,
         coat_leg_res_id: 0,
         show_coat: true,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
     preview_renderer.render_to_view(
         ctx.device(),
