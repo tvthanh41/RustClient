@@ -1,8 +1,9 @@
 use jx2_protocol::opcode::{s2c_spec_for_opcode, PacketLengthSpec};
 use jx2_protocol::{
     DecodePacket, PacketReader, ProtocolDispatcher, ProtocolError, S2cActiveOpaquePacket,
-    S2cBinaryNoOp, S2cNpcPlayerSync, S2cSpecialCaseFrame, S2cTimerStateSync, S2cUnusedNullSlot,
-    ServerPacket,
+    S2cBinaryNoOp, S2cInteractiveCleanSync, S2cInteractiveFlagSync, S2cInteractiveRequest,
+    S2cInteractiveResponse, S2cNpcPlayerSync, S2cSpecialCaseFrame, S2cTimerStateSync,
+    S2cUnusedNullSlot, ServerPacket,
 };
 
 #[test]
@@ -42,6 +43,23 @@ fn all_57_non_mail_untasked_opcodes_roundtrip_without_raw_unknown() {
                 payload: vec![0x8a; 9],
             }),
             0x7b | 0x97 => ServerPacket::TimerStateSync(S2cTimerStateSync { opcode }),
+            0x52 => ServerPacket::InteractiveRequest(S2cInteractiveRequest {
+                action_id: 2,
+                requester_id: 38,
+            }),
+            0x53 => ServerPacket::InteractiveResponse(S2cInteractiveResponse {
+                action_id: 5,
+                requester_id: 38,
+                target_id: 41,
+                reply: 0,
+            }),
+            0x54 => {
+                ServerPacket::InteractiveCleanSync(S2cInteractiveCleanSync { id1: 38, id2: 41 })
+            }
+            0x7d => ServerPacket::InteractiveFlagSync(S2cInteractiveFlagSync {
+                entity_id: 41,
+                flag_val: 0,
+            }),
             _ => {
                 let (is_variable, payload) = match spec {
                     PacketLengthSpec::Fixed(total_len) => {
