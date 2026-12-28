@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use jx2_item::{
-    EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, EquipRecycleTable, ItemKey, ROOM_BAG,
-    ROOM_ENHANCE,
+    EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, EquipFeedCatalog, EquipRecycleTable,
+    ItemKey, ItemPermissionContext, ItemRuleTables, ROOM_BAG, ROOM_ENHANCE,
 };
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCleanEnhance2Room, C2sItemBeset, C2sItemEnhance2, C2sLingShiCompose,
@@ -14,8 +14,9 @@ use jx2_protocol::{
 };
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    list_spec, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, ListModel, OpenScreen,
-    PointI, RawValue, RectI, ShellResult, UiAction, UiTextCmd, WidgetFlags, WndClass,
+    build_item_tooltip_lines, list_spec, parse_layout, DawnUiShell, DrawItem, DrawList,
+    ItemTooltipInput, LayoutDoc, ListModel, OpenScreen, PointI, RawValue, RectI, ShellResult,
+    TooltipLine, UiAction, UiTextCmd, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
@@ -153,6 +154,8 @@ pub(crate) enum ActiveEnhanceScreen {
 pub(crate) struct EnhanceUiState {
     catalog: Option<EnhanceCatalog>,
     recycle_table: Option<EquipRecycleTable>,
+    equip_feed_catalog: Option<EquipFeedCatalog>,
+    item_rule_tables: Option<ItemRuleTables>,
     active_screen: Option<ActiveEnhanceScreen>,
     selected_item_id: Option<u32>,
     enhance_mode_idx: usize,
@@ -171,6 +174,8 @@ impl Default for EnhanceUiState {
         Self {
             catalog: None,
             recycle_table: None,
+            equip_feed_catalog: None,
+            item_rule_tables: None,
             active_screen: None,
             selected_item_id: None,
             enhance_mode_idx: 0,
@@ -204,6 +209,172 @@ impl EnhanceUiState {
                 self.recycle_table = Some(tbl);
             }
         }
+        if self.equip_feed_catalog.is_none() {
+            if let Ok(feed) = EquipFeedCatalog::from_vfs(vfs) {
+                self.equip_feed_catalog = Some(feed);
+            }
+        }
+        if self.item_rule_tables.is_none() {
+            if let Ok(rules) = ItemRuleTables::from_vfs(vfs) {
+                self.item_rule_tables = Some(rules);
+            }
+        }
+    }
+
+    pub(crate) fn build_catalog_preview(
+        &self,
+        screen: ActiveEnhanceScreen,
+        key: ItemKey,
+        enhance_level: u8,
+    ) -> String {
+        let catalog = self.catalog.as_ref();
+        let feed = self.equip_feed_catalog.as_ref();
+        let rules = self.item_rule_tables.as_ref();
+        let (genre, detail, particular) =
+            (key.genre.into(), key.detail.into(), key.particular.into());
+        let sample_suit = || {
+            catalog
+                .and_then(|catalog| {
+                    let suit_id = catalog.ba_gua_suits.keys().next()?;
+                    catalog.suit_name(*suit_id)
+                })
+                .unwrap_or("-")
+        };
+        match screen {
+            ActiveEnhanceScreen::EnhanceItem => {
+                let next = enhance_level.saturating_add(1);
+                let step = EquipEnhanceKind::for_item_key(key)
+                    .and_then(|kind| catalog?.enhance_step_by_kind(kind, next));
+                match step {
+                    Some(step) => format!(
+                        "Next +{}: fee {} copper, odd {}",
+                        step.level, step.need_fee_copper, step.success_odd_1
+                    ),
+                    None => format!("Enhance +{next}"),
+                }
+            }
+            ActiveEnhanceScreen::EnhanceItem2 | ActiveEnhanceScreen::LuckyEnhance => format!(
+                "LuckyEnhance rows: {}, weapon effects: {}",
+                catalog.map_or(0, |catalog| catalog.lucky_enhance.len()),
+                catalog.map_or(0, |catalog| catalog.weapon_effects.len())
+            ),
+            ActiveEnhanceScreen::BesetItem => format!(
+                "Beset gem={}, LingShi attrs: {}, suit: {}",
+                catalog
+                    .and_then(|catalog| catalog.gem_by_key(key))
+                    .is_some(),
+                catalog.map_or(0, |catalog| catalog.lingshi_attrs.len()),
+                sample_suit()
+            ),
+            ActiveEnhanceScreen::EquipRecycle => {
+                let rows = rules.map_or(&[][..], ItemRuleTables::itemvalue);
+                let value = rows.iter().find(|row| {
+                    (row.genre, row.detail, row.particular) == (genre, detail, particular)
+                });
+                let total = rows.len();
+                match value {
+                    Some(row) => {
+                        format!("Value: {}..{} (rules: {total})", row.value, row.value_max)
+                    }
+                    None => format!("Recycle rules: {total}"),
+                }
+            }
+            ActiveEnhanceScreen::EpurateStone | ActiveEnhanceScreen::EpurateStuff => format!(
+                "Epurate odds: {}, types: {}",
+                catalog.map_or(0, |catalog| catalog.epurate_odds.len()),
+                catalog.map_or(0, |catalog| catalog.epurate_types.len())
+            ),
+            ActiveEnhanceScreen::KnifeStone => {
+                let row = rules.and_then(|rules| {
+                    let rows = rules.item_knife_stone();
+                    rows.iter()
+                        .find(|row| row.enhance_level == i32::from(enhance_level))
+                        .or_else(|| rows.first())
+                });
+                match row {
+                    Some(row) => format!(
+                        "KnifeStone +{} need={} fee={}",
+                        row.enhance_level, row.need_item_num, row.need_money
+                    ),
+                    None => "KnifeStone: no rule row".to_owned(),
+                }
+            }
+            ActiveEnhanceScreen::ComposeLingShi => format!(
+                "LingShi attrs: {}, limits: {}",
+                catalog.map_or(0, |catalog| catalog.lingshi_attrs.len()),
+                catalog.map_or(0, |catalog| catalog.stonelim.len())
+            ),
+            ActiveEnhanceScreen::BaguaCompose | ActiveEnhanceScreen::BaguaDisperse => {
+                let (compose_rate, depose_rate) = rules
+                    .and_then(ItemRuleTables::item_setting)
+                    .map_or((0, 0), |setting| {
+                        (setting.bagua_compose_rate, setting.bagua_depose_rate)
+                    });
+                format!(
+                    "Bagua suits: {} ({}), scatter: {}, rates: {compose_rate}/{depose_rate}",
+                    catalog.map_or(0, |catalog| catalog.ba_gua_suits.len()),
+                    sample_suit(),
+                    catalog.map_or(0, |catalog| catalog.ba_gua_scatter.len())
+                )
+            }
+            ActiveEnhanceScreen::CommonEnhance => format!(
+                "CommonEnhance gems: {}, feed: {}",
+                catalog.map_or(0, |catalog| catalog.common_enhance_gem.len()),
+                feed.map_or(0, |feed| feed.common_enhance_ef_feed().len())
+            ),
+            ActiveEnhanceScreen::EquipEvolution => {
+                let rows = feed.map_or(&[][..], EquipFeedCatalog::equip_evolution);
+                let evolution = rows.iter().find(|row| {
+                    let item = row.main_item;
+                    (item.genre, item.detail, item.particular) == (genre, detail, particular)
+                });
+                match evolution {
+                    Some(row) => format!(
+                        "Evolution: {} (fee={})",
+                        row.name,
+                        row.need_money.unwrap_or(0)
+                    ),
+                    None => format!(
+                        "Evolution rows: {}, grow: {}",
+                        rows.len(),
+                        feed.map_or(0, |feed| feed.grow().len())
+                    ),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn build_selected_item_tooltip(&self, session: &GameSession) -> Vec<TooltipLine> {
+        let Some(instance) = self
+            .selected_item_id
+            .and_then(|id| session.inventory()?.item(id))
+            .map(|placed| &placed.item)
+        else {
+            return Vec::new();
+        };
+        let key = instance.key;
+        let item_catalog = session.item_catalog();
+        let player = session.local_equip_context();
+        let skill_lookup = |skill_id| session.skill_display_name(skill_id);
+        let permission_ctx = ItemPermissionContext::from_item_with_recycle_table(
+            instance,
+            self.recycle_table.as_ref(),
+        );
+        build_item_tooltip_lines(&ItemTooltipInput {
+            key,
+            template: item_catalog.and_then(|catalog| catalog.get(key)),
+            instance: Some(instance),
+            equipped: false,
+            tables: None,
+            item_catalog,
+            book_appendices: session.book_appendix_catalog(),
+            player: player.as_ref(),
+            permission_ctx: Some(permission_ctx),
+            skill_name: Some(&skill_lookup),
+            panel_price: None,
+            book_affinity_bonus: None,
+            enhance_catalog: self.catalog.as_ref(),
+        })
     }
 
     pub(crate) fn selected_mode(&self) -> EnhanceActionMode {
@@ -731,6 +902,25 @@ impl EnhanceUiState {
         };
         let banner = self.status_banner.as_deref().unwrap_or("Ready");
         let summary = format!("{item_line} | {mode_line} | {banner}");
+        let (preview, split_permission) = if self.status_banner.is_none() {
+            let enhance_level = selected_placed
+                .and_then(|placed| placed.item.details.as_ref())
+                .map_or(0, |details| details.fields[0x19]);
+            let preview =
+                selected_key.map(|key| self.build_catalog_preview(active, key, enhance_level));
+            let split_permission = if active == ActiveEnhanceScreen::EquipRecycle {
+                self.build_selected_item_tooltip(session)
+                    .iter()
+                    .map(TooltipLine::plain_text)
+                    .find(|line| line.contains("Tách"))
+            } else {
+                None
+            };
+            (preview, split_permission)
+        } else {
+            (None, None)
+        };
+        let preview_or_step = preview.as_deref().unwrap_or(&step_line);
 
         let (active_legacy_hash, active_fallback_hash) = Self::preferred_hashes_for(active);
         for screen in shell
@@ -741,7 +931,7 @@ impl EnhanceUiState {
             match screen.hash {
                 LEGACY_ENHANCE_ITEM_HASH | LEGACY_BESET_ITEM_HASH | LEGACY_EPURATE_STONE_HASH => {
                     set_text_prop(screen, "EnhanceItemName", &item_line);
-                    set_text_prop(screen, "ClewTxt", &format!("{step_line} | {banner}"));
+                    set_text_prop(screen, "ClewTxt", &format!("{preview_or_step} | {banner}"));
                     set_text_prop(screen, "EnhanceNum", &mode_line);
                     set_text_prop(screen, "txtCostNum", &cost_text);
                     if let Some(id) = screen.tree.find("Item") {
@@ -750,7 +940,7 @@ impl EnhanceUiState {
                 }
                 LEGACY_ENHANCE_ITEM2_HASH | LEGACY_COMMON_ENHANCE_HASH => {
                     set_text_prop(screen, "txtItem", &item_line);
-                    set_text_prop(screen, "txtInfo1", &step_line);
+                    set_text_prop(screen, "txtInfo1", preview_or_step);
                     set_text_prop(screen, "txtTip", &format!("{mode_line} | {banner}"));
                     set_widget_visible(screen, "btnCancel", false);
                     if let Some(id) = screen.tree.find("Item") {
@@ -760,18 +950,26 @@ impl EnhanceUiState {
                 LEGACY_EQUIP_RECYCLE_HASH => {
                     set_text_prop(screen, "ItemName", &item_line);
                     set_text_prop(screen, "CostCoin", &cost_text);
-                    set_text_prop(
-                        screen,
-                        "txtMsgInfo",
-                        &format!("{step_line} | {mode_line} | {banner}"),
-                    );
+                    if let Some(preview) = preview.as_deref() {
+                        set_text_prop(screen, "WndTitle", preview);
+                    }
+                    if let Some(permission) = split_permission.as_deref() {
+                        set_text_prop(screen, "txtMsgInfo", permission);
+                    } else {
+                        set_text_prop(
+                            screen,
+                            "txtMsgInfo",
+                            &format!("{step_line} | {mode_line} | {banner}"),
+                        );
+                    }
                     if let Some(id) = screen.tree.find("Item") {
                         screen.set_object_box_slot(id, 0);
                     }
                 }
                 LEGACY_COMPOSE_LINGSHI_HASH => {
                     set_text_prop(screen, "txtProductName", &item_line);
-                    set_text_prop(screen, "ComposeTxt", &format!("{mode_line} | {banner}"));
+                    let compose_line = preview.as_deref().unwrap_or(&mode_line);
+                    set_text_prop(screen, "ComposeTxt", &format!("{compose_line} | {banner}"));
                     if let Some(id) = screen.tree.find("ListRecipe_List") {
                         let list_items: Vec<String> = if items.is_empty() {
                             vec![item_line.clone()]
@@ -809,7 +1007,7 @@ impl EnhanceUiState {
                     set_text_prop(
                         screen,
                         "TipText",
-                        &format!("{step_line} | {mode_line} | {banner}"),
+                        &format!("{preview_or_step} | {mode_line} | {banner}"),
                     );
                     if let Some(id) = screen.tree.find("MainItem") {
                         screen.set_object_box_slot(id, 0);
@@ -817,14 +1015,18 @@ impl EnhanceUiState {
                 }
                 LEGACY_BAGUA_DISPERSE_HASH => {
                     set_text_prop(screen, "txtCaption", &item_line);
-                    set_text_prop(screen, "txtDescription", &summary);
+                    set_text_prop(
+                        screen,
+                        "txtDescription",
+                        preview.as_deref().unwrap_or(&summary),
+                    );
                     if let Some(id) = screen.tree.find("BaguaItemBox") {
                         screen.set_object_box_slot(id, 0);
                     }
                 }
                 LEGACY_LUCKY_ENHANCE_HASH => {
                     set_text_prop(screen, "EnhanceItemName", &item_line);
-                    set_text_prop(screen, "ClewTxt", &format!("{step_line} | {banner}"));
+                    set_text_prop(screen, "ClewTxt", &format!("{preview_or_step} | {banner}"));
                     set_text_prop(screen, "EnhanceNum", &mode_line);
                     set_text_prop(screen, "CostContent1", &cost_text);
                     if let Some(id) = screen.tree.find("Item") {
@@ -836,7 +1038,7 @@ impl EnhanceUiState {
                     set_text_prop(
                         screen,
                         "FinishResultTxt",
-                        &format!("{step_line} | {banner}"),
+                        &format!("{preview_or_step} | {banner}"),
                     );
                     set_text_prop(screen, "txtCostNum", &cost_text);
                     set_text_prop(screen, "ClewTxt", &mode_line);
@@ -849,7 +1051,7 @@ impl EnhanceUiState {
                     set_text_prop(
                         screen,
                         "txtDescription",
-                        &format!("{step_line} | {mode_line} | {banner}"),
+                        &format!("{preview_or_step} | {mode_line} | {banner}"),
                     );
                     set_widget_visible(screen, "BtnCancelCompose", false);
                     if let Some(id) = screen.tree.find("ObjStuff") {
@@ -870,8 +1072,12 @@ impl EnhanceUiState {
                     }
                 }
                 _ => {
-                    set_text_prop(screen, "WndTitle", &summary);
-                    set_text_prop(screen, "txtTitle", &summary);
+                    let title = preview
+                        .as_ref()
+                        .map(|preview| format!("{preview} | {summary}"));
+                    let title = title.as_deref().unwrap_or(&summary);
+                    set_text_prop(screen, "WndTitle", title);
+                    set_text_prop(screen, "txtTitle", title);
                 }
             }
         }
@@ -1728,6 +1934,109 @@ mod tests {
         assert!(session.feed_network_frame(&bytes));
         let _ = session.drain_outbound_packets();
         session
+    }
+
+    #[test]
+    fn enhance_catalog_and_feed_rule_tables_populate_previews() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+
+        state.ensure_tables_loaded(Some(&vfs));
+        assert!(state.catalog.is_some());
+        assert!(state.equip_feed_catalog.is_some());
+        assert!(state.item_rule_tables.is_some());
+        assert!(state.recycle_table.is_some());
+
+        let key = ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        };
+        for (screen, expected) in [
+            (ActiveEnhanceScreen::EnhanceItem, "Next +1:"),
+            (ActiveEnhanceScreen::KnifeStone, "KnifeStone"),
+            (ActiveEnhanceScreen::BaguaCompose, "Bagua suits:"),
+            (ActiveEnhanceScreen::CommonEnhance, "CommonEnhance gems:"),
+            (ActiveEnhanceScreen::EquipEvolution, "Evolution"),
+        ] {
+            let preview = state.build_catalog_preview(screen, key, 0);
+            assert!(preview.contains(expected), "{screen:?}: {preview}");
+        }
+
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance", &mut ctx));
+        let screen = ctx.shell.screens().last().expect("enhance screen");
+        assert_eq!(screen.hash, ENHANCE_ITEM_PANEL_HASH);
+        let title_id = screen.tree.find("WndTitle").expect("fallback WndTitle");
+        let title = screen
+            .tree
+            .widget(title_id)
+            .unwrap()
+            .props
+            .get_text("$Text");
+        assert!(
+            title
+                .as_deref()
+                .is_some_and(|title| title.contains("Next +1:")),
+            "{title:?}"
+        );
+    }
+
+    #[test]
+    fn equip_recycle_table_wires_preview_tooltip_permissions() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut session = test_session_with_weapon(&vfs);
+        let recyclable = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            778,
+            0,
+            148,
+            53,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        )));
+        let mut dispatcher = ProtocolDispatcher::new();
+        let bytes = dispatcher.encode_s2c(&recyclable).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+
+        let split_color = |state: &EnhanceUiState| {
+            state
+                .build_selected_item_tooltip(&session)
+                .into_iter()
+                .flat_map(|line| line.spans)
+                .find(|span| span.text == "Tách")
+                .map(|span| span.color)
+        };
+        assert!(state.recycle_table.is_none());
+        state.selected_item_id = Some(778);
+        assert_eq!(split_color(&state), None);
+
+        state.ensure_tables_loaded(Some(&vfs));
+        let allowed = split_color(&state).expect("split permission for recyclable item");
+        state.selected_item_id = Some(777);
+        let denied = split_color(&state).expect("split permission for non-recyclable item");
+        assert_ne!(allowed, denied);
     }
 
     #[test]
