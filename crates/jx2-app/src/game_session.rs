@@ -613,6 +613,7 @@ pub trait GameSessionParityExt {
     fn send_item_beset(&mut self, pkt: C2sItemBeset) {
         self.queue_client_packet(ClientPacket::ItemBeset(pkt));
     }
+    // TODO(FEAT-16-08): wire C2S 0x2d IdentifyItem UI trigger (R-08A/R-08B).
     fn send_identify_item(&mut self, pkt: C2sIdentifyItem) {
         self.queue_client_packet(ClientPacket::IdentifyItem(pkt));
     }
@@ -634,6 +635,7 @@ pub trait GameSessionParityExt {
     fn send_view_equip(&mut self, pkt: C2sViewEquip) {
         self.queue_client_packet(ClientPacket::ViewEquip(pkt));
     }
+    // TODO(FEAT-17-14): wire C2S 0x3d..=0x3f interactive player action UI/state (R-12B).
     fn send_interactive_apply(&mut self, pkt: C2sInteractiveApply) {
         self.queue_client_packet(ClientPacket::InteractiveApply(pkt));
     }
@@ -703,17 +705,12 @@ pub trait GameSessionParityExt {
     fn send_on_notify_string(&mut self, pkt: C2sOnNotifyString) {
         self.queue_client_packet(ClientPacket::OnNotifyString(pkt));
     }
+    // TODO(FEAT-16-09): wire C2S 0x65 extended Say dialog reply (R-13).
     fn send_player_select_result(&mut self, pkt: C2sPlayerSelectResult) {
         self.queue_client_packet(ClientPacket::PlayerSelectResult(pkt));
     }
     fn send_notify_envelope(&mut self, pkt: C2sNotifyEnvelope) {
         self.queue_client_packet(ClientPacket::Notify(pkt));
-    }
-    fn send_new_tong_handler(&mut self, pkt: C2sNewTongHandler) {
-        self.queue_client_packet(ClientPacket::NewTongHandler(pkt));
-    }
-    fn send_item_lock_op(&mut self, pkt: C2sItemLockOp) {
-        self.queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)));
     }
     fn send_master_prentice(&mut self, pkt: C2sMasterPrentice) {
         self.queue_client_packet(ClientPacket::MasterPrentice(pkt));
@@ -3133,17 +3130,6 @@ impl GameSession {
         &self.life_skills
     }
 
-    /// Queues `C2S 0x51` (`C2sCatchLifeSkill`, `op = 1`, `0x005085e0`) for `skill_id`.
-    pub fn request_catch_life_skill(&mut self, skill_id: u32) -> Result<C2sCatchLifeSkill, String> {
-        if skill_id == 0 {
-            return Err("invalid life skill_id 0".to_owned());
-        }
-        let pkt = C2sCatchLifeSkill::catch(skill_id);
-        self.outbound_packets
-            .push(ClientPacket::CatchLifeSkill(pkt));
-        Ok(pkt)
-    }
-
     /// Queues `C2S 0x26` sub `0x14` (`0x00508640`) to add practice points to an equipped Book (`0x0b`) or SubBook (`0x09`).
     pub fn request_book_add_point(
         &mut self,
@@ -3198,18 +3184,6 @@ impl GameSession {
         self.outbound_packets
             .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
         Ok(pkt)
-    }
-
-    /// Queues 9-byte `C2S 0x4a` (`RandomTaskCallBack`, `0x0041a295`).
-    pub fn request_random_task_callback(
-        &mut self,
-        task_id: u32,
-        param1: u32,
-    ) -> C2sRandomTaskCallBack {
-        let pkt = C2sRandomTaskCallBack::new(task_id, param1);
-        self.outbound_packets
-            .push(ClientPacket::RandomTaskCallBack(pkt));
-        pkt
     }
 
     /// Loads `\settings\PathFinder\WorldPathInfo.txt` and `WorldPathLimits.txt` from VFS.
@@ -10077,9 +10051,7 @@ mod life_skill_and_book_tests {
         feed_pkt(&mut session, &S2cLifeSkillSync::new(0, 3, 0, 0, 0, 0));
         assert!(session.life_skills().is_empty());
 
-        assert!(session.request_catch_life_skill(0).is_err());
-        let sent = session.request_catch_life_skill(7).expect("catch 7");
-        assert_eq!(sent, C2sCatchLifeSkill::catch(7));
+        session.send_catch_life_skill(C2sCatchLifeSkill::catch(7));
         assert_eq!(
             session.drain_outbound_packets(),
             vec![ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(7))]
