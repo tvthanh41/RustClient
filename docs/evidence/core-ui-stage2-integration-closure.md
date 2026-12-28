@@ -220,3 +220,9 @@
   1. Fix the 3 pre-existing failures inside TASK-14-11-02 — rejected: unrelated modules (`item_screens_tests` right-click equip admission, `SelRole` PAK roots, `Tab0/BtnTongAgent` disabled flag), out of scope and violates `Do NOT touch` / scope boundary.
   2. Block or skip TASK-14-11-02 — rejected: task behavior is fully verified by passing new and affected scoped tests, and the 3 failures predate this task on `main`.
 - **Rationale:** Keep the task diff scoped to F4 Ext-Bag paging for clean reviewability; pre-existing base failures belong to their owning tasks/fixes.
+
+## Addendum (2026-12-28) TASK-13-20-03
+
+The user selected the main-derived branch `feat/TASK-13-20-03` for this task, superseding the shared feature branch in the original preflight. The six F5 close anchors remain identifiable by symbol despite shifted line numbers. The separate `F5_INFO_HASH` cleanup on player identity changes leaves F5 open, so it also leaves the appendix open.
+
+The host test `book_appendix_opens_on_f5_tab2_draws_handles_scripts_and_closes` uses a synthetic panel with visible close and new-slot buttons to exercise both scripts. The shipped layout omits the close button and hides the new slot. `real_pak_book_appendix_bind_script_and_overlay_preserve_controls` covers the original layout. Only AddPoint requests a `C2sNotify::book_add_point` through `GameSession`. Other controls use local state.
