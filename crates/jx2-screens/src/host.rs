@@ -2853,6 +2853,13 @@ fn sync_role_preview_target(shell: &DawnUiShell, login: &mut LoginState) {
                     coat_body_res_id: role.coat_body_res_id(),
                     coat_leg_res_id: role.coat_leg_res_id(),
                     show_coat: true,
+                    main_weapon_res_id: None,
+                    off_hand_res_id: None,
+                    mount_res_id: None,
+                    cap_effect_id: None,
+                    cloth_effect_id: None,
+                    foot_effect_id: None,
+                    horse_effect_id: None,
                 })
         }
         None => None,
@@ -4769,12 +4776,8 @@ impl ScreenHost {
             .login
             .as_ref()
             .and_then(|login| login.role_select.selected_role());
-        let local_entity = world
-            .session
-            .sim
-            .world
-            .local_player
-            .and_then(|key| world.session.sim.world.get(key));
+        let local_key = world.session.sim.world.local_player;
+        let local_entity = local_key.and_then(|key| world.session.sim.world.get(key));
         let body_type = if let Some(ent) = local_entity {
             if ent.figure <= 3 {
                 ent.figure
@@ -4788,6 +4791,8 @@ impl ScreenHost {
         } else {
             0
         };
+        let id_u16 = |value: i16| u16::try_from(value).unwrap_or(0);
+        let positive_id = |value: i16| u16::try_from(value).ok().filter(|&id| id > 0);
         let (
             head_res_id,
             body_res_id,
@@ -4795,18 +4800,71 @@ impl ScreenHost {
             coat_head_res_id,
             coat_body_res_id,
             coat_leg_res_id,
-        ) = cached_role
-            .map(|role| {
-                (
-                    role.head_res_id(),
-                    role.body_res_id(),
-                    role.leg_res_id(),
-                    role.coat_head_res_id(),
-                    role.coat_body_res_id(),
-                    role.coat_leg_res_id(),
-                )
-            })
-            .unwrap_or((0, 0, 0, 0, 0, 0));
+            main_weapon_res_id,
+            off_hand_res_id,
+            mount_res_id,
+            cap_effect_id,
+            cloth_effect_id,
+            foot_effect_id,
+            horse_effect_id,
+        ) = if let Some(entity) = local_entity {
+            let equipment = &entity.equipment;
+            let ids = equipment.ids;
+            let weapon = positive_id(ids.weapon);
+            let (main, off_hand) = match ids.weapon_hand_mode {
+                0 => (weapon, None),
+                1 => (None, weapon),
+                2 => (weapon, weapon),
+                _ => (None, None),
+            };
+            let (mount, aura) = if equipment.is_riding {
+                let aura = local_key
+                    .and_then(|key| world.session.sim.world.mount_aura(key))
+                    .and_then(|(_, active, id)| (active && id != 0).then_some(id));
+                (positive_id(ids.horse), aura)
+            } else {
+                (None, None)
+            };
+            let effect = |range: std::ops::Range<usize>| {
+                equipment.extra_slots[range]
+                    .iter()
+                    .copied()
+                    .find(|&id| id != 0)
+            };
+            (
+                id_u16(ids.head),
+                id_u16(ids.body),
+                id_u16(ids.leg),
+                id_u16(ids.coat_head),
+                id_u16(ids.coat_body),
+                id_u16(ids.coat_leg),
+                main,
+                off_hand,
+                mount,
+                effect(0..2),
+                effect(2..4),
+                effect(4..6),
+                aura,
+            )
+        } else if let Some(role) = cached_role {
+            (
+                role.head_res_id(),
+                role.body_res_id(),
+                role.leg_res_id(),
+                role.coat_head_res_id(),
+                role.coat_body_res_id(),
+                role.coat_leg_res_id(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        } else {
+            (0, 0, 0, 0, 0, 0, None, None, None, None, None, None, None)
+        };
 
         let next_target = RolePreviewTarget::RoleSelect {
             body_type,
@@ -4817,6 +4875,13 @@ impl ScreenHost {
             coat_body_res_id,
             coat_leg_res_id,
             show_coat,
+            main_weapon_res_id,
+            off_hand_res_id,
+            mount_res_id,
+            cap_effect_id,
+            cloth_effect_id,
+            foot_effect_id,
+            horse_effect_id,
         };
         let was_inactive = world.f3_preview.target.is_none();
         if world.f3_preview.target.as_ref() != Some(&next_target) {

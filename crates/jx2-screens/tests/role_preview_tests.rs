@@ -1,9 +1,7 @@
 use std::cell::RefCell;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +15,7 @@ use jx2_protocol::bishop::{
 };
 use jx2_render::{
     GraphicsContext, NpcResRegistry, RenderConfig, ANI_EOF_SENTINEL, ANI_MAGIC, MAT4_IDENTITY,
-    MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
+    MTL_MAGIC, SPR_MAGIC,
 };
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
@@ -42,6 +40,12 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
+#[path = "support/role_preview_fixtures.rs"]
+mod role_preview_fixtures;
+use role_preview_fixtures::{
+    build_synthetic_skinned_box_mesh, create_offscreen_target, TempDirGuard,
+};
+
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     r: 12.0 / 255.0,
@@ -49,61 +53,6 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     b: 48.0 / 255.0,
     a: 1.0,
 };
-
-struct TempDirGuard {
-    path: PathBuf,
-}
-
-impl TempDirGuard {
-    fn new(prefix: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "jx2_role_preview_test_{prefix}_{}_{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp test dir");
-        Self { path }
-    }
-
-    fn write(&self, rel_path: &str, bytes: &[u8]) {
-        let full = self.path.join(rel_path);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).expect("create parent dirs");
-        }
-        fs::write(&full, bytes).expect("write fixture file");
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn create_offscreen_target(
-    ctx: &GraphicsContext,
-    width: u32,
-    height: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
-        label: Some("role_preview_test_offscreen_target"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: ctx.texture_format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
-}
 
 fn readback_rgba8(
     ctx: &GraphicsContext,
@@ -223,171 +172,6 @@ fn count_differing_pixels_in_rect(
         }
     }
     diffs
-}
-
-/// Builds a valid binary `.mesh` containing an asymmetric skinned box centered around `y = [y_min, y_max]`.
-fn build_synthetic_skinned_box_mesh(
-    x_half: f32,
-    y_min: f32,
-    y_max: f32,
-    z_half: f32,
-    x_offset: f32,
-) -> Vec<u8> {
-    let x0 = -x_half + x_offset;
-    let x1 = x_half + x_offset;
-    let z0 = -z_half;
-    let z1 = z_half;
-
-    let face_defs: [([[f32; 3]; 4], [f32; 3]); 6] = [
-        (
-            [
-                [x0, y_min, z0],
-                [x1, y_min, z0],
-                [x1, y_max, z0],
-                [x0, y_max, z0],
-            ],
-            [0.0, 0.0, -1.0],
-        ),
-        (
-            [
-                [x1, y_min, z1],
-                [x0, y_min, z1],
-                [x0, y_max, z1],
-                [x1, y_max, z1],
-            ],
-            [0.0, 0.0, 1.0],
-        ),
-        (
-            [
-                [x0, y_min, z1],
-                [x0, y_min, z0],
-                [x0, y_max, z0],
-                [x0, y_max, z1],
-            ],
-            [-1.0, 0.0, 0.0],
-        ),
-        (
-            [
-                [x1, y_min, z0],
-                [x1, y_min, z1],
-                [x1, y_max, z1],
-                [x1, y_max, z0],
-            ],
-            [1.0, 0.0, 0.0],
-        ),
-        (
-            [
-                [x0, y_max, z0],
-                [x1, y_max, z0],
-                [x1, y_max, z1],
-                [x0, y_max, z1],
-            ],
-            [0.0, 1.0, 0.0],
-        ),
-        (
-            [
-                [x0, y_min, z1],
-                [x1, y_min, z1],
-                [x1, y_min, z0],
-                [x0, y_min, z0],
-            ],
-            [0.0, -1.0, 0.0],
-        ),
-    ];
-
-    let mut positions = Vec::with_capacity(24);
-    let mut normals = Vec::with_capacity(24);
-    let mut uvs = Vec::with_capacity(24);
-    let mut faces = Vec::with_capacity(12);
-
-    for (face_idx, (corners, normal)) in face_defs.iter().enumerate() {
-        let base = (face_idx * 4) as u32;
-        let face_uvs = [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        for i in 0..4 {
-            positions.push(corners[i]);
-            normals.push(*normal);
-            uvs.push(face_uvs[i]);
-        }
-        faces.push([base, base + 1, base + 2]);
-        faces.push([base, base + 2, base + 3]);
-    }
-
-    let num_vertices = positions.len();
-    let num_faces = faces.len();
-
-    let mut out = vec![0u8; MIN_MESH_HEADER_SIZE];
-    out[0x54..0x58].copy_from_slice(&MESH_MAGIC.to_le_bytes());
-    out[0x90..0x94].copy_from_slice(&(num_vertices as u32).to_le_bytes());
-    out[0x94..0x98].copy_from_slice(&(num_faces as u32).to_le_bytes());
-
-    let pos_offset = out.len() as u32;
-    for p in &positions {
-        for &c in p {
-            out.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-
-    let normal_offset = out.len() as u32;
-    for n in &normals {
-        for &c in n {
-            out.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-
-    let texcoord_offset = out.len() as u32;
-    for uv in &uvs {
-        out.extend_from_slice(&uv[0].to_le_bytes());
-        out.extend_from_slice(&uv[1].to_le_bytes());
-        out.extend_from_slice(&0.0f32.to_le_bytes());
-    }
-
-    let index_offset = out.len() as u32;
-    for f in &faces {
-        for &idx in f {
-            out.extend_from_slice(&idx.to_le_bytes());
-        }
-    }
-
-    let attribute_offset = out.len() as u32;
-    for _ in 0..num_faces {
-        out.extend_from_slice(&0u32.to_le_bytes());
-    }
-
-    let bone_offset = out.len() as u32;
-    out.extend_from_slice(&1u32.to_le_bytes());
-    let mut name_buf = [0u8; 30];
-    name_buf[..5].copy_from_slice(b"Bip01");
-    out.extend_from_slice(&name_buf);
-    let mut parent_buf = [0u8; 30];
-    parent_buf[..10].copy_from_slice(b"Scene Root");
-    out.extend_from_slice(&parent_buf);
-    out.extend_from_slice(&0u32.to_le_bytes());
-    for row in &MAT4_IDENTITY {
-        for &v in row {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    for row in &MAT4_IDENTITY {
-        for &v in row {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out.extend_from_slice(&(num_vertices as u32).to_le_bytes());
-    for idx in 0..num_vertices as u32 {
-        out.extend_from_slice(&idx.to_le_bytes());
-    }
-    for _ in 0..num_vertices {
-        out.extend_from_slice(&1.0f32.to_le_bytes());
-    }
-    out.extend_from_slice(&0u32.to_le_bytes());
-
-    out[0x9c..0xa0].copy_from_slice(&pos_offset.to_le_bytes());
-    out[0xa0..0xa4].copy_from_slice(&normal_offset.to_le_bytes());
-    out[0xa8..0xac].copy_from_slice(&texcoord_offset.to_le_bytes());
-    out[0xb4..0xb8].copy_from_slice(&index_offset.to_le_bytes());
-    out[0xb8..0xbc].copy_from_slice(&attribute_offset.to_le_bytes());
-    out[0xbc..0xc0].copy_from_slice(&bone_offset.to_le_bytes());
-    out
 }
 
 fn build_synthetic_mtl(tex_filename: &str) -> Vec<u8> {
@@ -523,9 +307,6 @@ ActionNormal=",
     assert_eq!(cfg.camera_look_at, [5.0, 135.0, 2.0]);
     assert_eq!(cfg.role_detail_height, 310.0);
     assert_eq!(cfg.role_detail_scale, 1.95);
-    assert_eq!(cfg.model_pos_left, 370.0);
-    assert_eq!(cfg.model_pos_top, 245.0);
-    assert_eq!(cfg.model_pos_scale, 1.75);
     assert_eq!(cfg.role_action_normal, "已建站立00");
     assert_eq!(cfg.new_role_action_normal, "新建站立00");
 
@@ -640,8 +421,6 @@ fn test_headless_synthetic_role_select_and_create_role_render_and_yaw() {
     let vfs = VirtualFileSystem::new(&tmp.path, FindFileMode::DiskFirst);
 
     let mut config = RoleResourceConfig {
-        model_pos_scale: 1.0,
-        role_detail_scale: 1.0,
         role_action_normal: "idle_sel".to_string(),
         new_role_action_normal: "idle_new".to_string(),
         ..RoleResourceConfig::default()
@@ -694,6 +473,13 @@ fn test_headless_synthetic_role_select_and_create_role_render_and_yaw() {
         coat_body_res_id: 1,
         coat_leg_res_id: 0,
         show_coat: true,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
 
     renderer.render_to_view(
@@ -728,6 +514,13 @@ fn test_headless_synthetic_role_select_and_create_role_render_and_yaw() {
         coat_body_res_id: 1,
         coat_leg_res_id: 0,
         show_coat: false,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
     renderer.render_to_view(
         ctx.device(),
@@ -758,6 +551,13 @@ fn test_headless_synthetic_role_select_and_create_role_render_and_yaw() {
         coat_body_res_id: u16::MAX,
         coat_leg_res_id: u16::MAX,
         show_coat: true,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
     renderer.render_to_view(
         ctx.device(),
@@ -793,6 +593,13 @@ fn test_headless_synthetic_role_select_and_create_role_render_and_yaw() {
         coat_body_res_id: 0,
         coat_leg_res_id: 0,
         show_coat: false,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
     renderer.render_to_view(
         ctx.device(),
@@ -928,7 +735,6 @@ fn test_headless_viewport_clamping_offscreen_and_non_finite() {
 
     let vfs = VirtualFileSystem::new(&tmp.path, FindFileMode::DiskFirst);
     let mut config = RoleResourceConfig {
-        role_detail_scale: 1.0,
         ..RoleResourceConfig::default()
     };
     config.body_types[0].mesh_body = r"\image\player\create0.mesh".to_string();
@@ -1129,6 +935,13 @@ fn test_real_client_vfs_role_resource_and_headless_preview() {
         coat_body_res_id: 0,
         coat_leg_res_id: 0,
         show_coat: false,
+        main_weapon_res_id: None,
+        off_hand_res_id: None,
+        mount_res_id: None,
+        cap_effect_id: None,
+        cloth_effect_id: None,
+        foot_effect_id: None,
+        horse_effect_id: None,
     });
     renderer.render_to_view(
         ctx.device(),
@@ -1888,8 +1701,6 @@ fn test_headless_three_layer_composite_bg_3d_fg_order() {
     .expect("create UiRenderer");
 
     let mut config = RoleResourceConfig {
-        model_pos_scale: 1.0,
-        role_detail_scale: 1.0,
         ..RoleResourceConfig::default()
     };
     config.body_types[0].ani_path.clear();
