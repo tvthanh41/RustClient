@@ -138,8 +138,8 @@ use jx2_ui::{
     SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT,
     SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE,
     SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK,
-    SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL,
-    SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM, SCRIPT_F4_SORT,
+    SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -406,6 +406,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         storage::storage_panel_layout(),
         storage::storage_silver_modal_layout(),
         storage::storage_password_modal_layout(),
+        storage::storage_separate_modal_layout(),
         shop::shop_panel_layout(),
         shop::shop_buy_modal_layout(),
         shop::shop_sell_modal_layout(),
@@ -7246,6 +7247,9 @@ impl ScreenHost {
             {
                 world.storage_ui.modal_status_banner = None;
             }
+            if result.closed == Some(storage::STORAGE_SEPARATE_MODAL_HASH) {
+                world.storage_ui.pending_separate = None;
+            }
             if result.closed.is_some_and(storage::is_storage_panel_hash) {
                 close_all_storage_modals(&mut self.shell);
                 world.session.close_storage_local();
@@ -8043,6 +8047,50 @@ impl ScreenHost {
                                 }
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) = storage::handle_separate_modal_click(
+                                &self.shell,
+                                self.last_cursor,
+                                &mut world.storage_ui.pending_separate,
+                            ) {
+                                match outcome {
+                                    storage::SeparateModalOutcome::Consumed => {}
+                                    storage::SeparateModalOutcome::Cancel => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_SEPARATE_MODAL_HASH,
+                                        );
+                                        world.storage_ui.pending_separate = None;
+                                    }
+                                    storage::SeparateModalOutcome::Confirm {
+                                        item_id,
+                                        split_count,
+                                    } => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_SEPARATE_MODAL_HASH,
+                                        );
+                                        world.storage_ui.pending_separate = None;
+                                        let is_storage = world
+                                            .session
+                                            .inventory()
+                                            .and_then(|i| i.item(item_id))
+                                            .is_some_and(|p| p.location.room == ROOM_STORAGE);
+                                        if is_storage || world.session.storage_panel_view().is_open
+                                        {
+                                            world.storage_ui.status_banner = world
+                                                .session
+                                                .storage_split_item(item_id, split_count)
+                                                .err()
+                                                .map(storage::format_storage_error);
+                                        } else {
+                                            let _ = world
+                                                .session
+                                                .request_item_split(item_id, split_count);
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if let Some(outcome) = {
                                 let storage_view = world.session.storage_panel_view();
                                 storage::handle_storage_click(
@@ -8389,6 +8437,14 @@ impl ScreenHost {
                                                 }
                                             }
                                         }
+                                    }
+                                    storage::StorageClickOutcome::OpenSeparateModal => {
+                                        open_selected_split(
+                                            &mut self.shell,
+                                            world,
+                                            ROOM_STORAGE,
+                                            &mut result,
+                                        );
                                     }
                                     storage::StorageClickOutcome::TakeSelectedStorageItem => {
                                         if let Some(item_id) =
@@ -9060,7 +9116,27 @@ impl ScreenHost {
                             }
                         }
                     }
-                    if !self.shell.has_modal() && world.session.storage_panel_view().is_open {
+                    let f4_hit_button = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .rev()
+                        .find(|s| s.tree.hit_test(self.last_cursor).is_some())
+                        .filter(|s| is_f4_screen_hash(s.hash))
+                        .and_then(|s| {
+                            s.tree
+                                .hit_test(self.last_cursor)
+                                .and_then(|wid| s.tree.widget(wid))
+                        })
+                        .is_some_and(|w| {
+                            matches!(
+                                w.class,
+                                jx2_ui::layout::WndClass::WndButton
+                                    | jx2_ui::layout::WndClass::WndLabeledBtn
+                                    | jx2_ui::layout::WndClass::WndLabeledButton
+                            )
+                        });
+                    if !self.shell.has_modal() && !f4_hit_button {
                         if let Some((bx, by)) = f4_bag_cell_at_for_page(
                             &self.shell,
                             self.last_cursor,
@@ -9079,7 +9155,9 @@ impl ScreenHost {
                                 result.redraw = true;
                             }
                             world.storage_ui.selected_bag_item = clicked_item_id;
-                            if let Some(item_id) = clicked_item_id {
+                            if let Some(item_id) = clicked_item_id
+                                .filter(|_| world.session.storage_panel_view().is_open)
+                            {
                                 world.storage_ui.pending_drag = Some(storage::PendingStorageDrag {
                                     item_id,
                                     source: InventoryLocation {
@@ -11429,6 +11507,7 @@ impl ScreenHost {
                     | SCRIPT_F4_EXT_NEXT_PAGE
                     | SCRIPT_F4_SORT
                     | SCRIPT_F4_SORT_CONFIRM
+                    | SCRIPT_F4_SEPARATE_ITEM
                     | SCRIPT_F4_SORT_CANCEL
                     | SCRIPT_F4_STALL
                     | SCRIPT_F4_LOCK
@@ -11766,6 +11845,11 @@ impl ScreenHost {
                 SCRIPT_F4_SORT_CANCEL => {
                     if close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH) {
                         result.closed = Some(LEGACY_PROMPT_HASH);
+                    }
+                }
+                SCRIPT_F4_SEPARATE_ITEM => {
+                    if !self.shell.has_modal() {
+                        open_selected_split(&mut self.shell, world, ROOM_BAG, result);
                     }
                 }
                 SCRIPT_F4_STALL => {
@@ -14148,6 +14232,13 @@ impl ScreenHost {
                                 &world.storage_ui,
                             );
                         }
+                    } else if screen.hash == storage::STORAGE_SEPARATE_MODAL_HASH {
+                        storage::draw_separate_modal_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            world.storage_ui.pending_separate.as_ref(),
+                        );
                     } else if shop::is_shop_panel_hash(screen.hash) {
                         if let Some(shop_view) = shop_view.as_ref() {
                             shop::draw_shop_overlay(
@@ -15308,9 +15399,48 @@ fn close_all_storage_password_modals(shell: &mut DawnUiShell) {
     let _ = close_screen_by_hash(shell, storage::STORAGE_PASSWORD_MODAL_HASH);
 }
 
+fn open_selected_split(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    room: u8,
+    result: &mut ShellResult,
+) {
+    let selected = if room == ROOM_STORAGE {
+        world.storage_ui.selected_storage_item
+    } else {
+        world.storage_ui.selected_bag_item
+    };
+    let Some(item_id) = selected else { return };
+    let Some(p) = world
+        .session
+        .inventory()
+        .and_then(|i| i.item(item_id))
+        .filter(|p| p.location.room == room && p.item.key.genre != 0)
+    else {
+        return;
+    };
+    let Some(qty) = p.item.quantity() else { return };
+    let name = world
+        .session
+        .item_catalog()
+        .and_then(|c| c.get(p.item.key))
+        .map(|t| t.name().to_owned())
+        .unwrap_or_else(|| format!("Item #{item_id}"));
+    if storage::open_separate_modal(
+        shell,
+        &mut world.storage_ui.pending_separate,
+        item_id,
+        name,
+        qty.get(),
+    ) {
+        result.opened = Some(storage::STORAGE_SEPARATE_MODAL_HASH);
+    }
+}
+
 fn close_all_storage_modals(shell: &mut DawnUiShell) {
     close_all_storage_silver_modals(shell);
     close_all_storage_password_modals(shell);
+    let _ = close_screen_by_hash(shell, storage::STORAGE_SEPARATE_MODAL_HASH);
 }
 
 fn should_play_quickbar_sfx(outcome: CombatInputOutcome) -> bool {

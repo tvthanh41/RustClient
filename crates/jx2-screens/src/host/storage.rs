@@ -268,13 +268,13 @@ pub(crate) fn bind_legacy_storage_widgets(
                 "BtnGetMoney",
                 "BtnLock",
                 "BtnPassword",
+                "BtnSeparate",
             ] {
                 set_widget_button(screen, btn, None);
             }
-            for disabled in ["BtnSeparate", "BtnSortOut", "BtnHelp"] {
-                set_widget_enabled(screen, disabled, false);
-            }
-            // TODO(FEAT-23-STAGE2): wire BtnSortOut/BtnSeparate and KUiTradeConfirmSeparate dispatch in host.rs and item_screen.rs.
+            set_widget_button(screen, "BtnHelp", Some("Open([[help]])"));
+            // TODO(FEAT-14-15-01): U-3 keeps storage sorting disabled until its wire operation is verified.
+            set_widget_enabled(screen, "BtnSortOut", false);
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH => {
@@ -350,6 +350,8 @@ pub(crate) fn sync_legacy_storage_widgets(shell: &mut DawnUiShell, view: &Storag
                 );
                 set_widget_enabled(screen, "BtnLock", view.is_open);
                 set_widget_enabled(screen, "BtnPassword", view.is_open);
+                set_widget_enabled(screen, "BtnSeparate", view.is_open);
+                set_widget_enabled(screen, "BtnHelp", true);
                 set_text_prop(
                     screen,
                     "TxtLock",
@@ -385,6 +387,7 @@ pub(crate) struct PendingStorageDrag {
 #[derive(Debug, Default)]
 pub(crate) struct StorageUiState {
     pub prev_is_open: bool,
+    pub pending_separate: Option<PendingSeparateModal>,
     pub selected_storage_item: Option<u32>,
     pub selected_bag_item: Option<u32>,
     pub pending_drag: Option<PendingStorageDrag>,
@@ -396,6 +399,7 @@ pub(crate) struct StorageUiState {
 
 impl StorageUiState {
     pub(crate) fn clear_modals(&mut self) {
+        self.pending_separate = None;
         self.silver_modal_mode = None;
         self.silver_draft_copper = 0;
         self.modal_status_banner = None;
@@ -430,6 +434,7 @@ pub(crate) enum StorageClickOutcome {
     SubmitCompleteForceUnlock,
     CancelPasswordModal,
     StoreSelectedBagItem,
+    OpenSeparateModal,
     TakeSelectedStorageItem,
 }
 
@@ -1642,6 +1647,9 @@ pub(crate) fn handle_storage_click(
         if view.is_open && widget_hit(screen, "BtnPassword", cursor) {
             return Some(StorageClickOutcome::OpenPasswordModal);
         }
+        if view.is_open && widget_hit(screen, "BtnSeparate", cursor) {
+            return Some(StorageClickOutcome::OpenSeparateModal);
+        }
         if let Some((gx, gy)) = storage_cell_at(shell, cursor) {
             let found = view
                 .page_items
@@ -1843,22 +1851,14 @@ pub(crate) fn move_storage_item_to_bag(
     Err(StorageError::InvalidMove)
 }
 
-// TODO(FEAT-23-STAGE2): wire KUiTradeConfirmSeparate into host.rs and item_screen.rs.
-#[allow(dead_code)]
 pub(crate) const STORAGE_SEPARATE_MODAL_HASH: u32 = 0x4A58_3518;
 
-#[allow(dead_code)]
 const SEPARATE_DEC_GEOM: (i32, i32, i32, i32) = (20, 68, 32, 24);
-#[allow(dead_code)]
 const SEPARATE_COUNT_GEOM: (i32, i32, i32, i32) = (56, 68, 168, 24);
-#[allow(dead_code)]
 const SEPARATE_INC_GEOM: (i32, i32, i32, i32) = (228, 68, 32, 24);
-#[allow(dead_code)]
 const SEPARATE_OK_GEOM: (i32, i32, i32, i32) = (20, 104, 114, 24);
-#[allow(dead_code)]
 const SEPARATE_CANCEL_GEOM: (i32, i32, i32, i32) = (146, 104, 114, 24);
 
-#[allow(dead_code)]
 const STORAGE_SEPARATE_MODAL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
@@ -1879,12 +1879,10 @@ Color=255,255,255\n\
 $Text=SPLIT STACK\n";
 
 /// Builds the layout document for `KUiTradeConfirmSeparate` (`STORAGE_SEPARATE_MODAL_HASH`).
-#[allow(dead_code)]
 pub(crate) fn storage_separate_modal_layout() -> LayoutDoc {
     parse_layout(STORAGE_SEPARATE_MODAL_INI, STORAGE_SEPARATE_MODAL_HASH)
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PendingSeparateModal {
     pub item_id: u32,
@@ -1893,7 +1891,6 @@ pub(crate) struct PendingSeparateModal {
     pub count: u16,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SeparateModalOutcome {
     Consumed,
@@ -1901,7 +1898,6 @@ pub(crate) enum SeparateModalOutcome {
     Cancel,
 }
 
-#[allow(dead_code)]
 pub(crate) fn open_separate_modal(
     shell: &mut DawnUiShell,
     pending: &mut Option<PendingSeparateModal>,
@@ -1921,7 +1917,6 @@ pub(crate) fn open_separate_modal(
     true
 }
 
-#[allow(dead_code)]
 pub(crate) fn handle_separate_modal_click(
     shell: &DawnUiShell,
     cursor: PointI,
@@ -1996,7 +1991,6 @@ pub(crate) fn handle_separate_modal_click(
     Some(SeparateModalOutcome::Consumed)
 }
 
-#[allow(dead_code)]
 pub(crate) fn draw_separate_modal_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
