@@ -35,7 +35,7 @@ fn roundtrip_c2s(pkt: &ClientPacket) -> ClientPacket {
 fn c2s_unverified_slots_validate_and_dispatch_as_raw_unknown() {
     let mut disp = ProtocolDispatcher::new();
 
-    for op in [0x2fu8, 0x4e, 0x56, 0x70, 0x72, 0x73, 0x68, 0x6a] {
+    for op in [0x2fu8, 0x4e, 0x56, 0x70, 0x73] {
         let frame = vec![op, 7, 0, 0, 0, 0xaa, 0xbb, 0xcc];
         validate_c2s_frame(&frame).expect("variable u16 unverified C2S frame should validate");
         let decoded = disp.decode_c2s(&frame).expect("decode_c2s");
@@ -43,6 +43,31 @@ fn c2s_unverified_slots_validate_and_dispatch_as_raw_unknown() {
             matches!(decoded, ClientPacket::RawUnknown { opcode, .. } if opcode == op),
             "opcode 0x{op:02x} should decode as RawUnknown"
         );
+    }
+
+    for op in [0x66u8, 0x67, 0x68, 0x6a, 0x72] {
+        let frame = [op, 7, 0, 0, 0, 0xaa, 0xbb, 0xcc];
+        validate_c2s_frame(&frame).expect("variable u32 C2S frame should validate");
+        let decoded = disp.decode_c2s(&frame).expect("decode_c2s");
+        assert!(
+            matches!(decoded, ClientPacket::RawUnknown { opcode, .. } if opcode == op),
+            "opcode 0x{op:02x} should decode as RawUnknown"
+        );
+        assert!(matches!(
+            validate_c2s_frame(&[op, 4, 0, 0, 0]),
+            Err(ProtocolError::LengthMismatch {
+                opcode,
+                expected: 6,
+                actual: 5,
+            }) if opcode == op
+        ));
+        assert!(matches!(
+            validate_c2s_frame(&[op, 0x05, 0x00, 0x01, 0x00, 0x00]),
+            Err(ProtocolError::PacketTooLarge {
+                actual: 65542,
+                max: 65536,
+            })
+        ));
     }
 
     for (op, len) in [(0x4fu8, 9usize), (0x5d, 1), (0x5e, 33)] {

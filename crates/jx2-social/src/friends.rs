@@ -8,7 +8,7 @@ use crate::view::{
 
 // See docs/evidence/parity-audit-protocol-and-opcodes.md §6 (`U-23-PROTO-2`) and
 // docs/evidence/f3-pet-master-marriage-protocols.md §3.
-pub const FRIEND_RELATION_C2S_OPCODE: u8 = C2sOpcode::Unverified0x72 as u8;
+pub const FRIEND_RELATION_C2S_OPCODE: u8 = C2sOpcode::FriendRelation as u8;
 pub const FRIEND_C2S_SUB_GROUP_BATCH: u8 = 0x02;
 pub const FRIEND_C2S_SUB_SYNC_REQUEST: u8 = 0x03;
 pub const FRIEND_C2S_SUB_ADD_RELATION: u8 = 0x08;
