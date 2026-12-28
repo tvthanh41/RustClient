@@ -1,13 +1,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_item::default_profile_rooms;
+use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent, StorageError};
+use jx2_item::{
+    default_profile_rooms, EquipRequirements, InventoryLocation, ROOM_BAG, ROOM_GUILD_BOX,
+};
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNewTongHandler, ClientPacket, ProtocolDispatcher, S2cNewTongHandler, S2cNpcTongSync,
-    S2cTongBaseInfo, S2cTongBaseRefresh, ServerPacket,
+    C2sNewTongHandler, C2sPlayerMoveItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
+    S2cItemMoved, S2cItemSync, S2cNewTongHandler, S2cNpcTongSync, S2cTongBaseInfo,
+    S2cTongBaseRefresh, ServerPacket,
 };
 use jx2_social::{
     ChatMessageSource, GuildActionError, GuildActionRequest, GuildNoticeKind, GuildPanelView,
@@ -919,4 +922,231 @@ fn admitted_guild_actions_emit_exact_c2s_0x48_frames_and_unsupported_emit_zero()
         vec![0x48, 0x09, 0x00, 0x00, 0x00, 0x0e, 0x02, 0x00, b'H', b'i']
     );
     assert_eq!(session.guild_view(), view_snapshot);
+}
+
+#[test]
+fn guild_box_move_enforces_open_state_bounds_and_emits_c2s_0x25() {
+    let vfs = real_vfs();
+    let mut session = GameSession::new(WorldSimulation::new(Arc::clone(&vfs)).expect("world sim"));
+    assert!(!session.is_guild_box_open());
+    session.open_guild_box_local();
+    assert!(session.is_guild_box_open());
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 0,
+            },
+            EquipRequirements::Met,
+        ),
+        Err(StorageError::ItemsNotConfigured)
+    );
+
+    session.close_guild_box_local();
+    session
+        .configure_items(&vfs, &default_profile_rooms(), &[])
+        .expect("configure_items must succeed");
+    send_player_normal_sync_with_tong(
+        &mut session,
+        1001,
+        "Hero",
+        0x1122_3344,
+        "Dragon",
+        "Member",
+        1,
+        1,
+    );
+    let _ = session.drain_outbound_packets();
+
+    let sync_frame = encode_s2c(&ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+        7001,
+        1,
+        2,
+        1,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    ))));
+    assert!(session.feed_network_frame(&sync_frame));
+
+    assert!(!session.is_guild_box_open());
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 0,
+            },
+            EquipRequirements::Met,
+        ),
+        Err(StorageError::NotOpen)
+    );
+    assert!(!session.request_item_move(
+        7001,
+        InventoryLocation {
+            room: ROOM_GUILD_BOX,
+            x: 0,
+            y: 0,
+        },
+        EquipRequirements::Met,
+    ));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    session.open_guild_box_local();
+    assert!(session.is_guild_box_open());
+    assert!(session.drain_outbound_packets().is_empty());
+
+    for (item_id, target) in [
+        (
+            7001,
+            InventoryLocation {
+                room: ROOM_BAG,
+                x: 1,
+                y: 0,
+            },
+        ),
+        (
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 5,
+                y: 0,
+            },
+        ),
+        (
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 12,
+            },
+        ),
+        (
+            9999,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 0,
+            },
+        ),
+    ] {
+        assert_eq!(
+            session.guild_box_move_item(item_id, target, EquipRequirements::Met),
+            Err(StorageError::InvalidLocation)
+        );
+    }
+    assert!(session.drain_outbound_packets().is_empty());
+
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 4,
+                y: 11,
+            },
+            EquipRequirements::Met,
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::PlayerMoveItem(C2sPlayerMoveItem::new(
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+            ItemGridCoord::new(ROOM_GUILD_BOX, 4, 11),
+        ))]
+    );
+
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 0,
+            },
+            EquipRequirements::Met,
+        ),
+        Err(StorageError::InvalidMove)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let moved_frame = encode_s2c(&ServerPacket::ItemMoved(S2cItemMoved::new(
+        7001,
+        ItemGridCoord::new(ROOM_GUILD_BOX, 4, 11),
+    )));
+    assert!(session.feed_network_frame(&moved_frame));
+
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_BAG,
+                x: 1,
+                y: 0,
+            },
+            EquipRequirements::Met,
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::PlayerMoveItem(C2sPlayerMoveItem::new(
+            ItemGridCoord::new(ROOM_GUILD_BOX, 4, 11),
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        ))]
+    );
+
+    session.close_guild_box_local();
+    assert!(!session.is_guild_box_open());
+    assert!(session.drain_outbound_packets().is_empty());
+    assert_eq!(
+        session.guild_box_move_item(
+            7001,
+            InventoryLocation {
+                room: ROOM_GUILD_BOX,
+                x: 0,
+                y: 0,
+            },
+            EquipRequirements::Met,
+        ),
+        Err(StorageError::NotOpen)
+    );
+}
+
+#[test]
+fn guild_box_resets_closed_on_role_switch_and_player_normal_sync() {
+    let mut session = new_session();
+    send_player_normal_sync_with_tong(
+        &mut session,
+        1001,
+        "Hero",
+        0x1122_3344,
+        "Dragon",
+        "Member",
+        1,
+        1,
+    );
+    session.open_guild_box_local();
+    assert!(session.is_guild_box_open());
+
+    send_player_normal_sync_with_tong(
+        &mut session,
+        1001,
+        "Hero",
+        0x1122_3344,
+        "Dragon",
+        "Member",
+        1,
+        1,
+    );
+    assert!(!session.is_guild_box_open());
+
+    session.open_guild_box_local();
+    assert!(session.is_guild_box_open());
+    send_player_normal_sync_with_tong(&mut session, 2002, "Alt", 0, "", "", 0, 0);
+    assert!(!session.is_guild_box_open());
 }
