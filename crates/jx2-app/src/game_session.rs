@@ -820,6 +820,7 @@ pub struct GameSession {
     master_prentice: Option<MasterPrenticeState>,
     master_prentice_sync_requested: bool,
     master_prentice_epoch: u64,
+    master_prentice_control_epoch: u64,
     pet_templates: PetTemplateTable,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
@@ -922,6 +923,7 @@ impl GameSession {
             master_prentice: None,
             master_prentice_sync_requested: false,
             master_prentice_epoch: 0,
+            master_prentice_control_epoch: 0,
             pet_templates: PetTemplateTable::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
@@ -1709,6 +1711,7 @@ impl GameSession {
     /// Advances the monotonic session clock (`dt_ms` ms) for trade cooldowns, the news marquee, and opt-in automation.
     pub fn advance_clock_ms(&mut self, dt_ms: u64) {
         self.session_clock_ms = self.session_clock_ms.saturating_add(dt_ms);
+        let _ = self.party.expire_stale_prompts(self.session_clock_ms);
         self.news_marquee.tick(self.session_clock_ms);
         self.step_automation();
     }
@@ -3958,7 +3961,7 @@ impl GameSession {
                     slots,
                 },
             ) if *owner_dw_id == local_id => {
-                let members: Vec<_> = slots
+                let mut members: Vec<_> = slots
                     .iter()
                     .enumerate()
                     .filter(|(_, slot)| slot.dw_id != 0)
@@ -4008,6 +4011,7 @@ impl GameSession {
                     } else {
                         jx2_social::PartyRoleState::Member
                     };
+                    self.party.apply_member_attr_overrides(&mut members);
                     (role, *leader_id, *loot_mode, members)
                 }
             }
@@ -4535,6 +4539,71 @@ impl GameSession {
         self.master_prentice = None;
         self.master_prentice_sync_requested = false;
         self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
+        self.master_prentice_control_epoch = self.master_prentice_control_epoch.wrapping_add(1);
+    }
+
+    /// Monotonic counter incremented on `S2C 0x7f sub 0x18` (`Control`, `CDC 0x80`) or clear.
+    #[must_use]
+    pub fn master_prentice_control_epoch(&self) -> u64 {
+        self.master_prentice_control_epoch
+    }
+
+    #[must_use]
+    pub fn master_prentice_last_control_event(&self) -> Option<(u8, &[u8])> {
+        self.master_prentice
+            .as_ref()?
+            .last_control_event
+            .as_ref()
+            .map(|(k, p)| (*k, p.as_slice()))
+    }
+
+    #[must_use]
+    pub fn master_prentice_last_incremental_event(&self) -> Option<(u8, &[u8])> {
+        self.master_prentice
+            .as_ref()?
+            .last_incremental_event
+            .as_ref()
+            .map(|(k, p)| (*k, p.as_slice()))
+    }
+
+    #[must_use]
+    pub fn master_prentice_state(&self) -> Option<&MasterPrenticeState> {
+        self.master_prentice.as_ref()
+    }
+
+    /// Queues `C2S 0x57` for a Master/Prentice action; returns `false` with 0 packets for `ServerNoOp`.
+    pub fn request_master_prentice_action(&mut self, action: MasterPrenticeAction) -> bool {
+        let pkt = match action {
+            MasterPrenticeAction::Relay00 { param } => C2sMasterPrentice::relay_00(param),
+            MasterPrenticeAction::Relay01 { param, flag } => {
+                C2sMasterPrentice::relay_01(param, flag)
+            }
+            MasterPrenticeAction::Relay02 { name } => C2sMasterPrentice::relay_02(name),
+            MasterPrenticeAction::Relay03 => C2sMasterPrentice::relay_03(),
+            MasterPrenticeAction::Relay04 { param } => C2sMasterPrentice::relay_04(param),
+            MasterPrenticeAction::Relay05 => C2sMasterPrentice::relay_05(),
+            MasterPrenticeAction::ChangeWords { words } => C2sMasterPrentice::change_words(words),
+            MasterPrenticeAction::MasterTransfer { name } => {
+                C2sMasterPrentice::master_transfer(name)
+            }
+            MasterPrenticeAction::MasterLalala { name } => C2sMasterPrentice::master_lalala(name),
+            MasterPrenticeAction::PrenticeTransfer { name } => {
+                C2sMasterPrentice::prentice_transfer(name)
+            }
+            MasterPrenticeAction::Relay0a { name, param } => {
+                C2sMasterPrentice::relay_0a(name, param)
+            }
+            MasterPrenticeAction::ServerNoOp => return false,
+            MasterPrenticeAction::Relay0c { name, param } => {
+                C2sMasterPrentice::relay_0c(name, param)
+            }
+            MasterPrenticeAction::Relay0d { name, param } => {
+                C2sMasterPrentice::relay_0d(name, param)
+            }
+            MasterPrenticeAction::QueryTree => C2sMasterPrentice::query_tree(),
+        };
+        self.send_master_prentice(pkt);
+        true
     }
 
     /// Emits `C2S 0x57 sub=0x0e` (6 B) once while the Master/Prentice tree is unsynced (`0x004174bf`).
@@ -6066,7 +6135,12 @@ impl GameSession {
                 let state = self
                     .master_prentice
                     .get_or_insert_with(MasterPrenticeState::default);
+                let prev_ctrl = state.control_refresh_count;
                 state.apply_packet(p, local_name.as_deref());
+                if state.control_refresh_count != prev_ctrl {
+                    self.master_prentice_control_epoch =
+                        self.master_prentice_control_epoch.wrapping_add(1);
+                }
                 self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
                 true
             }
@@ -9676,12 +9750,14 @@ impl GameSession {
             | S2cTeamSyncEvent::JoinedNotice { .. }
             | S2cTeamSyncEvent::RejectedNoticeA { .. }
             | S2cTeamSyncEvent::RejectedNoticeB { .. } => true,
-            S2cTeamSyncEvent::MemberPosSync { .. } | S2cTeamSyncEvent::MemberAttrSync { .. } => {
-                false
+            S2cTeamSyncEvent::MemberAttrSync { .. } => {
+                same_bound_owner && post.authoritative && post.active
             }
+            S2cTeamSyncEvent::MemberPosSync { .. } => false,
         };
         if should_apply {
-            self.party.on_team_sync_event(ev, local_dw_id);
+            self.party
+                .on_team_sync_event_at(ev, local_dw_id, self.session_clock_ms);
             if matches!(ev, S2cTeamSyncEvent::RemoveMember { .. })
                 && (!post.active || post.member_count == 0)
             {
@@ -9793,6 +9869,53 @@ pub struct MarriageInfoView {
     pub skill_levels: [u16; 5],
 }
 
+/// Domain actions mapped to all 15 `C2S 0x57` (`C2sMasterPrentice`) sub-commands (`0x00..=0x0e`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MasterPrenticeAction {
+    Relay00 {
+        param: u32,
+    },
+    Relay01 {
+        param: u32,
+        flag: u8,
+    },
+    Relay02 {
+        name: String,
+    },
+    Relay03,
+    Relay04 {
+        param: u32,
+    },
+    Relay05,
+    ChangeWords {
+        words: String,
+    },
+    MasterTransfer {
+        name: String,
+    },
+    MasterLalala {
+        name: String,
+    },
+    PrenticeTransfer {
+        name: String,
+    },
+    Relay0a {
+        name: String,
+        param: u32,
+    },
+    /// `sub 0x0b` is an empty server no-op (`SO2GameSvrD 0x0066b56f`); rejected without emitting packets.
+    ServerNoOp,
+    Relay0c {
+        name: String,
+        param: u32,
+    },
+    Relay0d {
+        name: String,
+        param: u32,
+    },
+    QueryTree,
+}
+
 /// Lineage state synchronized from `S2C 0x7f` (`S2cMasterPrenticeSync`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MasterPrenticeState {
@@ -9800,6 +9923,12 @@ pub struct MasterPrenticeState {
     pub root_name: String,
     pub root: Option<MasterPrenticeNode>,
     pub pending: Vec<MasterPrenticePendingEntry>,
+    pub last_control_event: Option<(u8, Vec<u8>)>,
+    pub control_refresh_count: u32,
+    pub last_incremental_event: Option<(u8, Vec<u8>)>,
+    pub incremental_update_count: u32,
+    pub unknown_sub_count: u32,
+    pub last_unknown_sub: Option<u8>,
 }
 
 /// Flattened lineage member entry for F3 Tab 3 (`KUiMasterPrentice`) rendering.
@@ -9852,11 +9981,29 @@ impl MasterPrenticeState {
             } => {
                 self.apply_incremental(*update_kind, payload, local_name);
             }
-            S2cMasterPrenticeSync::Control { .. } | S2cMasterPrenticeSync::UnknownSub { .. } => {}
+            S2cMasterPrenticeSync::Control {
+                control_kind,
+                payload,
+            } => {
+                // `0x0053e490` dispatches `0x00..=0x14` and emits `CDC 0x80`.
+                if *control_kind <= 0x14 {
+                    self.last_control_event = Some((*control_kind, payload.clone()));
+                    self.control_refresh_count = self.control_refresh_count.saturating_add(1);
+                } else {
+                    self.unknown_sub_count = self.unknown_sub_count.saturating_add(1);
+                    self.last_unknown_sub = Some(*control_kind);
+                }
+            }
+            S2cMasterPrenticeSync::UnknownSub { sub_cmd, .. } => {
+                self.unknown_sub_count = self.unknown_sub_count.saturating_add(1);
+                self.last_unknown_sub = Some(*sub_cmd);
+            }
         }
     }
 
     fn apply_incremental(&mut self, update_kind: u8, payload: &[u8], local_name: Option<&str>) {
+        self.last_incremental_event = Some((update_kind, payload.to_vec()));
+        self.incremental_update_count = self.incremental_update_count.saturating_add(1);
         match update_kind {
             0x00 | 0x01 => {
                 let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
@@ -9950,7 +10097,13 @@ impl MasterPrenticeState {
                 let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
                 self.pending.retain(|e| e.name != name);
             }
-            _ => {}
+            0x04 | 0x05 | 0x0c..=0x14 | 0x17 | 0x18 => {
+                // TODO(FEAT-17-14-02): payload layouts unverified in 0x0053ee30
+            }
+            _ => {
+                self.unknown_sub_count = self.unknown_sub_count.saturating_add(1);
+                self.last_unknown_sub = Some(update_kind);
+            }
         }
     }
 
