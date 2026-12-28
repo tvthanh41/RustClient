@@ -1,12 +1,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::GameSession;
+use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_item::default_profile_rooms;
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNewTongHandler, ClientPacket, ProtocolDispatcher, S2cNewTongHandler, S2cNpcTongSync,
-    S2cTongBaseInfo, ServerPacket,
+    S2cTongBaseInfo, S2cTongBaseRefresh, ServerPacket,
 };
 use jx2_social::{
     ChatMessageSource, GuildActionError, GuildActionRequest, GuildNoticeKind, GuildPanelView,
@@ -199,6 +200,103 @@ fn send_npc_normal_sync(
 fn feed_new_tong(session: &mut GameSession, pkt: S2cNewTongHandler) {
     let frame = encode_s2c(&ServerPacket::NewTongHandler(pkt));
     assert!(session.feed_network_frame(&frame));
+}
+
+#[test]
+fn configure_items_loads_real_tongtotem_tsv_and_projects_guild_totem_view() {
+    let vfs = real_vfs();
+    let mut session = GameSession::new(WorldSimulation::new(Arc::clone(&vfs)).expect("world sim"));
+    assert!(session.guild_totem_view().catalog.is_empty());
+    session
+        .configure_items(&vfs, &default_profile_rooms(), &[])
+        .expect("configure_items must succeed");
+    send_player_normal_sync_with_tong(
+        &mut session,
+        1001,
+        "Hero",
+        0x1122_3344,
+        "Dragon",
+        "Member",
+        1,
+        1,
+    );
+    feed_new_tong(
+        &mut session,
+        S2cNewTongHandler::Totem {
+            totem_id: 7,
+            totem_param: 99,
+        },
+    );
+    feed_new_tong(
+        &mut session,
+        S2cNewTongHandler::TotemMaterial {
+            materials: [1, 2, 3, 4, 5],
+        },
+    );
+
+    let view = session.guild_totem_view();
+    assert_eq!(view.catalog.len(), 10);
+    assert!(view.catalog.iter().map(|entry| entry.id).eq(1..=10));
+    assert_eq!(view.catalog[3].offset_y, -220);
+    assert_eq!(view.catalog[6].offset_y, -80);
+    assert_eq!(view.totem_id, Some(7));
+    assert_eq!(view.totem_param, Some(99));
+    assert_eq!(view.totem_materials, Some([1, 2, 3, 4, 5]));
+}
+
+#[test]
+fn s2c_0x78_tong_base_refresh_syncs_in_guild_bumps_epoch_and_resets_on_role_switch() {
+    let mut session = new_session();
+    let refresh = encode_s2c(&ServerPacket::TongBaseRefresh(S2cTongBaseRefresh));
+    let event = ParityS2cEvent::TongBaseRefresh(S2cTongBaseRefresh);
+
+    send_player_normal_sync_with_tong(&mut session, 1001, "Solo", 0, "", "", 0, 0);
+    session.drain_outbound_packets();
+    session.drain_parity_s2c_events();
+    assert!(session.feed_network_frame(&refresh));
+    assert_eq!(session.guild_base_refresh_epoch(), 0);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.drain_parity_s2c_events().contains(&event));
+
+    send_player_normal_sync_with_tong(
+        &mut session,
+        1002,
+        "Hero",
+        0x1122_3344,
+        "Dragon",
+        "Member",
+        1,
+        1,
+    );
+    session.drain_outbound_packets();
+    session.drain_parity_s2c_events();
+    let mut queries = vec![C2sNewTongHandler::RefreshBaseInfo];
+    queries.extend((1..=6).map(|rank_kind| C2sNewTongHandler::QueryMemberList {
+        rank_kind,
+        start_index: 0,
+        count: 30,
+    }));
+    queries.extend([
+        C2sNewTongHandler::QueryRule,
+        C2sNewTongHandler::QueryNotice,
+        C2sNewTongHandler::QueryAllEvents,
+    ]);
+    let expected: Vec<_> = queries
+        .into_iter()
+        .map(ClientPacket::NewTongHandler)
+        .collect();
+
+    assert!(session.feed_network_frame(&refresh));
+    assert_eq!(session.guild_base_refresh_epoch(), 1);
+    assert!(session.drain_parity_s2c_events().contains(&event));
+    assert_eq!(session.drain_outbound_packets(), expected);
+
+    assert!(session.feed_network_frame(&refresh));
+    assert_eq!(session.guild_base_refresh_epoch(), 2);
+    assert_eq!(session.drain_outbound_packets(), expected);
+
+    send_player_normal_sync_with_tong(&mut session, 2002, "Alt", 0, "", "", 0, 0);
+    assert_eq!(session.guild_base_refresh_epoch(), 0);
 }
 
 #[test]

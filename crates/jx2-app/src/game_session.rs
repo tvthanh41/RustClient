@@ -821,6 +821,7 @@ pub struct GameSession {
     pet_templates: PetTemplateTable,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
+    guild_base_refresh_epoch: u64,
     silver: SilverLedger,
     trade: TradeSessionState,
     seller_stall: SellerStallState,
@@ -920,6 +921,7 @@ impl GameSession {
             pet_templates: PetTemplateTable::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
+            guild_base_refresh_epoch: 0,
             silver: SilverLedger::default(),
             trade: TradeSessionState::default(),
             seller_stall: SellerStallState::default(),
@@ -1018,6 +1020,7 @@ impl GameSession {
         self.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
+        self.configure_guild_totem_catalog_from_vfs(vfs);
         self.configure_progression(vfs);
         self.clear_queued_item_packets();
         Ok(())
@@ -4131,6 +4134,32 @@ impl GameSession {
             .ok_or(jx2_social::GuildActionError::Unsupported("EmptyAction"))
     }
 
+    /// Loads `\settings\tongsetting\tongtotem.txt` (`0xef4d02bb`) into the guild catalog.
+    pub fn configure_guild_totem_catalog_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
+        let entries = jx2_data::load_tab_bytes_from_vfs(vfs, jx2_social::TONG_TOTEM_PATH)
+            .map(|bytes| jx2_social::parse_tong_totem_tsv(&bytes))
+            .unwrap_or_default();
+        self.guild.set_totem_catalog(entries);
+    }
+
+    /// Read-only `UiTongTotem` (`0x8ab9408f`) projection of the static catalog and live `S2C 0x62` totem fields.
+    #[must_use]
+    pub fn guild_totem_view(&self) -> jx2_social::GuildTotemView {
+        self.guild.totem_view()
+    }
+
+    /// Counts `S2C 0x78` refreshes that queued guild sync for the current role.
+    #[must_use]
+    pub const fn guild_base_refresh_epoch(&self) -> u64 {
+        self.guild_base_refresh_epoch
+    }
+
+    fn refresh_guild_base_on_tong_refresh(&mut self) {
+        if !self.request_initial_guild_sync().is_empty() {
+            self.guild_base_refresh_epoch = self.guild_base_refresh_epoch.wrapping_add(1);
+        }
+    }
+
     /// Emits initial guild sync queries without consuming the manual `BtnRefresh` cooldown.
     pub fn request_initial_guild_sync(&mut self) -> Vec<C2sNewTongHandler> {
         let Some(entity) = self
@@ -6232,6 +6261,7 @@ impl GameSession {
             ServerPacket::TongBaseRefresh(p) => {
                 self.parity_s2c_events
                     .push_back(ParityS2cEvent::TongBaseRefresh(*p));
+                self.refresh_guild_base_on_tong_refresh();
                 true
             }
             ServerPacket::ServerGateMessageSync(p) => {
@@ -6425,6 +6455,7 @@ impl GameSession {
                 self.clear_master_prentice();
                 self.party.reset();
                 self.guild.reset();
+                self.guild_base_refresh_epoch = 0;
                 self.silver.reset();
                 self.trade.reset();
                 self.clear_trade_rooms();

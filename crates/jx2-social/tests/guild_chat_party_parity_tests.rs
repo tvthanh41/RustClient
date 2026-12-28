@@ -6,9 +6,134 @@ use jx2_protocol::{
 use jx2_social::{
     parse_tong_totem_tsv, validate_guild_action_packets, ChatCostTable, ChatPlayerVitals,
     ChatSendError, ChatSendRequest, ChatSentFilter, ChatStore, GuildActionError,
-    GuildActionRequest, GuildMemberMetadata, GuildNoticeKind, GuildStore, PartyMemberView,
-    PartySocialState, DEFAULT_PARTY_PROMPT_TTL_MS, MAX_GUILD_TREASURY_SILVER_COPPER,
+    GuildActionRequest, GuildMemberMetadata, GuildNoticeKind, GuildStore, GuildTotemView,
+    PartyMemberView, PartySocialState, DEFAULT_PARTY_PROMPT_TTL_MS,
+    MAX_GUILD_TREASURY_SILVER_COPPER,
 };
+
+#[test]
+fn guild_totem_view_combines_catalog_and_live_s2c_totem_state() {
+    let catalog = parse_tong_totem_tsv(
+        b"ID\tName\tShopLevel\tTemplete\tOffsetX\tOffsetY\tScale\tCashCostPerWeek\n\
+          4\tOak\t1\tOak\t0\t-220\t90\t350\n\
+          7\tPine\t3\tPine\t10\t-80\t90\t2750\n",
+    );
+    assert_eq!(catalog.len(), 2);
+    let mut store = GuildStore::default();
+    store.set_totem_catalog(catalog.clone());
+    store.apply_telemetry_or_notice(
+        &S2cNewTongHandler::Totem {
+            totem_id: 4,
+            totem_param: 321,
+        },
+        None,
+    );
+    store.apply_telemetry_or_notice(
+        &S2cNewTongHandler::TotemMaterial {
+            materials: [10, 20, 30, 40, 50],
+        },
+        None,
+    );
+    assert_eq!(
+        store.totem_view(),
+        GuildTotemView {
+            catalog: catalog.clone(),
+            totem_id: Some(4),
+            totem_param: Some(321),
+            totem_materials: Some([10, 20, 30, 40, 50]),
+        }
+    );
+
+    store.clear_telemetry();
+    assert_eq!(
+        store.totem_view(),
+        GuildTotemView {
+            catalog,
+            ..GuildTotemView::default()
+        }
+    );
+}
+
+#[test]
+fn guild_action_c2s_0x48_post_rename_wire_lengths_and_noop_rejections() {
+    let encode = |action| {
+        let mut packets = validate_guild_action_packets(true, action).expect("valid guild action");
+        assert_eq!(packets.len(), 1);
+        let packet = packets.pop().expect("one guild packet");
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer).expect("encode C2S 0x48");
+        (packet, writer)
+    };
+    let (packet, writer) = encode(GuildActionRequest::AppointMember {
+        name_a: "Alice".to_owned(),
+        name_b: "Alice".to_owned(),
+        old_title: "Member".to_owned(),
+        new_title: "Elder".to_owned(),
+        duty: 3,
+        prev_duty: 5,
+        right_mask_a: 0x11,
+        right_mask_b: 0x22,
+    });
+    let C2sNewTongHandler::AppointMember(payload) = packet else {
+        panic!("expected AppointMember, got {packet:?}");
+    };
+    assert_eq!((payload.param3, payload.param4), (0x11, 0x22));
+    let bytes = writer.as_slice();
+    assert_eq!(bytes.len(), 150);
+    assert_eq!(&bytes[0x8e..], &[0x11, 0, 0, 0, 0x22, 0, 0, 0]);
+
+    let (packet, writer) = encode(GuildActionRequest::ModifyMemberTitle {
+        member_name: "Alice".to_owned(),
+        new_title: "Elder".to_owned(),
+        param1: 3,
+        param2: 4,
+    });
+    assert!(matches!(packet, C2sNewTongHandler::ModifyMemberTitle(_)));
+    let bytes = writer.as_slice();
+    assert_eq!(bytes.len(), 78);
+    assert_eq!(&bytes[0x46..], &[3, 0, 0, 0, 4, 0, 0, 0]);
+
+    let entries = vec![(1, 500)];
+    let (put, put_wire) = encode(GuildActionRequest::PutResToTong {
+        entries: entries.clone(),
+    });
+    let (get, get_wire) = encode(GuildActionRequest::GetResFromTong {
+        entries: entries.clone(),
+    });
+    assert_eq!(
+        put,
+        C2sNewTongHandler::PutResToTong {
+            entries: entries.clone()
+        }
+    );
+    assert_eq!(
+        get,
+        C2sNewTongHandler::GetResFromTong {
+            entries: entries.clone()
+        }
+    );
+    assert_eq!(&put_wire.as_slice()[5..], &[0x14, 1, 1, 0xf4, 1, 0, 0]);
+    assert_eq!(&get_wire.as_slice()[5..], &[0x15, 1, 1, 0xf4, 1, 0, 0]);
+
+    for (action, label) in [
+        (GuildActionRequest::DismissTong, "DismissTong"),
+        (
+            GuildActionRequest::TransResTongToCity {
+                entries: entries.clone(),
+            },
+            "TransResTongToCity",
+        ),
+        (
+            GuildActionRequest::TransResCityToTong { entries },
+            "TransResCityToTong",
+        ),
+    ] {
+        assert_eq!(
+            validate_guild_action_packets(true, action),
+            Err(GuildActionError::Unsupported(label))
+        );
+    }
+}
 
 #[test]
 fn guild_totem_tsv_parses_tcvn3_and_fields() {

@@ -213,6 +213,7 @@ pub enum GuildActionRequest {
         applicant_id: u32,
         accept: bool,
     },
+    /// Wire `C2S 0x48 sub 0x0b` (`z_unpacked.exe 0x00559c40`, 150 B): `4×32 B` names/titles + `4×u32` (`duty`/`prev_duty`/`right_mask_a`/`right_mask_b`).
     AppointMember {
         name_a: String,
         name_b: String,
@@ -220,7 +221,6 @@ pub enum GuildActionRequest {
         new_title: String,
         duty: u32,
         prev_duty: u32,
-        // TODO(FEAT-23-STAGE2): U-5 right bitmasks default until CTongRightTable disassembled.
         right_mask_a: u32,
         right_mask_b: u32,
     },
@@ -233,7 +233,7 @@ pub enum GuildActionRequest {
         duty: u32,
     },
     RemoveDutyAgent,
-    /// Server NO-OP stub `0x11`: always rejected as `GuildActionError::Unsupported`.
+    /// Server NO-OP stub `0x11` (`SO2GameSvrD 0x00832bae`, 20 B): always rejected as `GuildActionError::Unsupported`.
     DismissTong,
     QueryBaseByHash {
         tong_hash: u32,
@@ -244,11 +244,11 @@ pub enum GuildActionRequest {
     GetResFromTong {
         entries: Vec<(u8, u32)>,
     },
-    /// Server NO-OP stub `0x16`: always rejected as `GuildActionError::Unsupported`.
+    /// Server NO-OP stub `0x16` (`SO2GameSvrD 0x00833574`, 20 B): always rejected as `GuildActionError::Unsupported`.
     TransResTongToCity {
         entries: Vec<(u8, u32)>,
     },
-    /// Server NO-OP stub `0x17`: always rejected as `GuildActionError::Unsupported`.
+    /// Server NO-OP stub `0x17` (`SO2GameSvrD 0x00833588`, 20 B): always rejected as `GuildActionError::Unsupported`.
     TransResCityToTong {
         entries: Vec<(u8, u32)>,
     },
@@ -263,10 +263,10 @@ pub enum GuildActionRequest {
     ViewTongInfo {
         tong_id: u32,
     },
+    /// Wire `C2S 0x48 sub 0x1c` (`z_unpacked.exe 0x00559b80`, 78 B): `2×32 B` strings + `2×u32` (`param1`/`param2` at `+0x46`/`+0x4a`).
     ModifyMemberTitle {
         member_name: String,
         new_title: String,
-        // TODO(FEAT-23-STAGE2): U-5 Sub1c param1/param2 flags.
         param1: u32,
         param2: u32,
     },
@@ -300,6 +300,15 @@ pub enum GuildMembershipEffect {
     None,
     ApplyBaseInfo,
     ClearMembership,
+}
+
+/// Read-only `UiTongTotem` (`0x8ab9408f`) projection of the static catalog and live `S2C 0x62` totem state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildTotemView {
+    pub catalog: Vec<TongTotemEntry>,
+    pub totem_id: Option<u32>,
+    pub totem_param: Option<u32>,
+    pub totem_materials: Option<[u32; 5]>,
 }
 
 /// Guild-wide telemetry, event feed, and action-ack notices (zero duplicated identity fields).
@@ -418,6 +427,17 @@ impl GuildStore {
     #[must_use]
     pub fn totem_catalog(&self) -> &[TongTotemEntry] {
         &self.totem_catalog
+    }
+
+    /// Projects the static `tongtotem.txt` catalog alongside live `S2C 0x62` (`0x30`/`0x36`) totem fields.
+    #[must_use]
+    pub fn totem_view(&self) -> GuildTotemView {
+        GuildTotemView {
+            catalog: self.totem_catalog.clone(),
+            totem_id: self.totem_id,
+            totem_param: self.totem_param,
+            totem_materials: self.totem_materials,
+        }
     }
 
     #[must_use]
@@ -1020,7 +1040,6 @@ pub fn validate_guild_action_packets(
             }
             Ok(vec![C2sNewTongHandler::RemoveDutyAgent])
         }
-        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::DismissTong => Err(GuildActionError::Unsupported("DismissTong")),
         GuildActionRequest::QueryBaseByHash { tong_hash } => {
             if tong_hash == 0 {
@@ -1042,11 +1061,9 @@ pub fn validate_guild_action_packets(
             validate_treasury_entries(&entries)?;
             Ok(vec![C2sNewTongHandler::GetResFromTong { entries }])
         }
-        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::TransResTongToCity { .. } => {
             Err(GuildActionError::Unsupported("TransResTongToCity"))
         }
-        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::TransResCityToTong { .. } => {
             Err(GuildActionError::Unsupported("TransResCityToTong"))
         }
