@@ -1458,19 +1458,44 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         .iter()
         .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH));
 
-    // SmartEsc: first Esc exits Repair mode back to Buy (Shop stays open); second Esc closes Shop.
-    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
-    assert!(
-        host.shell()
-            .screens()
-            .iter()
-            .any(|s| s.hash == LEGACY_SHOP_PANEL_HASH),
-        "first Esc in Repair mode should reset to Buy mode without closing Shop"
+    // JudgeBtn toggles Identify mode (no C2S packet on toggle) and SmartEsc resets to Buy.
+    click_widget(
+        &mut host,
+        LEGACY_SHOP_PANEL_HASH,
+        "JudgeBtn",
+        &mut now_ms,
+        &metrics,
     );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_SHOP_PANEL_HASH));
+    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_SHOP_PANEL_HASH));
+
+    // Legacy BtnHelp opens live HelpUiState panel (0xba19_49a7), then Esc closes it.
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0xba19_49a7));
+    click_widget(
+        &mut host,
+        LEGACY_SHOP_PANEL_HASH,
+        "BtnHelp",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0xba19_49a7));
+    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0xba19_49a7));
+
+    // Esc closes Shop (already in Buy mode after Identify SmartEsc).
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     let remaining: Vec<u32> = host.shell().screens().iter().map(|s| s.hash).collect();
     assert!(
         !remaining.contains(&LEGACY_SHOP_PANEL_HASH),
-        "second Esc should close Shop; remaining screens: {remaining:#x?}"
+        "Esc should close Shop; remaining screens: {remaining:#x?}"
     );
 }

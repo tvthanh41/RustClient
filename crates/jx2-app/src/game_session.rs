@@ -619,7 +619,6 @@ pub trait GameSessionParityExt {
     fn send_item_beset(&mut self, pkt: C2sItemBeset) {
         self.queue_client_packet(ClientPacket::ItemBeset(pkt));
     }
-    // TODO(FEAT-16-08): wire C2S 0x2d IdentifyItem UI trigger (R-08A/R-08B).
     fn send_identify_item(&mut self, pkt: C2sIdentifyItem) {
         self.queue_client_packet(ClientPacket::IdentifyItem(pkt));
     }

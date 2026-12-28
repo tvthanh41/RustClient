@@ -240,13 +240,11 @@ pub(crate) fn bind_legacy_shop_widgets(
                 "BuyBtn",
                 "SellBtn",
                 "RepairBtn",
+                "JudgeBtn",
             ] {
                 set_widget_button(screen, btn, None);
             }
-            for btn in ["JudgeBtn", "BtnHelp"] {
-                set_widget_button(screen, btn, None);
-                set_widget_enabled(screen, btn, false);
-            }
+            set_widget_button(screen, "BtnHelp", Some(""));
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_SHOP_BUY_MODAL_HASH => {
@@ -395,7 +393,6 @@ pub(crate) fn sync_legacy_shop_widgets(
                         set_text_prop(screen, "TxtPriceSilver", &d.silver.to_string());
                         set_text_prop(screen, "TxtPriceCopper", &d.copper.to_string());
                     } else {
-                        // TODO(FEAT-23-STAGE2): populate pending_repair_cost_copper from world.session in host.rs.
                         set_text_prop(screen, "TxtPriceGold", "");
                         set_text_prop(screen, "TxtPriceSilver", "");
                         set_text_prop(screen, "TxtPriceCopper", "");
@@ -413,6 +410,7 @@ pub(crate) enum ShopMode {
     Buy,
     Sell,
     Repair,
+    Identify,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -487,6 +485,7 @@ pub(crate) enum ShopClickOutcome {
     CancelSellModal,
     ConfirmRepair,
     CancelRepairModal,
+    OpenHelp,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -616,6 +615,15 @@ fn shop_panel_buttons(
         ShopButtonKind::Outcome(ShopClickOutcome::ClosePanel),
         true,
     );
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (278, 8, 56, 22),
+        "HELP",
+        ShopButtonKind::Outcome(ShopClickOutcome::OpenHelp),
+        true,
+    );
     push_toggle_button(
         &mut out,
         root,
@@ -642,6 +650,20 @@ fn shop_panel_buttons(
         "REPAIR",
         ShopButtonKind::Outcome(ShopClickOutcome::SetMode(ShopMode::Repair)),
         (true, ui.mode == ShopMode::Repair),
+    );
+    let identify_next = if ui.mode == ShopMode::Identify {
+        ShopMode::Buy
+    } else {
+        ShopMode::Identify
+    };
+    push_toggle_button(
+        &mut out,
+        root,
+        panel_clip,
+        (308, 58, 98, 24),
+        "IDENTIFY",
+        ShopButtonKind::Outcome(ShopClickOutcome::SetMode(identify_next)),
+        (true, ui.mode == ShopMode::Identify),
     );
     push_button(
         &mut out,
@@ -893,6 +915,7 @@ pub(crate) fn draw_shop_overlay(
         ShopMode::Buy => "BUY",
         ShopMode::Sell => "SELL (click Bag)",
         ShopMode::Repair => "REPAIR (click Bag)",
+        ShopMode::Identify => "IDENTIFY (click Bag)",
     };
     let (info_rect, info_clip) = clipped_rect(root, panel_clip, 14, 34, 392, 18);
     if !info_clip.is_empty() {
@@ -1536,6 +1559,17 @@ pub(crate) fn handle_shop_click(
         if widget_hit(screen, "RepairBtn", cursor) {
             return Some(ShopClickOutcome::SetMode(ShopMode::Repair));
         }
+        if widget_hit(screen, "JudgeBtn", cursor) {
+            let next = if ui.mode == ShopMode::Identify {
+                ShopMode::Buy
+            } else {
+                ShopMode::Identify
+            };
+            return Some(ShopClickOutcome::SetMode(next));
+        }
+        if widget_hit(screen, "BtnHelp", cursor) {
+            return Some(ShopClickOutcome::OpenHelp);
+        }
         if ui.mode == ShopMode::Buy {
             if let Some(slot_idx) = shop_cell_at(shell, cursor, view.page_items.len()) {
                 if let Some(entry) = view.page_items.get(slot_idx) {
@@ -1661,7 +1695,7 @@ mod tests {
         let silver_cell = grid_cell_rect(root, clip, 0).0.center();
         let coin_cell = grid_cell_rect(root, clip, 1).0.center();
 
-        for mode in [ShopMode::Sell, ShopMode::Repair] {
+        for mode in [ShopMode::Sell, ShopMode::Repair, ShopMode::Identify] {
             let mut ui = ShopUiState {
                 mode,
                 ..ShopUiState::default()
@@ -1692,6 +1726,54 @@ mod tests {
             Some(ShopClickOutcome::OpenBuyModal(1))
         );
         assert!(buy_ui.status_banner.is_none());
+    }
+
+    #[test]
+    fn handle_shop_click_legacy_judge_toggle_and_help_button() {
+        let layout = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=1\nTop=55\nWidth=232\nHeight=391\n\
+              \n[JudgeBtn]\n._WndType=WndButton\n._Parent=Main\nLeft=141\nTop=351\nWidth=23\nHeight=26\nCheckBox=1\n\
+              \n[BtnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=185\nTop=5\nWidth=17\nHeight=17\nScript=Open(\"help\", \"Giao dich voi NPC\")\n",
+            LEGACY_SHOP_PANEL_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![layout]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_SHOP_PANEL_HASH));
+        for screen in shell.screens_mut() {
+            bind_legacy_shop_widgets(screen, |_| true);
+        }
+        let screen = shell.screens().last().unwrap();
+        for name in ["JudgeBtn", "BtnHelp"] {
+            let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+            assert!(!w.flags.contains(WidgetFlags::DISABLED));
+        }
+        let help = screen
+            .tree
+            .widget(screen.tree.find("BtnHelp").unwrap())
+            .unwrap();
+        assert!(help.props.get_text("Script").unwrap_or_default().is_empty());
+
+        let view = MerchantShopView::default();
+        let mut ui = ShopUiState {
+            mode: ShopMode::Buy,
+            ..ShopUiState::default()
+        };
+        assert_eq!(
+            handle_shop_click(&shell, &view, PointI::new(153, 419), &mut ui),
+            Some(ShopClickOutcome::SetMode(ShopMode::Identify))
+        );
+        ui.mode = ShopMode::Identify;
+        assert_eq!(
+            handle_shop_click(&shell, &view, PointI::new(153, 419), &mut ui),
+            Some(ShopClickOutcome::SetMode(ShopMode::Buy))
+        );
+        assert_eq!(
+            handle_shop_click(&shell, &view, PointI::new(194, 68), &mut ui),
+            Some(ShopClickOutcome::OpenHelp)
+        );
     }
 
     #[test]
