@@ -7,7 +7,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_protocol::{ProtocolDispatcher, S2cOpenUiSync, S2cPlayerShowChat, ServerPacket};
+use jx2_protocol::{
+    C2sCatchLifeSkill, C2sNotifyEnvelope, ClientPacket, ProtocolDispatcher, S2cOpenUiSync,
+    S2cPlayerShowChat, ServerPacket,
+};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_screens::script_bridge::{classify_open_target, OpenTarget};
 use jx2_ui::widgets::MemoryClipboard;
@@ -225,6 +228,142 @@ fn compose_confirm_drives_hud_progress_and_hides_on_complete_without_clobbering_
     }
     assert!(hud_hidden(&host));
     assert!(hidden(screen(&host, COMPOSE_ITEM), "CancelCompose"));
+}
+
+#[test]
+fn new_gather_start_stop_close_and_tick_drive_buttons_and_packets() {
+    const LEGACY_NEW_GATHER: u32 = 0xd034_c259;
+
+    let client = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    let data = jx2_vfs::resolve_or_default_child(client, "data");
+    let ui_pak = PakArchive::open(data.join("ui.pak")).expect("open ui.pak for NewGather layout");
+    let gather_doc = jx2_ui::load_layout_from_pak(&ui_pak, LEGACY_NEW_GATHER)
+        .expect("load legacy NewGather layout");
+
+    let mut docs = world_item_layouts();
+    docs.push(parse_layout(
+        b"[Main]\n._WndType=WndWindow\nWidth=200\nHeight=30\n[txtLabel]\n._Parent=Main\n._WndType=WndText\nWidth=200\nHeight=20\n",
+        LEGACY_COMPOSE_PROGRESS_HASH,
+    ));
+    docs.push(gather_doc);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_COMPOSE_PROGRESS_HASH, false, false));
+    let mut host = crafting_host_with_shell(shell);
+    let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+    let mut now_ms = 0u32;
+
+    let advance = |host: &mut ScreenHost, now_ms: &mut u32, delta_ms: u32| {
+        let steps = (delta_ms / 16).max(1);
+        for _ in 0..steps {
+            *now_ms += 16;
+            host.tick_with(*now_ms, &metrics);
+        }
+    };
+    let click_at = |host: &mut ScreenHost, now_ms: &mut u32, point: (i32, i32)| {
+        let logical = (point.0 as f32, point.1 as f32);
+        let button = MouseButton::Left;
+        *now_ms += 16;
+        let _ = host.handle_input(
+            &InputEvent::MouseDown { button, logical },
+            *now_ms,
+            &metrics,
+        );
+        *now_ms += 16;
+        let _ = host.handle_input(&InputEvent::MouseUp { button, logical }, *now_ms, &metrics);
+    };
+    let widget_rect = |host: &ScreenHost, name: &str| {
+        let s = screen(host, LEGACY_NEW_GATHER);
+        s.tree.widget(s.tree.find(name).unwrap()).unwrap().absolute
+    };
+
+    feed_and_tick(
+        &mut host,
+        ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open([[newgather]])")),
+        16,
+    );
+    advance(&mut host, &mut now_ms, 16);
+    assert!(!hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStartGather"));
+    assert!(hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStopGather"));
+
+    let start_rect = widget_rect(&host, "BtnStartGather");
+    click_at(
+        &mut host,
+        &mut now_ms,
+        (
+            start_rect.x + start_rect.width / 2,
+            start_rect.y + start_rect.height / 2,
+        ),
+    );
+    let sent = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        sent,
+        vec![
+            ClientPacket::Notify(C2sNotifyEnvelope::standard(0x26, 1)),
+            ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(1)),
+        ]
+    );
+    assert!(hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStartGather"));
+    assert!(!hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStopGather"));
+    advance(&mut host, &mut now_ms, 32);
+    assert!(!hud_hidden(&host));
+
+    let stop_rect = widget_rect(&host, "BtnStopGather");
+    click_at(
+        &mut host,
+        &mut now_ms,
+        (
+            stop_rect.x + stop_rect.width / 2,
+            stop_rect.y + stop_rect.height / 2,
+        ),
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+    assert!(!hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStartGather"));
+    assert!(hidden(screen(&host, LEGACY_NEW_GATHER), "BtnStopGather"));
+    advance(&mut host, &mut now_ms, 48);
+    assert!(hud_hidden(&host));
+
+    let start_rect = widget_rect(&host, "BtnStartGather");
+    click_at(
+        &mut host,
+        &mut now_ms,
+        (
+            start_rect.x + start_rect.width / 2,
+            start_rect.y + start_rect.height / 2,
+        ),
+    );
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .len(),
+        2
+    );
+
+    let exit_rect = widget_rect(&host, "Exit");
+    click_at(
+        &mut host,
+        &mut now_ms,
+        (
+            exit_rect.x + exit_rect.width - 4,
+            exit_rect.y + exit_rect.height / 2,
+        ),
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+    assert!(!open_screen_hashes(&host).contains(&LEGACY_NEW_GATHER));
+    advance(&mut host, &mut now_ms, 64);
+    assert!(hud_hidden(&host));
 }
 
 #[test]
