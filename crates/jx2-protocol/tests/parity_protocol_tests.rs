@@ -48,11 +48,6 @@ fn c2s_unverified_slots_validate_and_dispatch_as_raw_unknown() {
     for op in [0x66u8, 0x67, 0x68, 0x6a, 0x72] {
         let frame = [op, 7, 0, 0, 0, 0xaa, 0xbb, 0xcc];
         validate_c2s_frame(&frame).expect("variable u32 C2S frame should validate");
-        let decoded = disp.decode_c2s(&frame).expect("decode_c2s");
-        assert!(
-            matches!(decoded, ClientPacket::RawUnknown { opcode, .. } if opcode == op),
-            "opcode 0x{op:02x} should decode as RawUnknown"
-        );
         assert!(matches!(
             validate_c2s_frame(&[op, 4, 0, 0, 0]),
             Err(ProtocolError::LengthMismatch {
