@@ -797,10 +797,11 @@ mod tests {
         let sent = ctx.session.drain_outbound_packets();
         assert_eq!(
             sent,
-            vec![ClientPacket::RawUnknown {
-                opcode: 0x72,
-                payload: vec![0x07, 0x00, 0x00, 0x00, 0x03, 0xff, 0x01].into(),
-            }]
+            vec![ClientPacket::FriendRelation(Box::new(
+                jx2_protocol::C2sFriendRelation::SyncRequest {
+                    flags: [0xff, 0x01],
+                },
+            ))]
         );
 
         state.store_mut().apply_friend_relation_sync(

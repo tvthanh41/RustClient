@@ -149,6 +149,7 @@ fn c2s_0x72_friend_builders_match_exact_wire_layouts() {
 
     // sub 0x03: 8 B exact
     let sync_pkt = build_friend_sync_request_packet();
+    assert!(matches!(sync_pkt, ClientPacket::FriendRelation(_)));
     let sync_wire = dispatcher.encode_c2s(&sync_pkt).expect("encode 0x72/0x03");
     assert_eq!(
         sync_wire.as_ref(),
@@ -567,10 +568,7 @@ fn extended_player_context_menu_covers_all_11_actions_and_respects_party_role() 
         let pkt = build_extended_player_social_packet(action).expect("valid action packet");
         match action {
             ExtendedPlayerSocialAction::AddFriend(_) => {
-                assert!(matches!(
-                    pkt,
-                    Some(ClientPacket::RawUnknown { opcode: 0x72, .. })
-                ));
+                assert!(matches!(pkt, Some(ClientPacket::FriendRelation(_))));
             }
             ExtendedPlayerSocialAction::ViewEquip(id) => {
                 assert_eq!(

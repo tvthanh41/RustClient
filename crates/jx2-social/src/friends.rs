@@ -1,5 +1,5 @@
 use jx2_data::utf8_to_tcvn3;
-use jx2_protocol::{C2sOpcode, ClientPacket, S2cFriendRelationSync};
+use jx2_protocol::{C2sFriendRelation, C2sOpcode, ClientPacket, S2cFriendRelationSync};
 
 use crate::view::{
     FriendActionError, FriendActionRequest, FriendGroupView, FriendMemberView, FriendPanelView,
@@ -370,26 +370,14 @@ impl FriendListStore {
 }
 
 /// Builds `C2S 0x72 sub 0x03` (`[0x72, 0x07, 0, 0, 0, 0x03, 0xff, 0x01]`).
-// TODO(FEAT-23-STAGE2): promote to typed `C2sFriendRelation` in `jx2-protocol` and forward `0x3e` via `GameSession`.
 #[must_use]
 pub fn build_friend_sync_request_packet() -> ClientPacket {
-    ClientPacket::RawUnknown {
-        opcode: FRIEND_RELATION_C2S_OPCODE,
-        payload: vec![
-            0x07,
-            0x00,
-            0x00,
-            0x00,
-            FRIEND_C2S_SUB_SYNC_REQUEST,
-            0xff,
-            0x01,
-        ]
-        .into(),
-    }
+    ClientPacket::FriendRelation(Box::new(C2sFriendRelation::SyncRequest {
+        flags: [0xff, 0x01],
+    }))
 }
 
 /// Builds `C2S 0x72 sub 0x08`: `[0x72, wLen=11+name_len, 0x08, rel_type:u32_le, name_len:u8, name[name_len], 0x00]`.
-// TODO(FEAT-23-STAGE2): promote to typed `C2sFriendRelation` in `jx2-protocol`.
 pub fn build_add_friend_relation_packet(
     rel_type: RelationKind,
     name: &str,
@@ -410,23 +398,15 @@ pub fn build_add_friend_relation_packet(
             max_bytes: MAX_FRIEND_NAME_TCVN3_BYTES,
         });
     }
-    let name_len = encoded_name.len();
-    let w_len = (11 + name_len) as u32;
-    let mut payload = Vec::with_capacity(w_len as usize);
-    payload.extend_from_slice(&w_len.to_le_bytes());
-    payload.push(FRIEND_C2S_SUB_ADD_RELATION);
-    payload.extend_from_slice(&u32::from(rel_code).to_le_bytes());
-    payload.push(name_len as u8);
-    payload.extend_from_slice(&encoded_name);
-    payload.push(0x00);
-    Ok(ClientPacket::RawUnknown {
-        opcode: FRIEND_RELATION_C2S_OPCODE,
-        payload: payload.into(),
-    })
+    Ok(ClientPacket::FriendRelation(Box::new(
+        C2sFriendRelation::AddRelation {
+            rel_code: u32::from(rel_code),
+            name: trimmed.to_owned(),
+        },
+    )))
 }
 
 /// Builds `C2S 0x72 sub 0x02`: `[0x72, wLen, 0x02, 0x01, NUL("unit\ngroup"), (0x02, NUL(name))*, 0x00]`.
-// TODO(FEAT-23-STAGE2): promote to typed `C2sFriendRelation` in `jx2-protocol`.
 pub fn build_friend_group_batch_packet(
     unit_group: &str,
     members: &[String],
@@ -435,13 +415,7 @@ pub fn build_friend_group_batch_packet(
     if trimmed_group.is_empty() {
         return Err(FriendActionError::EmptyGroupName);
     }
-    let encoded_group = utf8_to_tcvn3(trimmed_group);
-    let mut payload = Vec::with_capacity(16 + encoded_group.len() + members.len() * 16);
-    payload.extend_from_slice(&[0u8; 4]);
-    payload.push(FRIEND_C2S_SUB_GROUP_BATCH);
-    payload.push(0x01);
-    payload.extend_from_slice(&encoded_group);
-    payload.push(0x00);
+    let mut trimmed_members = Vec::with_capacity(members.len());
     for member in members {
         let trimmed = member.trim();
         if trimmed.is_empty() {
@@ -453,17 +427,14 @@ pub fn build_friend_group_batch_packet(
                 max_bytes: MAX_FRIEND_NAME_TCVN3_BYTES,
             });
         }
-        payload.push(0x02);
-        payload.extend_from_slice(&encoded);
-        payload.push(0x00);
+        trimmed_members.push(trimmed.to_owned());
     }
-    payload.push(0x00);
-    let w_len = payload.len() as u32;
-    payload[..4].copy_from_slice(&w_len.to_le_bytes());
-    Ok(ClientPacket::RawUnknown {
-        opcode: FRIEND_RELATION_C2S_OPCODE,
-        payload: payload.into(),
-    })
+    Ok(ClientPacket::FriendRelation(Box::new(
+        C2sFriendRelation::GroupBatch {
+            unit_group: trimmed_group.to_owned(),
+            members: trimmed_members,
+        },
+    )))
 }
 
 fn split_unit_group(s: &str) -> (&str, &str) {
