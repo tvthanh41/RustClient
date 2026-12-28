@@ -1,24 +1,37 @@
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use bytes::BytesMut;
+use jx2_app::input::InputEvent;
+use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
+use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
 use jx2_protocol::bishop::{
     BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS,
-    BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
+    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
+use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
+use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
-use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
-use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
+use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::loading::LEGACY_LOADING_HASH;
+use jx2_screens::login::{
+    LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_LOGO_HASH, LEGACY_REALM_SELECT_HASH,
+};
+use jx2_screens::options::LEGACY_SYSTEM_MENU_HASH;
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
+use jx2_ui::layout::WndClass;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::ShellResult;
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
@@ -516,4 +529,649 @@ fn legacy_role_select_cancel_returns_to_sel_server() {
         !login_button_disabled(&host),
         "Login button must not be stuck disabled after cancelling KUiSelPlayer"
     );
+}
+
+async fn read_next_c2s_payload(
+    stream: &mut TcpStream,
+    framer: &mut PacketFramer,
+) -> Option<Vec<u8>> {
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(frame) = framer.poll_next().expect("valid frame") {
+            return Some(frame.payload.to_vec());
+        }
+        let n = stream.read(&mut buf).await.expect("read c2s");
+        if n == 0 {
+            return None;
+        }
+        framer.feed(&buf[..n]);
+    }
+}
+
+fn build_enter_game_info_packet(port: u16) -> [u8; 59] {
+    let mut body = [0u8; 59];
+    body[0] = BISHOP_OPCODE_ENTER_GAME;
+    let name = b"hero_a";
+    body[1..1 + name.len()].copy_from_slice(name);
+    body[33..37].copy_from_slice(&1u32.to_le_bytes());
+    body[37..41].copy_from_slice(&4u32.to_le_bytes());
+    body[41..45].copy_from_slice(&0x1111_2222u32.to_le_bytes());
+    body[45..51].copy_from_slice(&[0x00, 0x0C, 0x29, 0x11, 0x22, 0x33]);
+    body[53..57].copy_from_slice(&[127, 0, 0, 1]);
+    body[57..59].copy_from_slice(&port.to_le_bytes());
+    body
+}
+
+#[test]
+fn legacy_logo_splash_skips_on_input_and_timeout_to_sel_server() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let bishop_addr: SocketAddr = "127.0.0.1:32489".parse().expect("valid socket addr");
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+
+    assert!(host.open_logo_splash());
+    assert!(host.is_logo_splash_visible());
+    assert!(has_screen(&host, LEGACY_LOGO_HASH));
+    assert!(!has_screen(&host, LEGACY_REALM_SELECT_HASH));
+    {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGO_HASH)
+            .expect("KUiLogo screen open");
+        assert_eq!(screen.tree.roots().len(), 1);
+        let root = screen
+            .tree
+            .widget(screen.root)
+            .expect("KUiLogo root widget exists");
+        assert_eq!(&*root.name, "Logo_BigCenter_800");
+        assert_eq!(root.class, WndClass::WndImage);
+    }
+
+    let (press, _) = click_at(&mut host, 400.0, 300.0, 10, &metrics);
+    assert_eq!(press.closed, Some(LEGACY_LOGO_HASH));
+    assert_eq!(press.opened, Some(LEGACY_REALM_SELECT_HASH));
+    assert!(!host.is_logo_splash_visible());
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+
+    assert!(host.open_logo_splash());
+    assert!(host.is_logo_splash_visible());
+    host.tick(100);
+    assert!(host.is_logo_splash_visible());
+    assert!(has_screen(&host, LEGACY_LOGO_HASH));
+    host.tick(1_600);
+    assert!(!host.is_logo_splash_visible());
+    assert!(!has_screen(&host, LEGACY_LOGO_HASH));
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+
+    assert!(host.open_logo_splash());
+    let key_res = host.handle_input(
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Space,
+            is_repeat: false,
+        },
+        2_000,
+        &metrics,
+    );
+    assert!(key_res.consumed);
+    assert!(!host.is_logo_splash_visible());
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+}
+
+#[test]
+fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    let game_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind game listener");
+    let live_game_port = game_listener.local_addr().expect("game addr").port();
+    let bishop_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind bishop listener");
+    let bishop_addr: SocketAddr = bishop_listener.local_addr().expect("bishop addr");
+
+    rt.spawn(async move {
+        let (mut stream, _) = bishop_listener.accept().await.expect("accept bishop");
+        send_bishop_handshake(&mut stream)
+            .await
+            .expect("bishop handshake");
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let login_payload = read_next_c2s_payload(&mut stream, &mut framer)
+            .await
+            .expect("login request");
+        let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "thanh");
+        let verify_frame =
+            encode_frame(FramerMode::Standard4, None, &verify).expect("encode verify");
+        stream.write_all(&verify_frame).await.expect("write verify");
+
+        let role_frame = encode_frame(
+            FramerMode::Standard4,
+            None,
+            &build_role_list_packet(&["hero_a"]),
+        )
+        .expect("encode role list");
+        stream
+            .write_all(&role_frame)
+            .await
+            .expect("write role list");
+        stream.flush().await.expect("flush role list");
+
+        while let Some(payload) = read_next_c2s_payload(&mut stream, &mut framer).await {
+            if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                let info = build_enter_game_info_packet(live_game_port);
+                let info_frame =
+                    encode_frame(FramerMode::Standard4, None, &info).expect("encode enter info");
+                stream
+                    .write_all(&info_frame)
+                    .await
+                    .expect("write enter info");
+                stream.flush().await.expect("flush enter info");
+            }
+        }
+    });
+
+    let (sync_end_tx, sync_end_rx) = tokio::sync::oneshot::channel::<()>();
+    let game_peer_handle = rt.spawn(async move {
+        let (stream, _) = game_listener.accept().await.expect("accept game client");
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+
+        let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+        peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await
+            .expect("send game handshake");
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+
+        let login_frame = peer_reader.read_packet().await.expect("read login frame");
+        assert_eq!(login_frame.len(), GAME_LOGIN_BODY_SIZE);
+        assert_eq!(login_frame[0], GAME_LOGIN_OPCODE);
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        let sync_world = ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0x0003_0004,
+            weather: 0,
+            reserved: [0u8; 4],
+        });
+        let sync_bytes = dispatcher
+            .encode_s2c(&sync_world)
+            .expect("encode S2cSyncWorld");
+        peer_writer
+            .write_packet(BytesMut::from(&sync_bytes[..]))
+            .await
+            .expect("send S2cSyncWorld");
+
+        let _ = sync_end_rx.await;
+        let sync_end_bytes = dispatcher
+            .encode_s2c(&ServerPacket::SyncEnd)
+            .expect("encode SyncEnd");
+        peer_writer
+            .write_packet(BytesMut::from(&sync_end_bytes[..]))
+            .await
+            .expect("send SyncEnd");
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), peer_reader.read_packet()).await;
+    });
+
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TEST REALM".to_string(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+
+    let mut vfs = VirtualFileSystem::new(
+        data_dir.parent().unwrap_or(&data_dir),
+        FindFileMode::PakFirst,
+    );
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: Arc::new(vfs),
+        tables: None,
+    });
+
+    let mut now_ms = 100u32;
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "thanh", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for LEGACY_ROLE_SELECT_HASH"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+
+    let loading_deadline = Instant::now() + Duration::from_secs(30);
+    while !host.is_loading_screen_visible() {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        if host.is_loading_screen_visible() {
+            break;
+        }
+        assert!(
+            Instant::now() < loading_deadline,
+            "timed out waiting for KUiLoading world-entry overlay"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(has_screen(&host, LEGACY_LOADING_HASH));
+    assert_eq!(host.loading_state().tips.len(), 24);
+
+    let world_deadline = Instant::now() + Duration::from_secs(30);
+    while host.world_session().is_none() {
+        assert!(
+            host.is_loading_screen_visible() && has_screen(&host, LEGACY_LOADING_HASH),
+            "KUiLoading overlay must remain visible before world_shell swap"
+        );
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < world_deadline,
+            "timed out waiting for world_session"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..5 {
+        assert!(
+            host.is_loading_screen_visible() && has_screen(&host, LEGACY_LOADING_HASH),
+            "KUiLoading overlay must persist across world_shell swap until SyncEnd"
+        );
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let _ = sync_end_tx.send(());
+    let sync_end_deadline = Instant::now() + Duration::from_secs(10);
+    while host.is_loading_screen_visible() {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < sync_end_deadline,
+            "timed out waiting for KUiLoading overlay to hide after SyncEnd"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!has_screen(&host, LEGACY_LOADING_HASH));
+
+    host.disconnect_active_sessions();
+    assert!(!host.is_loading_screen_visible());
+    assert!(!has_screen(&host, LEGACY_LOADING_HASH));
+    rt.block_on(game_peer_handle)
+        .expect("game peer task finished");
+}
+
+#[test]
+fn legacy_loading_overlay_closes_on_exit_to_sel_game_before_sync_end() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    let game_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind game listener");
+    let live_game_port = game_listener.local_addr().expect("game addr").port();
+    let bishop_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind bishop listener");
+    let bishop_addr: SocketAddr = bishop_listener.local_addr().expect("bishop addr");
+
+    rt.spawn(async move {
+        let (mut stream, _) = bishop_listener.accept().await.expect("accept bishop");
+        send_bishop_handshake(&mut stream)
+            .await
+            .expect("bishop handshake");
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let login_payload = read_next_c2s_payload(&mut stream, &mut framer)
+            .await
+            .expect("login request");
+        let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "thanh");
+        let verify_frame =
+            encode_frame(FramerMode::Standard4, None, &verify).expect("encode verify");
+        stream.write_all(&verify_frame).await.expect("write verify");
+
+        let role_frame = encode_frame(
+            FramerMode::Standard4,
+            None,
+            &build_role_list_packet(&["hero_a"]),
+        )
+        .expect("encode role list");
+        stream
+            .write_all(&role_frame)
+            .await
+            .expect("write role list");
+        stream.flush().await.expect("flush role list");
+
+        while let Some(payload) = read_next_c2s_payload(&mut stream, &mut framer).await {
+            if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                let info = build_enter_game_info_packet(live_game_port);
+                let info_frame =
+                    encode_frame(FramerMode::Standard4, None, &info).expect("encode enter info");
+                stream
+                    .write_all(&info_frame)
+                    .await
+                    .expect("write enter info");
+                stream.flush().await.expect("flush enter info");
+            }
+        }
+    });
+
+    let game_peer_handle = rt.spawn(async move {
+        let (stream, _) = game_listener.accept().await.expect("accept game client");
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+
+        let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+        peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await
+            .expect("send game handshake");
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+
+        let login_frame = peer_reader.read_packet().await.expect("read login frame");
+        assert_eq!(login_frame.len(), GAME_LOGIN_BODY_SIZE);
+        assert_eq!(login_frame[0], GAME_LOGIN_OPCODE);
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        let sync_world = ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0x0003_0004,
+            weather: 0,
+            reserved: [0u8; 4],
+        });
+        let sync_bytes = dispatcher
+            .encode_s2c(&sync_world)
+            .expect("encode S2cSyncWorld");
+        peer_writer
+            .write_packet(BytesMut::from(&sync_bytes[..]))
+            .await
+            .expect("send S2cSyncWorld");
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), peer_reader.read_packet()).await;
+    });
+
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TEST REALM".to_string(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+
+    let mut vfs = VirtualFileSystem::new(
+        data_dir.parent().unwrap_or(&data_dir),
+        FindFileMode::PakFirst,
+    );
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: Arc::new(vfs),
+        tables: None,
+    });
+
+    let mut now_ms = 100u32;
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "thanh", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for LEGACY_ROLE_SELECT_HASH"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+
+    let world_deadline = Instant::now() + Duration::from_secs(30);
+    while host.world_session().is_none() || !host.is_loading_screen_visible() {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < world_deadline,
+            "timed out waiting for active world-entry loading after world_shell swap"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(host.is_loading_screen_visible());
+    assert!(has_screen(&host, LEGACY_LOADING_HASH));
+
+    now_ms = now_ms.saturating_add(16);
+    let esc_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_res.opened, Some(LEGACY_SYSTEM_MENU_HASH));
+    assert!(has_screen(&host, LEGACY_SYSTEM_MENU_HASH));
+
+    click_widget(
+        &mut host,
+        LEGACY_SYSTEM_MENU_HASH,
+        "ExitToSelGame",
+        &mut now_ms,
+        &metrics,
+    );
+
+    assert!(!host.is_loading_screen_visible());
+    assert!(!has_screen(&host, LEGACY_LOADING_HASH));
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+
+    for _ in 0..3 {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+    }
+    assert!(!host.is_loading_screen_visible());
+    assert!(!has_screen(&host, LEGACY_LOADING_HASH));
+
+    drop(host);
+    rt.block_on(game_peer_handle)
+        .expect("game peer task finished");
+}
+
+#[test]
+fn legacy_login_srd_widgets_remain_hidden() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let bishop_addr: SocketAddr = "127.0.0.1:32489".parse().expect("valid socket addr");
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_LOGIN_HASH)
+        .expect("LEGACY_LOGIN_HASH open");
+    let mut present_count = 0usize;
+    for name in [
+        "Main_SRD",
+        "Remember_SRD",
+        "MiniKeyboard_SRD",
+        "btnUpdateDetector",
+        "btnDetectSecurityRisk",
+        "droplistDetectionFrequency",
+        "droplistDetectionFrequency_Edit",
+        "droplistDetectionFrequency_List",
+        "SelItemImage",
+    ] {
+        if let Some(id) = screen.tree.find(name) {
+            let widget = screen.tree.widget(id).expect("widget node present");
+            assert!(
+                widget.flags.contains(WidgetFlags::HIDDEN),
+                "SRD widget {name} must remain HIDDEN"
+            );
+            present_count += 1;
+        }
+    }
+    assert!(present_count > 0, "expected SRD widgets present in layout");
 }

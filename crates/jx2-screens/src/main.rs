@@ -314,7 +314,10 @@ impl ScreenApp {
                 Some(config_path.clone()),
                 Rc::clone(&source),
             ) {
-                Ok(host) => (host, Some(source)),
+                Ok(mut host) => {
+                    let _ = host.open_logo_splash();
+                    (host, Some(source))
+                }
                 Err(UiError::EntryNotFound { .. }) => (
                     ScreenHost::with_login_catalog(dims, catalog, Some(config_path.clone()))?,
                     None,

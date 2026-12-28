@@ -19,6 +19,8 @@ pub const LOGIN_SCREEN_HASH: u32 = 0x4A58_3507;
 pub const LEGACY_LOGIN_HASH: u32 = 0x7676_fac8;
 pub const LEGACY_LOGIN_BG_HASH: u32 = 0x46ef_3b3b;
 pub const LEGACY_REALM_SELECT_HASH: u32 = 0x2a89_b2eb;
+/// Hash of `\ui\第三版\logo.ini` (`KUiLogo` boot splash, `update_c.pak`).
+pub const LEGACY_LOGO_HASH: u32 = 0x1085_8ae1;
 
 pub const fn is_login_hash(hash: u32) -> bool {
     hash == LOGIN_SCREEN_HASH || hash == LEGACY_LOGIN_HASH
@@ -26,6 +28,39 @@ pub const fn is_login_hash(hash: u32) -> bool {
 
 pub const fn is_realm_select_hash(hash: u32) -> bool {
     hash == LEGACY_REALM_SELECT_HASH
+}
+
+/// Selects the active `Logo_BigCenter_*` section from rootless `logo.ini` and binds it as `WndImage`.
+pub fn prepare_legacy_logo_layout(doc: &LayoutDoc, viewport: (i32, i32)) -> LayoutDoc {
+    let target = match viewport.0 {
+        1920.. => "Logo_BigCenter_1920",
+        1280.. => "Logo_BigCenter_1280",
+        1024.. => "Logo_BigCenter_1024",
+        _ => "Logo_BigCenter_800",
+    };
+    let idx = doc
+        .index_of(target)
+        .or_else(|| doc.index_of("Logo_BigCenter_800"))
+        .or_else(|| (!doc.sections.is_empty()).then_some(0));
+    let Some(idx) = idx else {
+        return doc.clone();
+    };
+    let mut section = doc.sections[idx].clone();
+    section.class = WndClass::WndImage;
+    section.type_declared = true;
+    section.parent = None;
+    section.parent_index = None;
+    section.implicit_parent = false;
+    section.explicit.insert("Disable", RawValue::raw(*b"0"));
+    if let Some(resolved) = section.resolved.as_mut() {
+        resolved.insert("Disable", RawValue::raw(*b"0"));
+    }
+    LayoutDoc {
+        hash: doc.hash,
+        sections: vec![section],
+        root: Some(0),
+        warnings: doc.warnings.clone(),
+    }
 }
 
 pub(crate) const SCRIPT_REALM_PREV: &str = "RealmPrev()";
