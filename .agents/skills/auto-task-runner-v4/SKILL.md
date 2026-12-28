@@ -21,7 +21,7 @@ Before spawning any worker, run the following startup sequence:
 | :--- | :--- | :--- | :--- |
 | **Neon - High** | Exact match for Neon (High) | — | Step 1 (Implementation of tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
 | **Astra - Medium** | Exact match for GPT-6.3-Astra (Medium) | 3 | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus escalation target for lower tiers) |
-| **Sol - Medium** | Exact match for GPT-6.2-Sol (Medium) | 2 | Step 1 (Medium-complexity Implementation), Step 4 (Medium-complexity Fixes until escalated, plus escalation target for Tier 1) |
+| **Sol - High** | Exact match for GPT-6.2-Sol (Medium) | 2 | Step 1 (Medium-complexity Implementation), Step 4 (Medium-complexity Fixes until escalated, plus escalation target for Tier 1) |
 | **DeepSeek Flash - High** | Exact match for DeepSeek V4.1 Flash (High) | 1 | Step 1 (Low-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
 
 4. **Strict Model Fail-Safe:**
