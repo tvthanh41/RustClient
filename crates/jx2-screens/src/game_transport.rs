@@ -18,6 +18,8 @@ use crate::bishop_session::{apply_writer_security, SessionSecurityMode};
 
 const GAME_FRAME_MAX_SIZE: usize = 65535;
 const GAME_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default receive-idle timeout aligned with the 3s `SyncTime` keepalive (`host.rs:12000-12021`).
+pub const DEFAULT_GAME_RECV_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const SYNC_WORLD_OPCODE: u8 = 0x22;
 
 /// Asynchronous events emitted by [`GameServerTransport`].
@@ -50,6 +52,7 @@ pub struct GameServerTransport {
     outbound_tx: Option<UnboundedSender<Vec<u8>>>,
     active_task: Option<JoinHandle<()>>,
     security_mode: SessionSecurityMode,
+    recv_idle_timeout: Duration,
 }
 
 impl GameServerTransport {
@@ -64,12 +67,23 @@ impl GameServerTransport {
             outbound_tx: None,
             active_task: None,
             security_mode: SessionSecurityMode::default(),
+            recv_idle_timeout: DEFAULT_GAME_RECV_IDLE_TIMEOUT,
         }
     }
 
     /// Returns `true` only while the current attempt has yielded `Connected` and not yet failed or disconnected.
     pub fn is_connected(&self) -> bool {
         self.connected
+    }
+
+    /// Overrides the receive-idle timeout used by subsequent [`Self::connect`] attempts.
+    pub fn set_recv_idle_timeout(&mut self, timeout: Duration) {
+        self.recv_idle_timeout = timeout;
+    }
+
+    /// Returns the configured receive-idle timeout.
+    pub fn recv_idle_timeout(&self) -> Duration {
+        self.recv_idle_timeout
     }
 
     /// Validates `info`, cancels any prior attempt, and starts a 2021 GameServer handshake on `runtime`.
@@ -91,8 +105,18 @@ impl GameServerTransport {
 
         let tx = self.tx.clone();
         let security_mode = self.security_mode;
+        let recv_idle_timeout = self.recv_idle_timeout;
         self.active_task = Some(runtime.spawn(async move {
-            run_game_connection(addr, login_body, security_mode, attempt_id, tx, out_rx).await;
+            run_game_connection(
+                addr,
+                login_body,
+                security_mode,
+                recv_idle_timeout,
+                attempt_id,
+                tx,
+                out_rx,
+            )
+            .await;
         }));
 
         Ok(attempt_id)
@@ -162,6 +186,7 @@ async fn run_game_connection(
     addr: SocketAddr,
     login_body: [u8; jx2_protocol::game_login::GAME_LOGIN_BODY_SIZE],
     security_mode: SessionSecurityMode,
+    recv_idle_timeout: Duration,
     attempt_id: u64,
     tx: Sender<GameTransportEvent>,
     mut out_rx: UnboundedReceiver<Vec<u8>>,
@@ -208,11 +233,13 @@ async fn run_game_connection(
         return;
     }
 
+    let mut recv_deadline = tokio::time::Instant::now() + recv_idle_timeout;
     let reason = loop {
         tokio::select! {
-            read_res = reader.read_packet() => {
+            read_res = tokio::time::timeout_at(recv_deadline, reader.read_packet()) => {
                 match read_res {
-                    Ok(frame) => {
+                    Ok(Ok(frame)) => {
+                        recv_deadline = tokio::time::Instant::now() + recv_idle_timeout;
                         if tx.send(GameTransportEvent::Frame {
                             attempt_id,
                             payload: frame.to_vec(),
@@ -220,8 +247,9 @@ async fn run_game_connection(
                             break "event channel closed".to_string();
                         }
                     }
-                    Err(TransportError::ConnectionReset) => break "EOF".to_string(),
-                    Err(err) => break err.to_string(),
+                    Ok(Err(TransportError::ConnectionReset)) => break "EOF".to_string(),
+                    Ok(Err(err)) => break err.to_string(),
+                    Err(_) => break "connection timed out".to_string(),
                 }
             }
             maybe_out = out_rx.recv() => {

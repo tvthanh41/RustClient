@@ -4088,6 +4088,10 @@ impl ScreenHost {
                 .session
                 .push_system_message(format!("Disconnected: {reason}"));
         }
+        if let Some(login) = self.login.as_mut() {
+            let _ =
+                open_connect_info_error(&mut self.shell, login, reason, ConnectReturnTarget::Login);
+        }
     }
 
     pub fn can_open_ib_shop(&self) -> bool {
@@ -5524,6 +5528,30 @@ impl ScreenHost {
                     ..ShellResult::default()
                 };
             }
+        }
+
+        if self.world.is_some()
+            && self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+            && matches!(
+                event,
+                InputEvent::KeyDown {
+                    code: KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape,
+                    is_repeat: false
+                }
+            )
+        {
+            self.return_to_login_from_world();
+            return ShellResult {
+                consumed: true,
+                redraw: true,
+                closed: Some(LEGACY_CONNECT_INFO_HASH),
+                opened: self.shell.screens().last().map(|s| s.hash),
+                ..ShellResult::default()
+            };
         }
 
         let mut compose_progress_update = None;
@@ -12479,6 +12507,8 @@ impl ScreenHost {
                     | world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK
                     | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
                     | ib_shop::SCRIPT_IB_LOCK_STORE
+                    | SCRIPT_CONNECT_INFO_CONFIRM
+                    | SCRIPT_CONNECT_INFO_CANCEL
             ) || SCRIPT_ANTI_PLUG_SELECT.contains(&s)
                 || s == SCRIPT_ANTI_PLUG_CONFIRM
                 || skill_screen::SCRIPT_F5_TABS.contains(&s)
@@ -12553,6 +12583,9 @@ impl ScreenHost {
         let mut pending_anti_plug_confirm = false;
         for token in tokens {
             match token.as_str() {
+                SCRIPT_CONNECT_INFO_CONFIRM | SCRIPT_CONNECT_INFO_CANCEL => {
+                    pending_script_cmds.push(ScriptHostCommand::ExitToLogin);
+                }
                 SCRIPT_ANTI_PLUG_CONFIRM => pending_anti_plug_confirm = true,
                 s if SCRIPT_ANTI_PLUG_SELECT.contains(&s) => {
                     pending_anti_plug_select = SCRIPT_ANTI_PLUG_SELECT
@@ -14373,6 +14406,10 @@ impl ScreenHost {
                         }
                         if let Some(doc) = load_optional_layout(archives, LEGACY_LOADING_HASH) {
                             docs.push(doc);
+                        }
+                        if let Some(doc) = load_optional_layout(archives, LEGACY_CONNECT_INFO_HASH)
+                        {
+                            docs.push(prepare_legacy_connect_info_layout(&doc));
                         }
                         let (world_legacy_docs, f5_assets) = load_legacy_world_layouts(archives);
                         docs.extend(world_legacy_docs);

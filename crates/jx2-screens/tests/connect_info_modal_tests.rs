@@ -1,10 +1,13 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use bytes::BytesMut;
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
+use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
 use jx2_protocol::bishop::{
     BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT,
@@ -18,12 +21,14 @@ use jx2_screens::bishop_session::{auth_error_info_string_id, RealmEntry, ServerE
 use jx2_screens::connect_info::{
     LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CONFIRM,
 };
-use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
+use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::{LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH};
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{ShellResult, UiAction};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
@@ -1341,4 +1346,199 @@ fn real_pak_connect_info_centers_box_text_and_solo_cancel_across_resolutions() {
     assert_centered(&host, now_ms, (1920, 1080));
 
     host.disconnect_active_sessions();
+}
+
+#[test]
+fn world_disconnect_shows_connect_info_modal_and_dismiss_returns_to_login_without_reconnect() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let game_listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let game_port = game_listener.local_addr().unwrap().port();
+    let accepted_games = Arc::new(AtomicUsize::new(0));
+    let accepted_games_bg = Arc::clone(&accepted_games);
+    let (drop_game_tx, drop_game_rx) = mpsc::channel::<()>();
+    rt.spawn(async move {
+        let (stream, _) = game_listener.accept().await.expect("accept game client");
+        accepted_games_bg.fetch_add(1, Ordering::SeqCst);
+        let (read_half, write_half) = stream.into_split();
+        let mut reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut writer = FramedWriter::new(write_half, FramerMode::Standard);
+        let hs = build_account_begin(0x1122_3344, 0x5566_7788);
+        writer.write_packet(BytesMut::from(&hs[..])).await.unwrap();
+        writer.set_framer_mode(FramerMode::Standard4);
+        let _ = reader.read_packet().await.expect("read game login");
+        writer
+            .write_packet(BytesMut::from(&[0x22u8, 0x01, 0x02, 0x03][..]))
+            .await
+            .unwrap();
+        let _ =
+            tokio::task::spawn_blocking(move || drop_game_rx.recv_timeout(Duration::from_secs(30)))
+                .await;
+        drop((reader, writer));
+
+        while let Ok((extra_stream, _)) = game_listener.accept().await {
+            accepted_games_bg.fetch_add(1, Ordering::SeqCst);
+            drop(extra_stream);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+
+    let bishop_listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let bishop_addr = bishop_listener.local_addr().unwrap();
+    rt.spawn(async move {
+        let (mut stream, _) = bishop_listener.accept().await.expect("accept bishop");
+        send_bishop_handshake(&mut stream).await.expect("bishop hs");
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let _ = read_next_c2s_frame(&mut stream, &mut framer).await;
+        let verify = encode_frame(
+            FramerMode::Standard4,
+            None,
+            &build_verify_result(BISHOP_LOGIN_SUCCESS, "tester"),
+        )
+        .unwrap();
+        let roles = encode_frame(
+            FramerMode::Standard4,
+            None,
+            &build_role_list_packet(&["ThanhLong"]),
+        )
+        .unwrap();
+        stream.write_all(&verify).await.unwrap();
+        stream.write_all(&roles).await.unwrap();
+        stream.flush().await.unwrap();
+        if let Some(p) = read_next_c2s_frame(&mut stream, &mut framer).await {
+            if p.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                let info = build_enter_game_info_body("ThanhLong", game_port);
+                let frame = encode_frame(FramerMode::Standard4, None, &info).unwrap();
+                let _ = stream.write_all(&frame).await;
+                let _ = stream.flush().await;
+            }
+        }
+        let mut buf = [0u8; 64];
+        while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+    });
+
+    let realms = vec![RealmEntry {
+        id: "r1".into(),
+        name: "TestRealm 1".into(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source).unwrap();
+    let mut vfs = VirtualFileSystem::new(
+        data_dir.parent().unwrap_or(&data_dir),
+        FindFileMode::PakFirst,
+    );
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        vfs.add_package(PakArchive::open(data_dir.join(pak_name)).unwrap());
+    }
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: Arc::new(vfs),
+        tables: None,
+    });
+
+    let mut now_ms = 100u32;
+    for (hash, widget) in [
+        (LEGACY_REALM_SELECT_HASH, "Login"),
+        (LEGACY_LOGIN_HASH, "Account"),
+    ] {
+        click_widget(&mut host, hash, widget, &mut now_ms, &metrics);
+    }
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(20);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for KUiSelPlayer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for widget in ["Player0", "Ok"] {
+        click_widget(
+            &mut host,
+            LEGACY_ROLE_SELECT_HASH,
+            widget,
+            &mut now_ms,
+            &metrics,
+        );
+    }
+
+    let enter_deadline = Instant::now() + Duration::from_secs(20);
+    while host.world_session().is_none() {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(Instant::now() < enter_deadline, "timed out entering world");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    drop_game_tx.send(()).unwrap();
+    let modal_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_CONNECT_INFO_HASH) {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < modal_deadline,
+            "timed out waiting for KUiConnectInfo"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(host.world_session().is_some());
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    let texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        texts.iter().any(|t| t.contains("EOF")),
+        "expected EOF: {texts:?}"
+    );
+
+    let res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&res);
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(host.world_session().is_none());
+    assert!(has_screen(&host, LEGACY_LOGIN_BG_HASH));
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+
+    host.tick(now_ms + 500);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(accepted_games.load(Ordering::SeqCst), 1);
 }
