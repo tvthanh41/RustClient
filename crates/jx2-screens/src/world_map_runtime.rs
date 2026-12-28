@@ -272,6 +272,11 @@ impl WorldMapRuntime {
     }
 
     #[inline]
+    pub fn has_failed_vfs_load(&self, map_id: u32) -> bool {
+        self.failed_map_load == Some(FailedMapLoad::VfsFailure(map_id))
+    }
+
+    #[inline]
     pub fn active_map_entry(&self) -> Option<&MapListEntry> {
         let map_id = self.active_map_id?;
         self.map_list.as_ref()?.get(map_id)

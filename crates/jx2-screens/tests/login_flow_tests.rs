@@ -19,7 +19,9 @@ use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
-use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::host::{
+    open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH,
+};
 use jx2_screens::loading::LEGACY_LOADING_HASH;
 use jx2_screens::login::{
     LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_LOGO_HASH, LEGACY_REALM_SELECT_HASH,
@@ -29,7 +31,7 @@ use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_ui::layout::WndClass;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::ShellResult;
+use jx2_ui::{ShellResult, LEGACY_F3_FRAME_HASH};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -877,6 +879,53 @@ fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end()
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!has_screen(&host, LEGACY_LOADING_HASH));
+
+    // Cached VfsFailure(200) must not re-open KUiLoading or swallow HUD clicks on subsequent ticks.
+    for _ in 0..3 {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            !host.is_loading_screen_visible() && !has_screen(&host, LEGACY_LOADING_HASH),
+            "cached VfsFailure(200) must not re-open KUiLoading after SyncEnd"
+        );
+    }
+
+    // Fresh in-game VfsFailure(9999) must also close KUiLoading immediately without sticking open.
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bad_map_bytes = dispatcher
+        .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 9999,
+            region_id: 0x0001_0001,
+            weather: 0,
+            reserved: [0u8; 4],
+        }))
+        .expect("encode S2cSyncWorld(9999)");
+    assert!(
+        host.world_session_mut()
+            .expect("world session")
+            .feed_network_frame(&bad_map_bytes),
+        "feed S2cSyncWorld(9999)"
+    );
+    for _ in 0..3 {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            !host.is_loading_screen_visible() && !has_screen(&host, LEGACY_LOADING_HASH),
+            "unmapped subworld VfsFailure must not leave KUiLoading stuck open"
+        );
+    }
+
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnRoleInfo",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        has_screen(&host, LEGACY_F3_FRAME_HASH),
+        "BtnRoleInfo click must remain unblocked after failed map loads"
+    );
 
     host.disconnect_active_sessions();
     assert!(!host.is_loading_screen_visible());

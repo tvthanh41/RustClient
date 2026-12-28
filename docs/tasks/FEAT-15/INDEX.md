@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 142 | 0 | 21 |
+| 164 | 143 | 0 | 21 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -169,3 +169,4 @@
 | [TASK-15-48-02](Task-15-48-02.md) | Wire PAK-Backed `KUiLogo` Boot Splash & `KUiLoading` World-Entry Overlay (`Origin: R-18A`) | [x] Completed | [TASK-15-48-01](Task-15-48-01.md), [TASK-06-08-04](../FEAT-06/Task-06-08-04.md) |
 | [TASK-15-48-03](Task-15-48-03.md) | Wire Bishop 2FA (`KUiInputDynamicPassword`) & AntiPlug (`KUiAntiPlug` -> `C2S 0x49`) (`Origin: R-18A`) | [ ] Planned | [TASK-15-48-02](Task-15-48-02.md) |
 | [TASK-15-48-04](Task-15-48-04.md) | Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal (`Origin: R-18A`) | [ ] Planned | [TASK-15-48-03](Task-15-48-03.md) |
+| [TASK-15-48-05](Task-15-48-05.md) | Guard `KUiLoading` Map-Transition Overlay Against Missing VFS & `VfsFailure` (`Origin: TASK-15-48-02`) | [x] Completed | [TASK-15-48-02](Task-15-48-02.md) |
