@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 141 | 0 | 22 |
+| 163 | 142 | 0 | 21 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -139,7 +139,7 @@
 | [TASK-15-38-02](Task-15-38-02.md) | Typed EnhanceItem2, StuffEpurate & CommonEnhance/EquipEvolution (C2S 0x55/0x07) Packet Submission (`Origin: R-07`) | [x] Completed | [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-38-01](Task-15-38-01.md) |
 | [TASK-15-38-03](Task-15-38-03.md) | Consume EnhanceCatalog, EquipFeedCatalog, ItemRuleTables & EquipRecycleTable Tooltips in EnhanceUiState (`Origin: R-07`) | [x] Completed | [TASK-14-13-01](../FEAT-14/Task-14-13-01.md), [TASK-14-13-02](../FEAT-14/Task-14-13-02.md), [TASK-15-38-02](Task-15-38-02.md) |
 | [TASK-15-38-04](Task-15-38-04.md) | Wire WeaponEffectActive Legacy OperationRequest(0x37/0x39/0x3a) Toggle in BattlefieldUiState (STOP on U-1) (`Origin: R-07`) | [x] Completed | — |
-| [TASK-15-39-01](Task-15-39-01.md) | Wire Crafting/Gather Reachability (`OpenUiSync 0x0c/0x0f/0x10`, `OPEN_TARGET_TABLE`, F5 `LiveSkillRecipeOpen`) & Prune Dead `LifeSkillIcon` (`Origin: R-08A`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-13-20-01](../FEAT-13/Task-13-20-01.md), [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-38-03](Task-15-38-03.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
+| [TASK-15-39-01](Task-15-39-01.md) | Wire Crafting/Gather Reachability (`OpenUiSync 0x0c/0x0f/0x10`, `OPEN_TARGET_TABLE`, F5 `LiveSkillRecipeOpen`) & Prune Dead `LifeSkillIcon` (`Origin: R-08A`) | [x] Completed | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-13-20-01](../FEAT-13/Task-13-20-01.md), [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-38-03](Task-15-38-03.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
 | [TASK-15-39-02](Task-15-39-02.md) | Live `CraftCatalog` Consumers, PAK Widget Text/Occlusion Sync & `ScreenHost::set_compose_progress` (`Origin: R-08A`) | [ ] Planned | [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-29-02](Task-15-29-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-39-01](Task-15-39-01.md) |
 | [TASK-15-39-03](Task-15-39-03.md) | Typed `C2sBaGuaSuit::Sub2` (`BaGuaComposeArgs`) & Legacy `NewGather` Lifecycle (`OperationRequest` `0x2a`/`0x18`/`0x07`) (`Origin: R-08A`) | [ ] Planned | [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-27-01](Task-15-27-01.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-39-02](Task-15-39-02.md) |
 | [TASK-15-40-01](Task-15-40-01.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) Bindings (`Origin: R-08B`) | [x] Completed | [TASK-15-34-01](Task-15-34-01.md) |
