@@ -905,7 +905,7 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
     let mut dispatcher = ProtocolDispatcher::new();
     let create_pkt = pkts
         .iter()
-        .find(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x68, payload } if payload.get(4) == Some(&0x01)))
+        .find(|p| matches!(p, ClientPacket::FightTeamNotify(p) if p.sub_cmd == 0x01))
         .expect("0x68/0x01 emitted from ScreenHost");
     let create_wire = dispatcher.encode_c2s(create_pkt).expect("encode 0x68/0x01");
     assert_eq!(create_wire.len(), 1 + 0x2f);
@@ -913,7 +913,7 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
 
     let join_pkt = pkts
         .iter()
-        .find(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x68, payload } if payload.get(4) == Some(&0x02)))
+        .find(|p| matches!(p, ClientPacket::FightTeamNotify(p) if p.sub_cmd == 0x02))
         .expect("0x68/0x02 emitted from ScreenHost");
     let join_wire = dispatcher.encode_c2s(join_pkt).expect("encode 0x68/0x02");
     assert_eq!(join_wire.len(), 1 + 0x31);

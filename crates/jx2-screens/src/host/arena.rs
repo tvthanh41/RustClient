@@ -4,10 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_protocol::{
-    C2sGestConventionOperation, C2sGestConventionRankOp, ClientPacket, S2cOpenUiSync,
+    C2sFightTeamNotify, C2sGestConventionOperation, C2sGestConventionRankOp, ClientPacket,
+    S2cOpenUiSync,
 };
 use jx2_script::ScriptHostCommand;
 use jx2_ui::render::PakSpriteSource;
@@ -519,7 +519,7 @@ impl ArenaUiState {
         }
     }
 
-    // TODO(FEAT-23-STAGE2): replace RawUnknown with typed C2sFightTeamNotify once server-side C2S 0x68 is verified.
+    #[cfg(test)]
     pub(crate) fn build_fight_team_notify_payload(
         sub_cmd: u8,
         team_id: u64,
@@ -538,6 +538,7 @@ impl ArenaUiState {
         payload
     }
 
+    /// Create and Join use zero-filled legacy bodies pending UI payload mapping (`R-06B`).
     fn emit_fight_team_notify(
         &mut self,
         session: &mut GameSession,
@@ -545,11 +546,18 @@ impl ArenaUiState {
         team_id: u64,
         body: &[u8],
     ) {
-        let payload = Self::build_fight_team_notify_payload(sub_cmd, team_id, body);
-        session.queue_client_packet(ClientPacket::RawUnknown {
-            opcode: 0x68,
-            payload: Bytes::from(payload),
-        });
+        const HDR_LEN: usize = 4 + 1 + 8;
+        let total_len =
+            Self::fight_team_notify_payload_len(sub_cmd).unwrap_or(HDR_LEN + body.len());
+        let body_cap = total_len.saturating_sub(HDR_LEN);
+        let mut padded = vec![0u8; body_cap];
+        let copy_len = body.len().min(body_cap);
+        padded[..copy_len].copy_from_slice(&body[..copy_len]);
+        session.queue_client_packet(ClientPacket::FightTeamNotify(C2sFightTeamNotify {
+            sub_cmd,
+            team_id,
+            body: padded,
+        }));
     }
 
     #[cfg(test)]
@@ -932,29 +940,21 @@ mod tests {
         let create_0x68 = pkts
             .iter()
             .find_map(|p| match p {
-                ClientPacket::RawUnknown {
-                    opcode: 0x68,
-                    payload,
-                } if payload.get(4) == Some(&0x01) => Some(payload),
+                ClientPacket::FightTeamNotify(p) if p.sub_cmd == 0x01 => Some(p),
                 _ => None,
             })
             .expect("FightTeam create (0x68/0x01) must be emitted");
-        assert_eq!(create_0x68.len(), 0x2f);
-        assert_eq!(&create_0x68[0..4], &0x2fu32.to_le_bytes());
-        assert_eq!(&create_0x68[5..13], &0xDEAD_BEEF_CAFE_0001u64.to_le_bytes());
+        assert_eq!(13 + create_0x68.body.len(), 0x2f);
+        assert_eq!(create_0x68.team_id, 0xDEAD_BEEF_CAFE_0001);
 
         let join_0x68 = pkts
             .iter()
             .find_map(|p| match p {
-                ClientPacket::RawUnknown {
-                    opcode: 0x68,
-                    payload,
-                } if payload.get(4) == Some(&0x02) => Some(payload),
+                ClientPacket::FightTeamNotify(p) if p.sub_cmd == 0x02 => Some(p),
                 _ => None,
             })
             .expect("FightTeam join (0x68/0x02) must be emitted");
-        assert_eq!(join_0x68.len(), 0x31);
-        assert_eq!(&join_0x68[0..4], &0x31u32.to_le_bytes());
+        assert_eq!(13 + join_0x68.body.len(), 0x31);
 
         assert!(state.handle_script_command(&ScriptHostCommand::SetFullWindow(true), &mut ctx));
         assert!(state.handle_script_command(&ScriptHostCommand::Set3D(true), &mut ctx));

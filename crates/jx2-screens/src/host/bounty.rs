@@ -3,9 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use bytes::Bytes;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sRandomTaskCallBack, ClientPacket};
+use jx2_protocol::{C2sRandomTaskCallBack, C2sRollAItem, C2sWantedBossHandler, ClientPacket};
 use jx2_script::ScriptHostCommand;
 use jx2_social::ChatSendRequest;
 use jx2_ui::layout::{RawValue, WndClass};
@@ -366,7 +365,7 @@ impl BountyUiState {
         }
     }
 
-    // TODO(FEAT-23-STAGE2): replace RawUnknown with typed C2sWantedBossHandler once server-side C2S 0x6a is verified.
+    #[cfg(test)]
     pub(crate) fn build_wanted_boss_payload(
         sub_cmd: u8,
         param1: u32,
@@ -383,7 +382,7 @@ impl BountyUiState {
         payload
     }
 
-    // TODO(FEAT-23-STAGE2): replace RawUnknown with typed C2sRollAItem once server-side C2S 0x52 is verified.
+    #[cfg(test)]
     pub(crate) fn build_roll_a_item_payload(action: u8, roll_id: u32, item_id: u32) -> [u8; 9] {
         let mut payload = [0u8; 9];
         payload[0] = action;
@@ -392,6 +391,7 @@ impl BountyUiState {
         payload
     }
 
+    // TODO(FEAT-15-44): populate WantedBoss UI payload fields (R-13).
     fn emit_wanted_boss(
         &self,
         session: &mut GameSession,
@@ -400,19 +400,22 @@ impl BountyUiState {
         param2: u32,
         param3: u32,
     ) {
-        let payload = Self::build_wanted_boss_payload(sub_cmd, param1, param2, param3);
-        session.queue_client_packet(ClientPacket::RawUnknown {
-            opcode: 0x6a,
-            payload: Bytes::copy_from_slice(&payload),
-        });
+        session.queue_client_packet(ClientPacket::WantedBossHandler(C2sWantedBossHandler {
+            sub_cmd,
+            reserved: 0,
+            param1,
+            param2,
+            param3,
+        }));
     }
 
+    // TODO(FEAT-15-44): populate RollAItem UI payload fields (R-13).
     fn emit_roll_a_item(&self, session: &mut GameSession, action: u8, roll_id: u32, item_id: u32) {
-        let payload = Self::build_roll_a_item_payload(action, roll_id, item_id);
-        session.queue_client_packet(ClientPacket::RawUnknown {
-            opcode: 0x52,
-            payload: Bytes::copy_from_slice(&payload),
-        });
+        session.queue_client_packet(ClientPacket::RollAItem(C2sRollAItem {
+            action,
+            roll_id,
+            item_id,
+        }));
     }
 
     fn execute_say_emote(
@@ -814,13 +817,11 @@ mod tests {
         let pkts = ctx.session.drain_outbound_packets();
         assert!(pkts
             .iter()
-            .any(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x6a, .. })));
+            .any(|p| matches!(p, ClientPacket::WantedBossHandler(_))));
         assert!(pkts
             .iter()
             .any(|p| matches!(p, ClientPacket::RandomTaskCallBack(_))));
-        assert!(pkts
-            .iter()
-            .any(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x52, .. })));
+        assert!(pkts.iter().any(|p| matches!(p, ClientPacket::RollAItem(_))));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::GTaskNotify(S2cGTaskNotify {

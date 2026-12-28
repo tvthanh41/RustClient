@@ -542,10 +542,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(matches!(
-            friend_pkt,
-            ClientPacket::RawUnknown { opcode: 0x72, .. }
-        ));
+        assert!(matches!(friend_pkt, ClientPacket::FriendRelation(_)));
 
         let equip_pkt =
             build_extended_player_social_packet(&ExtendedPlayerSocialAction::ViewEquip(777))
