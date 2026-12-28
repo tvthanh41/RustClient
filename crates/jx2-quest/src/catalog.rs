@@ -949,7 +949,6 @@ impl QuestCatalog {
         String::new()
     }
 
-    // TODO(FEAT-16-09-02): wire GameSession consumer without altering QuestEntryView.
     /// Returns `finish_talk` pages from `gtask_dialog.txt` (`0x12ce973c`, loader `0x004c3ccb`).
     #[must_use]
     pub fn gtask_finish_talk(&self, task_id: u16) -> &[String] {

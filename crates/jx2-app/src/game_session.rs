@@ -710,7 +710,6 @@ pub trait GameSessionParityExt {
     fn send_on_notify_string(&mut self, pkt: C2sOnNotifyString) {
         self.queue_client_packet(ClientPacket::OnNotifyString(pkt));
     }
-    // TODO(FEAT-16-09): wire C2S 0x65 extended Say dialog reply (R-13).
     fn send_player_select_result(&mut self, pkt: C2sPlayerSelectResult) {
         self.queue_client_packet(ClientPacket::PlayerSelectResult(pkt));
     }
@@ -804,6 +803,8 @@ pub struct GameSession {
     quest: jx2_quest::QuestStore,
     quest_catalog: jx2_quest::QuestCatalog,
     client_triggers: jx2_quest::ClientTriggerTable,
+    quest_triggers: jx2_quest::QuestTriggerTables,
+    quest_config_tables: jx2_quest::QuestConfigTables,
     world_path: WorldPathGraph,
     pending_wayout_sel_chain: Option<PendingWayOutSelChain>,
     pending_wayout_npc: Option<PendingWayOutNpc>,
@@ -901,6 +902,8 @@ impl GameSession {
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
             client_triggers: jx2_quest::ClientTriggerTable::default(),
+            quest_triggers: jx2_quest::QuestTriggerTables::default(),
+            quest_config_tables: jx2_quest::QuestConfigTables::default(),
             world_path: WorldPathGraph::default(),
             pending_wayout_sel_chain: None,
             pending_wayout_npc: None,
@@ -2973,7 +2976,12 @@ impl GameSession {
     pub fn npc_dialog_confirm_option(&mut self, index: usize) -> Option<ClientPacket> {
         let pkt = self.npc_dialog.confirm_option(index)?;
         tracing::info!(index, opcode = pkt.opcode(), "NPC dialog option confirmed");
-        self.outbound_packets.push(pkt.clone());
+        match &pkt {
+            ClientPacket::PlayerSelectResult(select) => {
+                self.send_player_select_result(select.clone())
+            }
+            _ => self.outbound_packets.push(pkt.clone()),
+        }
         Some(pkt)
     }
 
@@ -3055,16 +3063,64 @@ impl GameSession {
         self.common_input = None;
     }
 
-    /// Loads quest catalogs (`F11_left`, `F11_right`, `gtask_*`, `MainEventDesc`, etc.)
-    /// and `ClientTriggerTable` (`\settings\npcres\client_trigger.txt`) from VFS.
+    /// Loads the quest catalog, client and quest triggers, and quest/activity tables from VFS.
     pub fn attach_quest_catalog_from_vfs(
         &mut self,
         vfs: &jx2_vfs::Vfs,
     ) -> Result<(), jx2_quest::QuestCatalogError> {
-        self.quest_catalog = jx2_quest::QuestCatalog::from_vfs(vfs)?;
-        self.client_triggers = jx2_quest::ClientTriggerTable::from_vfs(vfs)?;
+        let quest_catalog = jx2_quest::QuestCatalog::from_vfs(vfs)?;
+        let client_triggers = jx2_quest::ClientTriggerTable::from_vfs(vfs)?;
+        let quest_triggers = jx2_quest::QuestTriggerTables::from_vfs(vfs)?;
+        let quest_config_tables = jx2_quest::QuestConfigTables::from_vfs(vfs)?;
+        self.quest_catalog = quest_catalog;
+        self.client_triggers = client_triggers;
+        self.quest_triggers = quest_triggers;
+        self.quest_config_tables = quest_config_tables;
         self.sync_npc_quest_markers();
         Ok(())
+    }
+
+    /// Loads the five `\settings\trigger\*.txt` tables used by the legacy loader at `0x004bb180`.
+    pub fn configure_quest_triggers_from_vfs(
+        &mut self,
+        vfs: &jx2_vfs::Vfs,
+    ) -> Result<(), jx2_quest::QuestCatalogError> {
+        self.quest_triggers = jx2_quest::QuestTriggerTables::from_vfs(vfs)?;
+        Ok(())
+    }
+
+    /// Loads the quest and activity configuration tables for `TASK-15-44-01..04`.
+    pub fn configure_quest_config_tables_from_vfs(
+        &mut self,
+        vfs: &jx2_vfs::Vfs,
+    ) -> Result<(), jx2_quest::QuestCatalogError> {
+        self.quest_config_tables = jx2_quest::QuestConfigTables::from_vfs(vfs)?;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn quest_triggers(&self) -> &jx2_quest::QuestTriggerTables {
+        &self.quest_triggers
+    }
+
+    #[must_use]
+    pub fn monthly_goals(&self) -> &jx2_quest::MonthlyGoalTable {
+        &self.quest_config_tables.monthly_goals
+    }
+
+    #[must_use]
+    pub fn activity_interface_conditions(&self) -> &jx2_quest::ActivityConditionTable {
+        &self.quest_config_tables.activity_conditions
+    }
+
+    #[must_use]
+    pub fn pop_tables(&self) -> &jx2_quest::PopTable {
+        &self.quest_config_tables.pop
+    }
+
+    #[must_use]
+    pub fn large_msg_info(&self) -> &jx2_quest::LargeMsgTable {
+        &self.quest_config_tables.large_msg
     }
 
     /// Installs a pre-parsed `ClientTriggerTable` and recomputes world NPC quest markers.
@@ -3126,6 +3182,111 @@ impl GameSession {
     #[must_use]
     pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
         self.quest.project(&self.quest_catalog)
+    }
+
+    /// Projects the available local player state for `gtask_condition.txt` evaluation.
+    #[must_use]
+    pub fn player_condition_context(&self) -> jx2_quest::PlayerConditionContext {
+        let mut ctx = jx2_quest::PlayerConditionContext::default();
+        if let Some(local) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        {
+            ctx.level = i32::from(local.level);
+            ctx.exp = i64::try_from(local.player_normal_sync_mirror.experience).unwrap_or(i64::MAX);
+        }
+        if let Some(equip_ctx) = self.sim.world.local_equip_context() {
+            ctx.reborn_count = i32::from(equip_ctx.reborn_count.unwrap_or(0));
+            ctx.sex = i32::from(equip_ctx.sex);
+            ctx.route_id = i32::from(equip_ctx.route);
+        }
+        ctx.money = i64::from(self.silver.bag_silver().max(0));
+        if let Some(view) = self
+            .items
+            .as_ref()
+            .and_then(|items| items.inventory.room_view(ROOM_BAG))
+        {
+            let mut seen_ids = HashSet::new();
+            for placed in view.cells.iter().flatten() {
+                if !seen_ids.insert(placed.item.id) {
+                    continue;
+                }
+                let key = placed.item.key;
+                let quantity = i32::from(placed.item.quantity().map_or(1, NonZeroU16::get));
+                let count = ctx
+                    .item_counts
+                    .entry((
+                        i32::from(key.genre),
+                        i32::from(key.detail),
+                        i32::from(key.particular),
+                    ))
+                    .or_default();
+                *count = count.saturating_add(quantity);
+            }
+        }
+        ctx
+    }
+
+    #[must_use]
+    pub fn acceptable_quests_view(&self) -> jx2_quest::QuestTaskCanView {
+        self.quest.project_acceptable_quests_with_context(
+            &self.quest_catalog,
+            &self.player_condition_context(),
+        )
+    }
+
+    /// Enforces the task ID, access code, and client-modify rules from `taskid_status.txt`.
+    pub fn set_task_value_checked(
+        &mut self,
+        task_id: u32,
+        value: i32,
+        access_code: i32,
+        is_client_request: bool,
+    ) -> jx2_quest::TaskWriteResult {
+        let result = self.quest.set_task_value_checked(
+            &self.quest_catalog,
+            task_id,
+            value,
+            access_code,
+            is_client_request,
+        );
+        if matches!(result, jx2_quest::TaskWriteResult::Applied { .. }) {
+            if task_id == 0x602 {
+                self.sim.world.set_local_task_0x602(value);
+            }
+            self.sync_npc_quest_markers();
+        }
+        result
+    }
+
+    pub fn clear_task_values_by_period(&mut self, period: jx2_quest::TaskClearPeriod) -> usize {
+        let cleared = self.quest.clear_by_period(&self.quest_catalog, period);
+        if cleared > 0 {
+            self.sync_npc_quest_markers();
+        }
+        cleared
+    }
+
+    pub fn apply_task_recycle_version(&mut self, current_version: i32) -> usize {
+        let cleared = self
+            .quest
+            .apply_recycle_version(&self.quest_catalog, current_version);
+        if cleared > 0 {
+            self.sync_npc_quest_markers();
+        }
+        cleared
+    }
+
+    #[must_use]
+    pub fn gtask_finish_talk(&self, task_id: u16) -> &[String] {
+        self.quest_catalog.gtask_finish_talk(task_id)
+    }
+
+    #[must_use]
+    pub fn gtask_get_talk_pages(&self, task_id: u16) -> &[String] {
+        self.quest_catalog.gtask_get_talk_pages(task_id)
     }
 
     #[must_use]

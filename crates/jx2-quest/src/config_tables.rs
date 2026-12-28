@@ -304,7 +304,6 @@ impl LargeMsgTable {
     }
 }
 
-// TODO(FEAT-16-09-02): wire GameSession consumer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestConfigTables {
     pub monthly_goals: MonthlyGoalTable,

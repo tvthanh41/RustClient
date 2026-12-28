@@ -1,7 +1,6 @@
 use jx2_protocol::{
     C2sCommonInputString, C2sCountDownChoice, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sPlayerSelectResult, C2sRandomTaskCallBack, ClientPacket, S2cCommonInputPrompt,
-    S2cCountDownDialog,
+    C2sPlayerSelectResult, ClientPacket, S2cCommonInputPrompt, S2cCountDownDialog,
 };
 
 /// Maximum Euclidean MPS distance (`0 <= dist < 0x400`) to initiate `C2S 0x23 cmd = 4` (`Talk`).
@@ -314,13 +313,6 @@ impl NpcDialogState {
         self.countdown_elapsed_ms = 0;
     }
 
-    /// Builds `C2S 0x4a` (`RandomTaskCallBack`, Fixed 9 B) for repeatable task prompt callbacks.
-    #[must_use]
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession random task prompt reply
-    pub fn build_random_task_callback(task_id: u32, param1: u32) -> ClientPacket {
-        ClientPacket::RandomTaskCallBack(C2sRandomTaskCallBack::new(task_id, param1))
-    }
-
     #[must_use]
     pub fn view(&self) -> Option<ActiveNpcDialogView> {
         match self.active.as_ref()? {
@@ -549,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn talk_with_portrait_preserves_view_and_random_task_callback() {
+    fn talk_with_portrait_preserves_view() {
         let mut state = NpcDialogState::default();
         state.open_talk_with_portrait(
             Some(99),
@@ -571,11 +563,5 @@ mod tests {
         assert!(state.advance_talk());
         assert!(!state.advance_talk());
         assert_eq!(state.talk_portrait_spr(), None);
-
-        let cb = NpcDialogState::build_random_task_callback(42, 7);
-        assert_eq!(
-            cb,
-            ClientPacket::RandomTaskCallBack(C2sRandomTaskCallBack::new(42, 7))
-        );
     }
 }
