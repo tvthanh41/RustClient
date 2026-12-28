@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 133 | 0 | 30 |
+| 163 | 134 | 0 | 29 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@
 | [TASK-15-37-02](Task-15-37-02.md) | Replace Synthetic Overlays & Fallback Buttons on `battlefield.rs` (5 Present PAK Layouts) (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-37-03](Task-15-37-03.md) | Replace Synthetic Overlays & Fallback Buttons on `bounty.rs` (4 Present PAK Layouts & 4 Absent Killer/Dice Fallbacks) (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-38-01](Task-15-38-01.md) | Wire EnhanceUiState on_open_ui (13 IDs), Shipped PAK Layouts (0x09/0x0b/0x14) & Lua DoScript Routing (`Origin: R-07`) | [x] Completed | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-02](Task-15-36-02.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
-| [TASK-15-38-02](Task-15-38-02.md) | Typed EnhanceItem2, StuffEpurate & CommonEnhance/EquipEvolution (C2S 0x55/0x07) Packet Submission (`Origin: R-07`) | [ ] Planned | [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-38-01](Task-15-38-01.md) |
+| [TASK-15-38-02](Task-15-38-02.md) | Typed EnhanceItem2, StuffEpurate & CommonEnhance/EquipEvolution (C2S 0x55/0x07) Packet Submission (`Origin: R-07`) | [x] Completed | [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-38-01](Task-15-38-01.md) |
 | [TASK-15-38-03](Task-15-38-03.md) | Consume EnhanceCatalog, EquipFeedCatalog, ItemRuleTables & EquipRecycleTable Tooltips in EnhanceUiState (`Origin: R-07`) | [ ] Planned | [TASK-14-13-01](../FEAT-14/Task-14-13-01.md), [TASK-14-13-02](../FEAT-14/Task-14-13-02.md), [TASK-15-38-02](Task-15-38-02.md) |
 | [TASK-15-38-04](Task-15-38-04.md) | Wire WeaponEffectActive Legacy OperationRequest(0x37/0x39/0x3a) Toggle in BattlefieldUiState (STOP on U-1) (`Origin: R-07`) | [x] Completed | — |
 | [TASK-15-39-01](Task-15-39-01.md) | Wire Crafting/Gather Reachability (`OpenUiSync 0x0c/0x0f/0x10`, `OPEN_TARGET_TABLE`, F5 `LiveSkillRecipeOpen`) & Prune Dead `LifeSkillIcon` (`Origin: R-08A`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-13-20-01](../FEAT-13/Task-13-20-01.md), [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-38-03](Task-15-38-03.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |

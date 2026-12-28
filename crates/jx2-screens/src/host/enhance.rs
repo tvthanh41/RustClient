@@ -10,7 +10,7 @@ use jx2_item::{
 };
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCleanEnhance2Room, C2sItemBeset, C2sItemEnhance2, C2sLingShiCompose,
-    C2sNotify, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate, S2cOpenUiSync,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate, S2cOpenUiSync,
 };
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -111,6 +111,27 @@ const ENHANCE_MODES: [EnhanceActionMode; 7] = [
     EnhanceActionMode::Neg4,
 ];
 
+const ENHANCE_ITEM2_TYPES: [u8; 9] = [1, 0, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce];
+const COMMON_ENHANCE_TYPES: [u32; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0x64, 0x65];
+
+// See docs/evidence/enhance-bagua-gem-equipfeed-parity.md for the server's type ranges.
+fn is_valid_enhance_item2_type(enhance_type: u8) -> bool {
+    enhance_type <= 0x7f || (0xc8..=0xce).contains(&enhance_type)
+}
+
+fn is_valid_common_enhance_type(enhance_type: u32) -> bool {
+    matches!(enhance_type, 0..=0x0d | 0x64..=0x65)
+}
+
+// The server sign-extends these wire bytes. See docs/evidence/enhance-bagua-gem-equipfeed-parity.md.
+fn encode_stuff_epurate([param1, param2, param3]: [i8; 3]) -> C2sStuffEpurate {
+    C2sStuffEpurate {
+        param1: param1 as u8,
+        param2: param2 as u8,
+        param3: param3 as u8,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActiveEnhanceScreen {
     EnhanceItem,
@@ -135,6 +156,10 @@ pub(crate) struct EnhanceUiState {
     active_screen: Option<ActiveEnhanceScreen>,
     selected_item_id: Option<u32>,
     enhance_mode_idx: usize,
+    enhance_item2_type: u8,
+    stuff_epurate_params: [i8; 3],
+    common_enhance_type: u32,
+    common_enhance_param: u32,
     beset_socket: u8,
     beset_stone_id: u32,
     secondary_item_ids: [u32; 2],
@@ -149,6 +174,10 @@ impl Default for EnhanceUiState {
             active_screen: None,
             selected_item_id: None,
             enhance_mode_idx: 0,
+            enhance_item2_type: 1,
+            stuff_epurate_params: [1, 0, 0],
+            common_enhance_type: 0,
+            common_enhance_param: 0,
             beset_socket: 1,
             beset_stone_id: 0,
             secondary_item_ids: [0; 2],
@@ -416,9 +445,7 @@ impl EnhanceUiState {
             .active_screen
             .unwrap_or(ActiveEnhanceScreen::EnhanceItem)
         {
-            ActiveEnhanceScreen::EnhanceItem
-            | ActiveEnhanceScreen::CommonEnhance
-            | ActiveEnhanceScreen::EquipEvolution => {
+            ActiveEnhanceScreen::EnhanceItem => {
                 let Some(dw_id) = item_id else {
                     self.status_banner = Some("Select an item to enhance".to_owned());
                     return true;
@@ -433,9 +460,40 @@ impl EnhanceUiState {
                 ));
                 true
             }
+            ActiveEnhanceScreen::CommonEnhance | ActiveEnhanceScreen::EquipEvolution => {
+                let enhance_type = self.common_enhance_type;
+                if !is_valid_common_enhance_type(enhance_type) {
+                    self.status_banner =
+                        Some(format!("Invalid CommonEnhance type: 0x{enhance_type:02x}"));
+                    return true;
+                }
+                let param = if self.common_enhance_param != 0 {
+                    self.common_enhance_param
+                } else {
+                    item_id.unwrap_or(0)
+                };
+                session.send_notify_envelope(C2sNotifyEnvelope::Big(C2sNotifyBig::common_enhance(
+                    enhance_type,
+                    param,
+                )));
+                self.status_banner = Some(format!(
+                    "Sent C2S 0x55/0x07 CommonEnhance type=0x{enhance_type:02x} param={param}"
+                ));
+                true
+            }
             ActiveEnhanceScreen::EnhanceItem2 | ActiveEnhanceScreen::LuckyEnhance => {
-                session.send_item_enhance2(C2sItemEnhance2 { param: 1 });
-                self.status_banner = Some("Sent C2S 0x30 EnhanceItem2".to_owned());
+                let enhance_type = self.enhance_item2_type;
+                if !is_valid_enhance_item2_type(enhance_type) {
+                    self.status_banner =
+                        Some(format!("Invalid EnhanceItem2 type: 0x{enhance_type:02x}"));
+                    return true;
+                }
+                session.send_item_enhance2(C2sItemEnhance2 {
+                    param: enhance_type,
+                });
+                self.status_banner = Some(format!(
+                    "Sent C2S 0x30 EnhanceItem2 type=0x{enhance_type:02x}"
+                ));
                 true
             }
             ActiveEnhanceScreen::BesetItem => {
@@ -496,12 +554,9 @@ impl EnhanceUiState {
                 true
             }
             ActiveEnhanceScreen::EpurateStuff => {
-                session.send_stuff_epurate(C2sStuffEpurate {
-                    param1: 1,
-                    param2: 0,
-                    param3: 0,
-                });
-                self.status_banner = Some("Sent C2S 0x33 StuffEpurate".to_owned());
+                let [p1, p2, p3] = self.stuff_epurate_params;
+                session.send_stuff_epurate(encode_stuff_epurate(self.stuff_epurate_params));
+                self.status_banner = Some(format!("Sent C2S 0x33 StuffEpurate ({p1}, {p2}, {p3})"));
                 true
             }
             ActiveEnhanceScreen::ComposeLingShi => {
@@ -1490,7 +1545,32 @@ impl ParityScreenModule for EnhanceUiState {
             SCRIPT_ENH_CONFIRM => self.submit_primary_action(ctx.session),
             SCRIPT_ENH_CANCEL => self.submit_cancel_action(ctx.session, ctx.shell),
             SCRIPT_ENH_MODE_NEXT => {
-                self.enhance_mode_idx = (self.enhance_mode_idx + 1) % ENHANCE_MODES.len();
+                match self.active_screen {
+                    Some(ActiveEnhanceScreen::EnhanceItem2 | ActiveEnhanceScreen::LuckyEnhance) => {
+                        let next = ENHANCE_ITEM2_TYPES
+                            .iter()
+                            .position(|&value| value == self.enhance_item2_type)
+                            .map_or(0, |index| (index + 1) % ENHANCE_ITEM2_TYPES.len());
+                        self.enhance_item2_type = ENHANCE_ITEM2_TYPES[next];
+                    }
+                    Some(ActiveEnhanceScreen::EpurateStuff) => {
+                        self.stuff_epurate_params[0] = match self.stuff_epurate_params[0] {
+                            1 => 2,
+                            2 => 3,
+                            _ => 1,
+                        };
+                    }
+                    Some(
+                        ActiveEnhanceScreen::CommonEnhance | ActiveEnhanceScreen::EquipEvolution,
+                    ) => {
+                        let next = COMMON_ENHANCE_TYPES
+                            .iter()
+                            .position(|&value| value == self.common_enhance_type)
+                            .map_or(0, |index| (index + 1) % COMMON_ENHANCE_TYPES.len());
+                        self.common_enhance_type = COMMON_ENHANCE_TYPES[next];
+                    }
+                    _ => self.enhance_mode_idx = (self.enhance_mode_idx + 1) % ENHANCE_MODES.len(),
+                }
                 true
             }
             SCRIPT_ENH_ITEM_NEXT => {
@@ -1498,11 +1578,25 @@ impl ParityScreenModule for EnhanceUiState {
                 true
             }
             SCRIPT_ENH_STONE_NEXT => {
-                self.cycle_secondary_material(ctx.session);
+                if self.active_screen == Some(ActiveEnhanceScreen::EpurateStuff) {
+                    self.stuff_epurate_params[2] = (self.stuff_epurate_params[2] + 1) % 4;
+                } else {
+                    self.cycle_secondary_material(ctx.session);
+                }
                 true
             }
             SCRIPT_ENH_SOCKET_NEXT => {
-                self.beset_socket = (self.beset_socket % 4) + 1;
+                match self.active_screen {
+                    Some(ActiveEnhanceScreen::EpurateStuff) => {
+                        self.stuff_epurate_params[1] = (self.stuff_epurate_params[1] + 1) % 4;
+                    }
+                    Some(
+                        ActiveEnhanceScreen::CommonEnhance | ActiveEnhanceScreen::EquipEvolution,
+                    ) => {
+                        self.common_enhance_param = (self.common_enhance_param + 1) % 4;
+                    }
+                    _ => self.beset_socket = (self.beset_socket % 4) + 1,
+                }
                 true
             }
             _ => false,
@@ -1569,6 +1663,10 @@ impl ParityScreenModule for EnhanceUiState {
         self.active_screen = None;
         self.selected_item_id = None;
         self.enhance_mode_idx = 0;
+        self.enhance_item2_type = 1;
+        self.stuff_epurate_params = [1, 0, 0];
+        self.common_enhance_type = 0;
+        self.common_enhance_param = 0;
         self.beset_socket = 1;
         self.beset_stone_id = 0;
         self.secondary_item_ids = [0; 2];
@@ -1730,7 +1828,10 @@ mod tests {
             sent[1],
             ClientPacket::Notify(C2sNotifyEnvelope::Standard(C2sNotify::new(0x2b, 777)))
         );
-        assert!(matches!(sent[2], ClientPacket::ItemEnhance2(_)));
+        assert_eq!(
+            sent[2],
+            ClientPacket::ItemEnhance2(C2sItemEnhance2 { param: 1 })
+        );
         assert_eq!(
             sent[3],
             ClientPacket::CleanEnhance2Room(C2sCleanEnhance2Room {
@@ -1748,6 +1849,166 @@ mod tests {
             detail: 0,
             particular: 1,
         };
+    }
+
+    fn default_enhance_shell(state: &EnhanceUiState) -> DawnUiShell {
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        )
+    }
+
+    #[test]
+    fn enhance_item2_validates_selected_type() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut shell = default_enhance_shell(&state);
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        let confirm = UiAction::RunScript(SCRIPT_ENH_CONFIRM.into());
+        let next_mode = UiAction::RunScript(SCRIPT_ENH_MODE_NEXT.into());
+
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance2", &mut ctx));
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        assert!(state.handle_ui_action(&next_mode, &mut ctx));
+        assert!(state.handle_ui_action(&next_mode, &mut ctx));
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        state.enhance_item2_type = 0xce;
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        let mut sent = ctx.session.drain_outbound_packets();
+
+        for invalid in [0xc7, 0xcf] {
+            state.enhance_item2_type = invalid;
+            assert!(state.handle_ui_action(&confirm, &mut ctx));
+            assert!(ctx.session.drain_outbound_packets().is_empty());
+            assert!(state
+                .status_banner
+                .as_deref()
+                .is_some_and(|status| status.contains("Invalid EnhanceItem2 type")));
+        }
+
+        state.active_screen = Some(ActiveEnhanceScreen::LuckyEnhance);
+        state.enhance_item2_type = 0xc9;
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        sent.extend(ctx.session.drain_outbound_packets());
+        assert_eq!(
+            sent,
+            [1, 0xc8, 0xce, 0xc9]
+                .map(|param| ClientPacket::ItemEnhance2(C2sItemEnhance2 { param }))
+        );
+    }
+
+    #[test]
+    fn stuff_epurate_encodes_i8_params_to_wire_u8() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut shell = default_enhance_shell(&state);
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        let confirm = UiAction::RunScript(SCRIPT_ENH_CONFIRM.into());
+
+        assert!(state.handle_open_target(OpenTarget::Enhance, "stuffepurate", &mut ctx));
+        for script in [
+            SCRIPT_ENH_MODE_NEXT,
+            SCRIPT_ENH_SOCKET_NEXT,
+            SCRIPT_ENH_STONE_NEXT,
+        ] {
+            assert!(state.handle_ui_action(&UiAction::RunScript(script.into()), &mut ctx));
+        }
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        state.stuff_epurate_params = [-1, -2, 3];
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+
+        assert_eq!(
+            ctx.session.drain_outbound_packets(),
+            [
+                ClientPacket::StuffEpurate(C2sStuffEpurate {
+                    param1: 2,
+                    param2: 1,
+                    param3: 1,
+                }),
+                ClientPacket::StuffEpurate(C2sStuffEpurate {
+                    param1: 0xff,
+                    param2: 0xfe,
+                    param3: 3,
+                }),
+            ]
+        );
+    }
+
+    #[test]
+    fn common_enhance_and_equip_evolution_emit_c2s_0x55_0x07() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut shell = default_enhance_shell(&state);
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        let confirm = UiAction::RunScript(SCRIPT_ENH_CONFIRM.into());
+
+        assert!(state.handle_open_target(OpenTarget::Enhance, "commonenhanceitem", &mut ctx));
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        state.common_enhance_type = 0x0d;
+        state.common_enhance_param = 42;
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        assert!(state.handle_open_target(OpenTarget::Enhance, "equipevolution", &mut ctx));
+        state.common_enhance_type = 0x65;
+        state.common_enhance_param = 777;
+        assert!(state.handle_ui_action(&confirm, &mut ctx));
+        let sent = ctx.session.drain_outbound_packets();
+
+        for invalid in [0x0e, 0x66] {
+            state.common_enhance_type = invalid;
+            assert!(state.handle_ui_action(&confirm, &mut ctx));
+            assert!(ctx.session.drain_outbound_packets().is_empty());
+            assert!(state
+                .status_banner
+                .as_deref()
+                .is_some_and(|status| status.contains("Invalid CommonEnhance type")));
+        }
+
+        let expected = [(0, 777), (0x0d, 42), (0x65, 777)];
+        assert_eq!(sent.len(), expected.len());
+        for (packet, (param1, param2)) in sent.iter().zip(expected) {
+            let ClientPacket::Notify(C2sNotifyEnvelope::Big(packet)) = packet else {
+                panic!("Expected a big notify packet, got {packet:?}");
+            };
+            assert_eq!(packet.sub_opcode, C2sNotifyBig::SUB_COMMON_ENHANCE);
+            assert_eq!((packet.param1, packet.param2), (param1, param2));
+            assert_eq!(*packet, C2sNotifyBig::common_enhance(param1, param2));
+        }
     }
 
     #[test]
