@@ -2205,6 +2205,45 @@ impl GameSession {
         Ok(pkt)
     }
 
+    /// Sets optional self Yinpiao and special-currency trade balance caps (`U-1`;
+    /// `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4).
+    pub fn trade_set_extra_currency_balances(
+        &mut self,
+        high_yinpiao: Option<i32>,
+        low_yinpiao: Option<i32>,
+        special_currency: Option<i32>,
+    ) {
+        self.trade
+            .set_extra_currency_balances(high_yinpiao, low_yinpiao, special_currency);
+    }
+
+    /// Updates offered high Yinpiao and queues `C2S 0x26` sub `0x18` (`cli 0x00552b40`).
+    pub fn trade_set_high_yinpiao(&mut self, amount: i32) -> Result<C2sNotify, TradeError> {
+        let validated = self.trade.set_self_high_yinpiao(amount)?;
+        let pkt = C2sNotify::new(0x18, validated as u32);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
+    /// Updates offered low Yinpiao and queues `C2S 0x26` sub `0x19` (`cli 0x00552bc0`).
+    pub fn trade_set_low_yinpiao(&mut self, amount: i32) -> Result<C2sNotify, TradeError> {
+        let validated = self.trade.set_self_low_yinpiao(amount)?;
+        let pkt = C2sNotify::new(0x19, validated as u32);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
+    /// Updates offered special trade currency and queues `C2S 0x26` sub `0x2e` (`cli 0x00552c40`).
+    pub fn trade_set_special_currency(&mut self, amount: i32) -> Result<C2sNotify, TradeError> {
+        let validated = self.trade.set_self_special_currency(amount)?;
+        let pkt = C2sNotify::new(0x2e, validated as u32);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
     /// Latches local trade lock and queues `C2S 0x39(1)` (no server self-echo).
     pub fn trade_lock(&mut self) -> Result<C2sTradeStateChange, TradeError> {
         let pkt = self.trade.latch_lock()?;
@@ -6096,6 +6135,8 @@ impl GameSession {
                     partner_name,
                     self.session_clock_ms,
                 );
+                // TODO(FEAT-17-11-01): populate caps once S2C balance sync (U-1) is verified.
+                self.trade.set_extra_currency_balances(None, None, None);
                 true
             }
             ServerPacket::TradeMoneySync(p) => {
@@ -6284,6 +6325,22 @@ impl GameSession {
             // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§4.2, 0x004e928e -> 0x005a6c40).
             ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x44 => {
                 self.energy_recover_ticks = p.value.max(0) as u32;
+                true
+            }
+            // See docs/evidence/trade-stall-screen-contract.md §2.3 for partner offer subcodes.
+            ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x1e => {
+                self.trade
+                    .on_partner_high_yinpiao_changed(p.value, self.session_clock_ms);
+                true
+            }
+            ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x1f => {
+                self.trade
+                    .on_partner_low_yinpiao_changed(p.value, self.session_clock_ms);
+                true
+            }
+            ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x2f => {
+                self.trade
+                    .on_partner_special_currency_changed(p.value, self.session_clock_ms);
                 true
             }
             _ => self.sim.apply_decoded_server_packet(&packet),

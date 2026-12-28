@@ -337,7 +337,7 @@ impl TradeSessionState {
         Ok(C2sTradeStateChange::new(C2sTradeStateChange::STATE_CONFIRM))
     }
 
-    /// Sets optional self balance caps for Yinpiao and special trade currencies (`U-1`).
+    /// Sets optional self balance caps (`U-1`). See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn set_extra_currency_balances(
         &mut self,
         high_yinpiao: Option<i32>,
@@ -366,6 +366,7 @@ impl TradeSessionState {
         Ok(amount)
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn set_self_high_yinpiao(&mut self, amount: i32) -> Result<i32, TradeError> {
         let editable = self.ensure_editable();
         Self::set_extra_offer(
@@ -376,6 +377,7 @@ impl TradeSessionState {
         )
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn set_self_low_yinpiao(&mut self, amount: i32) -> Result<i32, TradeError> {
         let editable = self.ensure_editable();
         Self::set_extra_offer(
@@ -386,6 +388,7 @@ impl TradeSessionState {
         )
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn set_self_special_currency(&mut self, amount: i32) -> Result<i32, TradeError> {
         let editable = self.ensure_editable();
         Self::set_extra_offer(
@@ -499,6 +502,7 @@ impl TradeSessionState {
         }
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn on_partner_high_yinpiao_changed(&mut self, amount: i32, now_ms: u64) {
         if matches!(self.stage, TradeStage::Active { .. }) {
             self.partner_high_yinpiao = amount.max(0);
@@ -506,6 +510,7 @@ impl TradeSessionState {
         }
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn on_partner_low_yinpiao_changed(&mut self, amount: i32, now_ms: u64) {
         if matches!(self.stage, TradeStage::Active { .. }) {
             self.partner_low_yinpiao = amount.max(0);
@@ -513,6 +518,7 @@ impl TradeSessionState {
         }
     }
 
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 4 (`YinPiaoTrade`, `z_unpacked.exe 0x008634d8..0x00896280`).
     pub fn on_partner_special_currency_changed(&mut self, amount: i32, now_ms: u64) {
         if matches!(self.stage, TradeStage::Active { .. }) {
             self.partner_special_currency = amount.max(0);

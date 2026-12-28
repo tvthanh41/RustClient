@@ -1050,3 +1050,92 @@ fn trade_yinpiao_and_special_currency_state_gates_locks_and_resets_cooldown() {
     assert_eq!(view_closed.partner_low_yinpiao, 0);
     assert_eq!(view_closed.partner_special_currency, 0);
 }
+
+#[test]
+fn trade_session_extra_currency_c2s_0x26_and_s2c_0x32_roundtrip() {
+    let mut session = new_configured_session();
+    bind_local_player(
+        &mut session,
+        1001,
+        "HeroA",
+        50_000,
+        0,
+        AntiAddictionState::default(),
+    );
+    spawn_aoi_player(&mut session, 2002, "PartnerB");
+    let _ = session.drain_outbound_packets();
+
+    let trade_start = ServerPacket::TradeStartSync(S2cTradeStartSync::new(50, 2002));
+    feed_s2c(&mut session, &trade_start);
+    let view = session.trade_view();
+    assert_eq!(view.self_high_yinpiao_balance, None);
+    assert_eq!(view.self_low_yinpiao_balance, None);
+    assert_eq!(view.self_special_currency_balance, None);
+    assert_eq!(
+        session.trade_set_high_yinpiao(1),
+        Err(TradeError::InvalidSilverAmount)
+    );
+
+    session.trade_set_extra_currency_balances(Some(10), Some(20), Some(5));
+    let _ = session.drain_outbound_packets();
+    session
+        .trade_set_high_yinpiao(4)
+        .expect("offer high Yinpiao");
+    session
+        .trade_set_low_yinpiao(12)
+        .expect("offer low Yinpiao");
+    session
+        .trade_set_special_currency(3)
+        .expect("offer special currency");
+    let notify_packets: Vec<_> = session
+        .drain_outbound_packets()
+        .into_iter()
+        .filter(|packet| matches!(packet, ClientPacket::Notify(_)))
+        .collect();
+    assert_eq!(
+        notify_packets,
+        vec![
+            ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(
+                jx2_protocol::C2sNotify::new(0x18, 4)
+            )),
+            ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(
+                jx2_protocol::C2sNotify::new(0x19, 12)
+            )),
+            ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(
+                jx2_protocol::C2sNotify::new(0x2e, 3)
+            )),
+        ]
+    );
+    assert_eq!(
+        session.trade_set_high_yinpiao(11),
+        Err(TradeError::InvalidSilverAmount)
+    );
+    assert!(!session
+        .drain_outbound_packets()
+        .into_iter()
+        .any(|packet| matches!(packet, ClientPacket::Notify(_))));
+
+    for (attr_id, value) in [(0x1e, 2), (0x1f, 7), (0x2f, 1)] {
+        feed_s2c(
+            &mut session,
+            &ServerPacket::PlayerAttrSync(jx2_protocol::player::S2cPlayerAttrSync {
+                attr_id,
+                value,
+            }),
+        );
+    }
+    let view = session.trade_view();
+    assert_eq!(view.partner_high_yinpiao, 2);
+    assert_eq!(view.partner_low_yinpiao, 7);
+    assert_eq!(view.partner_special_currency, 1);
+    assert_eq!(
+        view.confirm_cooldown_remaining_ms,
+        TRADE_CONFIRM_COOLDOWN_MS
+    );
+
+    feed_s2c(&mut session, &trade_start);
+    let view = session.trade_view();
+    assert_eq!(view.self_high_yinpiao_balance, None);
+    assert_eq!(view.self_low_yinpiao_balance, None);
+    assert_eq!(view.self_special_currency_balance, None);
+}
