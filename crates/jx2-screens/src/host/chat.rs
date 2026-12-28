@@ -4,7 +4,6 @@ use std::sync::Arc;
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
-use jx2_app::NewsMarqueeView;
 use jx2_social::{
     parse_chat_rich_spans, ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView,
     ChatRichSpan, ChatSendError, ChatTabFilter, DeliveredChatMessage, GM_CHANNEL_ID,
@@ -52,7 +51,6 @@ pub(crate) const CHAT_FACE_EMOTES: [&str; 12] = [
 pub(crate) const CHAT_ACTION_MOTIONS: [&str; 6] =
     ["/bow", "/wave", "/sit", "/dance", "/cheer", "/salute"];
 
-pub const NEWS_MARQUEE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 6);
 pub const ITEM_LINK_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 7);
 
 const LEGACY_TAB_BUTTON_SPR_HASH: u32 = 0xbd14_e7de;
@@ -65,11 +63,6 @@ const FILTER_TAB_Y_ABOVE: i32 = 20;
 const FILTER_TAB_HEIGHT: i32 = 18;
 const FILTER_TAB_GAP: i32 = 3;
 const ITEM_LINK_COLOR: [u8; 3] = [255, 215, 64];
-const NEWS_MARQUEE_WIDTH: i32 = 400;
-const NEWS_MARQUEE_HEIGHT: i32 = 16;
-const NEWS_MARQUEE_TOP: i32 = 38;
-const NEWS_MARQUEE_COLOR: [u8; 3] = [166, 255, 202];
-const NEWS_MARQUEE_SHADOW: [u8; 3] = [0, 0, 0];
 
 pub(crate) const fn is_chat_panel_hash(hash: u32) -> bool {
     matches!(hash, CHAT_PANEL_HASH | LEGACY_CHAT_PANEL_HASH)
@@ -1573,47 +1566,6 @@ pub(crate) fn hit_chat_message_interaction(
         return message_sender(msg).map(|sender| ChatLogHit::Sender(sender.to_owned()));
     }
     None
-}
-
-/// Draws the top-of-screen `KUiNewsMessage` system marquee (`400x16` centered, `Top = 38`).
-pub(crate) fn draw_news_marquee(part: &mut DrawList, viewport: (i32, i32), news: &NewsMarqueeView) {
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let width = NEWS_MARQUEE_WIDTH.min(viewport_rect.width);
-    let left = ((viewport_rect.width - width) / 2).max(0);
-    let rect = RectI::new(left, NEWS_MARQUEE_TOP, width, NEWS_MARQUEE_HEIGHT);
-    let scissor = rect.intersect(&viewport_rect);
-    if scissor.is_empty() {
-        return;
-    }
-    append_solid_box(
-        part,
-        NEWS_MARQUEE_DRAW_TAG,
-        rect,
-        [0, 0, 0, 128],
-        [64, 96, 76, 180],
-        scissor,
-    );
-    let text_rect = if news.text.chars().count() > 50 {
-        let shift = (news.scroll_char_offset as i32).saturating_mul(4);
-        RectI::new(rect.x + 4 - shift, rect.y, rect.width + shift, rect.height)
-    } else {
-        rect
-    };
-    let h_align = if news.text.chars().count() > 50 { 0 } else { 1 };
-    part.items.push(DrawItem::Text(UiTextCmd {
-        widget: NEWS_MARQUEE_DRAW_TAG,
-        text: Arc::from(news.text.as_str()),
-        font: 14,
-        color: NEWS_MARQUEE_COLOR,
-        border: Some(NEWS_MARQUEE_SHADOW),
-        rect: text_rect,
-        h_align,
-        v_align: 1,
-        multiline: false,
-        row_space: 0,
-        scissor,
-    }));
-    part.stats.texts += 1;
 }
 
 /// Draws the clicked `<item=g,d,p>` template preview tooltip anchored near `anchor`.

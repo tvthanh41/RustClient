@@ -213,3 +213,9 @@ Exact `z_unpacked.exe` disassembly checks (`objdump -d -M intel`, SHA-256 `83ba1
    - `0x0040b314..0x0040b31e` sets NPC flag `0x20000` alongside `[local+0xbb4] = target_dwID` and `[local+0xbb8] = target_idx` after confirming target `kind == 5` (`NpcKind::Player`).
    - When flag `0x20000` is active (`0x0058fdc1`), `0x0058fe06..0x0058fe28` checks Euclidean MPS distance `dist > 0x46` (**`70` MPS**) for non-kind-6 targets (players have `kind == 5`) before computing the step via `0x00510820` and issuing `SendCommand` (`0x0049ebd0`).
    - `0x0058fd23`/`0x0058fd3a`: clears/stops when the target entity is missing or its `dwID` no longer matches `[local+0xbb4]`.
+
+## Addendum (2026-12-28) — TASK-15-30-01
+
+`DawnUiShell::draw_list_with_overlays` builds each screen's draw list from its own `UiTree` and then merges the parts. `UiTextCmd::widget` carries the tree-local `WidgetId` after the merge. The first `cargo test -p jx2-screens --test chat_commands_links_news_tests` run matched the chat tab text `Tổng hợp` when it looked up the news root by `WidgetId` alone.
+
+Use `build_draw_list_at` on the mounted news screen's tree to verify the root's emitted text and its absence while hidden. Check the assembled host frame for the expected text command and the absence of the retired synthetic widget ID. A combined-list lookup by text could match a duplicate from another screen, and a lookup by rectangle would mask changes in the geometry being tested. The per-tree renderer preserves the widget ownership information needed by these assertions.
