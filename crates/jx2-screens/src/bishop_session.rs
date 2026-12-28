@@ -8,12 +8,13 @@ use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::{CipherMode, FramerMode, IdentifyMode};
 use jx2_protocol::bishop::{
-    BishopCreateRoleRequest, BishopCreateRoleResult, BishopDeleteRoleRequest,
-    BishopDeleteRoleResult, BishopEnterGameInfo, BishopEnterGameRequest, BishopLoginRequest,
-    BishopRoleEntry, BishopRoleList, BishopVerifyResult, BISHOP_LOGIN_ERR_ACCOUNT,
-    BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
+    encode_dynamic_password_resend, encode_dynamic_password_submit, BishopCreateRoleRequest,
+    BishopCreateRoleResult, BishopDeleteRoleRequest, BishopDeleteRoleResult,
+    BishopDynamicPasswordChallenge, BishopEnterGameInfo, BishopEnterGameRequest,
+    BishopLoginRequest, BishopRoleEntry, BishopRoleList, BishopVerifyResult,
+    BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
-    BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN,
+    BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_S2C_DYNAMIC_PASSWORD,
 };
 use jx2_protocol::ProtocolError;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -173,6 +174,10 @@ impl RealmCatalog {
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum BishopEvent {
+    DynamicPasswordChallenge {
+        attempt_id: u64,
+        challenge: BishopDynamicPasswordChallenge,
+    },
     AuthVerified {
         attempt_id: u64,
         result: BishopVerifyResult,
@@ -229,6 +234,11 @@ enum BishopRequestError {
     Transport(String),
 }
 
+enum AuthOutcome {
+    Verified(BishopLink, Box<BishopVerifyResult>),
+    DynamicPassword(BishopLink, BishopDynamicPasswordChallenge),
+}
+
 struct AuthFailure {
     message: String,
     result_code: Option<u32>,
@@ -255,6 +265,7 @@ pub struct BishopSession {
     tx: Sender<BishopEvent>,
     rx: Receiver<BishopEvent>,
     active_attempt: u64,
+    pending_dynamic_password_series: Option<String>,
     active_task: Option<JoinHandle<()>>,
     active_link: Option<Arc<Mutex<LinkSlot>>>,
     security_mode: SessionSecurityMode,
@@ -273,6 +284,7 @@ impl BishopSession {
             tx,
             rx,
             active_attempt: 0,
+            pending_dynamic_password_series: None,
             active_task: None,
             active_link: None,
             security_mode: SessionSecurityMode::default(),
@@ -316,78 +328,40 @@ impl BishopSession {
         let security_mode = self.security_mode;
 
         let task = self.runtime.spawn(async move {
-            match authenticate(addr, req, security_mode).await {
-                Ok((mut link, result)) => {
-                    let still_pending = {
-                        let guard = lock_slot(&link_slot);
-                        matches!(*guard, LinkSlot::Pending)
-                    };
-                    if !still_pending {
-                        return;
-                    }
-                    let _ = tx.send(BishopEvent::AuthVerified { attempt_id, result });
-
-                    match read_role_list(&mut link.reader).await {
-                        Ok(list) => {
-                            let stored = {
-                                let mut guard = lock_slot(&link_slot);
-                                if matches!(*guard, LinkSlot::Pending) {
-                                    *guard = LinkSlot::Active(link);
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if stored {
-                                let _ = tx.send(BishopEvent::RoleList {
-                                    attempt_id,
-                                    roles: list.roles,
-                                });
-                            }
-                        }
-                        Err(message) => {
-                            let should_notify = {
-                                let mut guard = lock_slot(&link_slot);
-                                if matches!(*guard, LinkSlot::Closed) {
-                                    false
-                                } else {
-                                    *guard = LinkSlot::Closed;
-                                    true
-                                }
-                            };
-                            if should_notify {
-                                let _ = tx.send(BishopEvent::AuthFailed {
-                                    attempt_id,
-                                    message,
-                                    result_code: None,
-                                });
-                            }
-                        }
-                    }
-                }
-                Err(failure) => {
-                    let should_notify = {
-                        let mut guard = lock_slot(&link_slot);
-                        if matches!(*guard, LinkSlot::Closed) {
-                            false
-                        } else {
-                            *guard = LinkSlot::Closed;
-                            true
-                        }
-                    };
-                    if should_notify {
-                        let _ = tx.send(BishopEvent::AuthFailed {
-                            attempt_id,
-                            message: failure.message,
-                            result_code: failure.result_code,
-                        });
-                    }
-                }
-            }
+            let outcome = authenticate(addr, req, security_mode).await;
+            finish_auth(link_slot, outcome, attempt_id, tx).await;
         });
 
         self.active_task = Some(task);
         attempt_id
+    }
+
+    pub fn submit_dynamic_password(&mut self, mut code: String) -> bool {
+        let payload = self
+            .pending_dynamic_password_series
+            .as_deref()
+            .map(|series| encode_dynamic_password_submit(series, &code));
+        code.clear();
+        payload.is_some_and(|payload| self.request_dynamic_password(payload))
+    }
+
+    pub fn resend_dynamic_password(&mut self) -> bool {
+        self.request_dynamic_password(encode_dynamic_password_resend())
+    }
+
+    fn request_dynamic_password<const N: usize>(&mut self, payload: [u8; N]) -> bool {
+        if self.pending_dynamic_password_series.is_none() {
+            return false;
+        }
+        let Ok((slot, link)) = self.take_active_link() else {
+            return false;
+        };
+        self.pending_dynamic_password_series = None;
+        let (attempt_id, tx) = (self.active_attempt, self.tx.clone());
+        self.active_task = Some(self.runtime.spawn(async move {
+            send_and_finish_2fa(slot, link, &payload, attempt_id, tx).await;
+        }));
+        true
     }
 
     fn take_active_link(&self) -> Result<(Arc<Mutex<LinkSlot>>, BishopLink), ProtocolError> {
@@ -567,6 +541,7 @@ impl BishopSession {
         while let Ok(event) = self.rx.try_recv() {
             let attempt_id = match &event {
                 BishopEvent::AuthVerified { attempt_id, .. }
+                | BishopEvent::DynamicPasswordChallenge { attempt_id, .. }
                 | BishopEvent::AuthFailed { attempt_id, .. }
                 | BishopEvent::RoleList { attempt_id, .. }
                 | BishopEvent::RoleCreated { attempt_id, .. }
@@ -577,6 +552,15 @@ impl BishopSession {
                 | BishopEvent::EnterGameFailed { attempt_id, .. } => *attempt_id,
             };
             if attempt_id == self.active_attempt {
+                match &event {
+                    BishopEvent::DynamicPasswordChallenge { challenge, .. } => {
+                        self.pending_dynamic_password_series = Some(challenge.series.clone())
+                    }
+                    BishopEvent::AuthVerified { .. } | BishopEvent::AuthFailed { .. } => {
+                        self.pending_dynamic_password_series = None
+                    }
+                    _ => {}
+                }
                 events.push(event);
             }
         }
@@ -597,6 +581,7 @@ impl BishopSession {
     }
 
     fn clear_active(&mut self) {
+        self.pending_dynamic_password_series = None;
         if let Some(task) = self.active_task.take() {
             task.abort();
         }
@@ -645,11 +630,7 @@ async fn authenticate(
     addr: ServerEndpoint,
     req: BishopLoginRequest,
     security_mode: SessionSecurityMode,
-) -> Result<(BishopLink, BishopVerifyResult), AuthFailure> {
-    let transport_err = |message: String| AuthFailure {
-        message,
-        result_code: None,
-    };
+) -> Result<AuthOutcome, AuthFailure> {
     let stream = tokio::time::timeout(
         BISHOP_RESPONSE_TIMEOUT,
         TcpStream::connect((addr.host.as_str(), addr.port)),
@@ -679,7 +660,23 @@ async fn authenticate(
         .map_err(|_| transport_err("Bishop authentication timed out".to_string()))?
         .map_err(|err| transport_err(format!("failed to read Bishop verify result: {err}")))?;
 
-    let result = BishopVerifyResult::decode(&frame)
+    decode_auth(BishopLink { reader, writer }, &frame)
+}
+
+fn transport_err(message: String) -> AuthFailure {
+    AuthFailure {
+        message,
+        result_code: None,
+    }
+}
+
+fn decode_auth(link: BishopLink, frame: &[u8]) -> Result<AuthOutcome, AuthFailure> {
+    if frame.first().copied() == Some(BISHOP_S2C_DYNAMIC_PASSWORD) {
+        let challenge = BishopDynamicPasswordChallenge::decode(frame)
+            .map_err(|err| transport_err(format!("invalid Bishop challenge: {err}")))?;
+        return Ok(AuthOutcome::DynamicPassword(link, challenge));
+    }
+    let result = BishopVerifyResult::decode(frame)
         .map_err(|err| transport_err(format!("invalid Bishop verify result: {err}")))?;
     if !result.is_success() {
         return Err(AuthFailure {
@@ -688,7 +685,86 @@ async fn authenticate(
         });
     }
 
-    Ok((BishopLink { reader, writer }, result))
+    Ok(AuthOutcome::Verified(link, Box::new(result)))
+}
+
+async fn send_and_finish_2fa(
+    slot: Arc<Mutex<LinkSlot>>,
+    mut link: BishopLink,
+    payload: &[u8],
+    attempt_id: u64,
+    tx: Sender<BishopEvent>,
+) {
+    let response = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, async {
+        link.writer
+            .write_packet(BytesMut::from(payload))
+            .await
+            .map_err(|err| transport_err(format!("Bishop challenge send failed: {err}")))?;
+        link.reader
+            .read_packet()
+            .await
+            .map_err(|err| transport_err(format!("Bishop challenge read failed: {err}")))
+    })
+    .await;
+    let outcome = match response {
+        Ok(Ok(frame)) => decode_auth(link, &frame),
+        Ok(Err(err)) => Err(err),
+        Err(_) => Err(transport_err("Bishop challenge timed out".into())),
+    };
+    finish_auth(slot, outcome, attempt_id, tx).await;
+}
+
+async fn finish_auth(
+    slot: Arc<Mutex<LinkSlot>>,
+    outcome: Result<AuthOutcome, AuthFailure>,
+    attempt_id: u64,
+    tx: Sender<BishopEvent>,
+) {
+    {
+        let mut guard = lock_slot(&slot);
+        match *guard {
+            LinkSlot::Pending => *guard = LinkSlot::InFlight,
+            LinkSlot::InFlight => {}
+            _ => return,
+        }
+    }
+    let failure = match outcome {
+        Ok(AuthOutcome::DynamicPassword(link, challenge)) => {
+            if restore_active_link(&slot, link) {
+                let _ = tx.send(BishopEvent::DynamicPasswordChallenge {
+                    attempt_id,
+                    challenge,
+                });
+            }
+            return;
+        }
+        Ok(AuthOutcome::Verified(mut link, result)) => {
+            let _ = tx.send(BishopEvent::AuthVerified {
+                attempt_id,
+                result: *result,
+            });
+            match read_role_list(&mut link.reader).await {
+                Ok(list) => {
+                    if restore_active_link(&slot, link) {
+                        let _ = tx.send(BishopEvent::RoleList {
+                            attempt_id,
+                            roles: list.roles,
+                        });
+                    }
+                    return;
+                }
+                Err(message) => transport_err(message),
+            }
+        }
+        Err(failure) => failure,
+    };
+    if close_link_slot(&slot) {
+        let _ = tx.send(BishopEvent::AuthFailed {
+            attempt_id,
+            message: failure.message,
+            result_code: failure.result_code,
+        });
+    }
 }
 
 async fn read_role_list(
