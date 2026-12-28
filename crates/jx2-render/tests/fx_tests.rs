@@ -404,3 +404,43 @@ fn test_3e_color_bias_and_bright_additive_flags() {
     assert_eq!(parsed.emitters[1].color_bias, 64);
     assert!(!parsed.emitters[1].is_bright_additive());
 }
+
+#[test]
+fn weather_table_parses_kweather_rain_and_snow_classes() {
+    use jx2_render::{WeatherKind, WeatherTable};
+
+    let ini = concat!(
+        "[Weather000]\r\n",
+        "ParticleNum=0\r\n",
+        "[Weather001]\r\n",
+        "LifeTimeMin=500\r\n",
+        "LifeTimeMax=1200\r\n",
+        "ParticleNum=180\r\n",
+        "DownSpeed=420\r\n",
+        "WindSpeed=-95\r\n",
+        "FlareTime=2.5\r\n",
+        "LenRate=1.5\r\n",
+        "[Weather002]\r\n",
+        "LifeTime=3000\r\n",
+        "ParticleNum=90\r\n",
+        "DownSpeed=45\r\n",
+        "WindSpeed=12\r\n",
+    );
+    let table = WeatherTable::parse_ini(ini.as_bytes());
+
+    let clear = table.get(0).expect("Weather000");
+    assert_eq!(clear.kind, WeatherKind::None);
+
+    let rain = table.get(1).expect("Weather001");
+    assert_eq!(rain.kind, WeatherKind::Rain);
+    assert!((rain.life_time_min - 500.0).abs() < 1e-4);
+    assert!((rain.life_time_max - 1200.0).abs() < 1e-4);
+    assert!((rain.flare_time - 2.5).abs() < 1e-4);
+    assert!((rain.len_rate - 1.5).abs() < 1e-4);
+
+    let snow = table.get(2).expect("Weather002");
+    assert_eq!(snow.kind, WeatherKind::Snow);
+    assert!((snow.life_time_min - 3000.0).abs() < 1e-4);
+    assert!((snow.life_time_max - 3000.0).abs() < 1e-4);
+    assert_eq!(snow.particle_num, 90);
+}

@@ -1023,9 +1023,20 @@ impl<T: Clone> AfterimageTrail<T> {
     }
 }
 
+/// Legacy weather class (`z_unpacked.exe`: `KWeatherRain` `0x5e3f84`, `KWeatherSnow` `0x5e4ade`).
+/// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WeatherKind {
+    #[default]
+    None,
+    Rain,
+    Snow,
+}
+
 /// Parsed `[Weather{:03}]` entry from `\settings\weather\weather.ini`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeatherConfig {
+    pub kind: WeatherKind,
     pub weather_id: u8,
     pub life_time_min: f32,
     pub life_time_max: f32,
@@ -1039,6 +1050,7 @@ pub struct WeatherConfig {
 impl Default for WeatherConfig {
     fn default() -> Self {
         Self {
+            kind: WeatherKind::Rain,
             weather_id: 0xff,
             life_time_min: 1000.0,
             life_time_max: 2000.0,
@@ -1062,6 +1074,8 @@ impl WeatherTable {
     pub fn parse_ini(bytes: &[u8]) -> Self {
         let text = decode_gbk_text(bytes);
         let mut entries = std::collections::HashMap::new();
+        let mut rain_only_keys = std::collections::HashSet::<u8>::new();
+        let mut snow_life_keys = std::collections::HashSet::<u8>::new();
         let mut current_id: Option<u8> = None;
 
         for raw_line in text.lines() {
@@ -1110,14 +1124,17 @@ impl WeatherTable {
                 continue;
             };
             if key.eq_ignore_ascii_case("LifeTimeMin") {
+                rain_only_keys.insert(id);
                 if let Ok(v) = val.parse::<f32>() {
                     cfg.life_time_min = v;
                 }
             } else if key.eq_ignore_ascii_case("LifeTimeMax") {
+                rain_only_keys.insert(id);
                 if let Ok(v) = val.parse::<f32>() {
                     cfg.life_time_max = v;
                 }
             } else if key.eq_ignore_ascii_case("LifeTime") {
+                snow_life_keys.insert(id);
                 if let Ok(v) = val.parse::<f32>() {
                     cfg.life_time_min = v;
                     cfg.life_time_max = v;
@@ -1135,14 +1152,26 @@ impl WeatherTable {
                     cfg.wind_speed = v;
                 }
             } else if key.eq_ignore_ascii_case("FlareTime") {
+                rain_only_keys.insert(id);
                 if let Ok(v) = val.parse::<f32>() {
                     cfg.flare_time = v;
                 }
             } else if key.eq_ignore_ascii_case("LenRate") {
+                rain_only_keys.insert(id);
                 if let Ok(v) = val.parse::<f32>() {
                     cfg.len_rate = v;
                 }
             }
+        }
+
+        for (&id, cfg) in &mut entries {
+            cfg.kind = if cfg.particle_num == 0 {
+                WeatherKind::None
+            } else if snow_life_keys.contains(&id) && !rain_only_keys.contains(&id) {
+                WeatherKind::Snow
+            } else {
+                WeatherKind::Rain
+            };
         }
 
         Self { entries }
