@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_social::{MailActionRequest, MailBoxKind, MailStore, MailSummaryView};
+use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_social::{MailActionRequest, MailBoxKind, MailPanelView, MailSummaryView};
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -61,7 +61,6 @@ const MAIL_PANEL_INI: &[u8] = b"\
 
 #[derive(Debug)]
 pub(crate) struct MailUiState {
-    store: MailStore,
     active_box: MailBoxKind,
     selected_index: usize,
     compose_recipient: String,
@@ -75,7 +74,6 @@ pub(crate) struct MailUiState {
 impl Default for MailUiState {
     fn default() -> Self {
         Self {
-            store: MailStore::default(),
             active_box: MailBoxKind::Inbox,
             selected_index: 0,
             compose_recipient: String::new(),
@@ -183,16 +181,6 @@ fn set_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str, numeric: 
 }
 
 impl MailUiState {
-    #[cfg(test)]
-    pub(crate) fn store(&self) -> &MailStore {
-        &self.store
-    }
-
-    #[cfg(test)]
-    pub(crate) fn store_mut(&mut self) -> &mut MailStore {
-        &mut self.store
-    }
-
     pub(crate) fn set_compose_draft(
         &mut self,
         recipient: impl Into<String>,
@@ -230,41 +218,23 @@ impl MailUiState {
         }
     }
 
-    fn local_actor_name(session: &GameSession) -> String {
-        session
-            .sim
-            .world
-            .local_player
-            .and_then(|key| session.sim.world.get(key))
-            .map(|entity| entity.name.clone())
-            .unwrap_or_default()
-    }
-
-    fn active_entries(&self) -> Vec<MailSummaryView> {
-        let view = self.store.view();
+    fn active_entries<'a>(&self, view: &'a MailPanelView) -> &'a [MailSummaryView] {
         match self.active_box {
-            MailBoxKind::Inbox => view.inbox,
-            MailBoxKind::Outbox => view.outbox,
+            MailBoxKind::Inbox => &view.inbox,
+            MailBoxKind::Outbox => &view.outbox,
         }
     }
 
-    fn selected_entry(&self) -> Option<MailSummaryView> {
-        let entries = self.active_entries();
-        if entries.is_empty() {
-            None
-        } else {
-            let idx = self.selected_index.min(entries.len() - 1);
-            entries.into_iter().nth(idx)
-        }
+    fn selected_entry<'a>(&self, view: &'a MailPanelView) -> Option<&'a MailSummaryView> {
+        let entries = self.active_entries(view);
+        (!entries.is_empty()).then(|| &entries[self.selected_index.min(entries.len() - 1)])
     }
 
+    /// Dispatches a `C2S 0x69` mail operation through `GameSession`'s authoritative mail store (§2.2).
     fn dispatch_mail_action(&mut self, req: MailActionRequest, session: &mut GameSession) -> bool {
-        // TODO(FEAT-23-STAGE2): feed live S2C 0xa6 mail events from GameSession into MailStore.
-        let actor_name = Self::local_actor_name(session);
-        match self.store.prepare_action(&req, &actor_name) {
-            Ok(op) => {
-                session.send_mail_operation(op);
-                self.status_banner = self.store.view().last_notice;
+        match session.prepare_mail_action(&req) {
+            Ok(()) => {
+                self.status_banner = session.mail_view().last_notice;
                 true
             }
             Err(err) => {
@@ -393,7 +363,7 @@ impl MailUiState {
         });
     }
 
-    fn sync_widget_labels(&self, screen: &mut OpenScreen) {
+    fn sync_widget_labels(&self, screen: &mut OpenScreen, view: &MailPanelView) {
         for name in ["InBox/Main", "MailList/Main"] {
             if let Some(id) = screen.tree.find(name) {
                 if let Some(w) = screen.tree.widget_mut(id) {
@@ -413,11 +383,11 @@ impl MailUiState {
                 w.flags.remove(WidgetFlags::HIDDEN);
             }
         }
-        let count_text = format!("{} unread", self.store.unread_count());
+        let count_text = format!("{} unread", view.unread_count);
         for name in ["InBox/txtMailCount", "txtMailCount"] {
             set_text_prop(screen, name, &count_text);
         }
-        if let Some(body) = self.store.view().open_body {
+        if let Some(body) = view.open_body.as_ref() {
             for name in ["MailList/txtFrom", "txtFrom"] {
                 set_text_prop(screen, name, &body.sender);
             }
@@ -514,9 +484,9 @@ impl ParityScreenModule for MailUiState {
             return true;
         }
         if !self.list_requested {
-            let last_guid = self
-                .store
-                .view()
+            let last_guid = ctx
+                .session
+                .mail_view()
                 .inbox
                 .last()
                 .map_or(0, |summary| summary.guid);
@@ -532,6 +502,7 @@ impl ParityScreenModule for MailUiState {
             MAIL_PANEL_HASH,
             false,
         ) {
+            let view = ctx.session.mail_view();
             if let Some(screen) = ctx
                 .shell
                 .screens_mut()
@@ -539,7 +510,7 @@ impl ParityScreenModule for MailUiState {
                 .find(|s| s.hash == open_hash)
             {
                 self.bind_mail_widgets(screen, ctx.pak_source);
-                self.sync_widget_labels(screen);
+                self.sync_widget_labels(screen, &view);
             }
         }
         true
@@ -605,7 +576,8 @@ impl ParityScreenModule for MailUiState {
                     .iter_mut()
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
-                    self.sync_widget_labels(screen);
+                    let view = ctx.session.mail_view();
+                    self.sync_widget_labels(screen, &view);
                 }
                 return true;
             }
@@ -616,7 +588,8 @@ impl ParityScreenModule for MailUiState {
                 true
             }
             SCRIPT_MAIL_REFRESH => {
-                let last_guid = self.active_entries().last().map_or(0, |m| m.guid);
+                let view = ctx.session.mail_view();
+                let last_guid = self.active_entries(&view).last().map_or(0, |m| m.guid);
                 let _ = self.dispatch_mail_action(
                     MailActionRequest::RequestList { last_guid },
                     ctx.session,
@@ -624,20 +597,22 @@ impl ParityScreenModule for MailUiState {
                 true
             }
             SCRIPT_MAIL_READ => {
-                if let Some(entry) = self.selected_entry() {
-                    let _ = self.dispatch_mail_action(
-                        MailActionRequest::ReadMail { guid: entry.guid },
-                        ctx.session,
-                    );
+                let view = ctx.session.mail_view();
+                if let Some(entry) = self.selected_entry(&view) {
+                    let guid = entry.guid;
+                    let _ = self
+                        .dispatch_mail_action(MailActionRequest::ReadMail { guid }, ctx.session);
                 } else {
                     self.status_banner = Some("No mail selected".to_owned());
                 }
                 true
             }
             SCRIPT_MAIL_TAKE_ATTACHMENT => {
-                if let Some(entry) = self.selected_entry() {
+                let view = ctx.session.mail_view();
+                if let Some(entry) = self.selected_entry(&view) {
+                    let guid = entry.guid;
                     let _ = self.dispatch_mail_action(
-                        MailActionRequest::TakeOutAttachment { guid: entry.guid },
+                        MailActionRequest::TakeOutAttachment { guid },
                         ctx.session,
                     );
                 } else {
@@ -646,19 +621,22 @@ impl ParityScreenModule for MailUiState {
                 true
             }
             SCRIPT_MAIL_DELETE => {
-                if let Some(entry) = self.selected_entry() {
-                    let _ = self.dispatch_mail_action(
-                        MailActionRequest::DeleteMail { guid: entry.guid },
-                        ctx.session,
-                    );
+                let view = ctx.session.mail_view();
+                if let Some(entry) = self.selected_entry(&view) {
+                    let guid = entry.guid;
+                    let _ = self
+                        .dispatch_mail_action(MailActionRequest::DeleteMail { guid }, ctx.session);
                 } else {
                     self.status_banner = Some("No mail selected".to_owned());
                 }
                 true
             }
             SCRIPT_MAIL_REPLY => {
-                if let Some(entry) = self.selected_entry() {
-                    self.set_compose_draft(entry.sender, format!("Re: {}", entry.title), "", 0);
+                let view = ctx.session.mail_view();
+                if let Some(entry) = self.selected_entry(&view) {
+                    let sender = entry.sender.clone();
+                    let title = entry.title.clone();
+                    self.set_compose_draft(sender, format!("Re: {title}"), "", 0);
                     self.status_banner = Some(format!("Replying to {}", self.compose_recipient));
                     if let Some(screen) = ctx
                         .shell
@@ -691,7 +669,8 @@ impl ParityScreenModule for MailUiState {
                 true
             }
             SCRIPT_MAIL_NEXT => {
-                let len = self.active_entries().len();
+                let view = ctx.session.mail_view();
+                let len = self.active_entries(&view).len();
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
@@ -724,7 +703,8 @@ impl ParityScreenModule for MailUiState {
                 true
             }
             KeyCode::ArrowDown => {
-                let len = self.active_entries().len();
+                let view = ctx.session.mail_view();
+                let len = self.active_entries(&view).len();
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
@@ -736,19 +716,36 @@ impl ParityScreenModule for MailUiState {
         }
     }
 
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if let ParityS2cEvent::MailOperation(_) = event {
+            let view = ctx.session.mail_view();
+            self.status_banner = view.last_notice.clone();
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| Self::is_own_screen_hash(s.hash))
+            {
+                self.sync_widget_labels(screen, &view);
+            }
+            return true;
+        }
+        false
+    }
+
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
+        let view = ctx.session.mail_view();
         if let Some(screen) = ctx
             .shell
             .screens_mut()
             .iter_mut()
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
-            self.sync_widget_labels(screen);
+            self.sync_widget_labels(screen, &view);
         }
     }
 
     fn reset(&mut self) {
-        self.store.clear();
         self.active_box = MailBoxKind::Inbox;
         self.selected_index = 0;
         self.compose_recipient.clear();
@@ -763,10 +760,8 @@ impl ParityScreenModule for MailUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jx2_protocol::{C2sMailOperation, ClientPacket};
-    use jx2_social::{
-        MailAttachmentItemView, S2cDeleteMailResult, S2cMailBody, S2cMailList, S2cMailListEntry,
-        S2cTakeOutAttachmentResult,
+    use jx2_protocol::{
+        C2sMailOperation, ClientPacket, ProtocolDispatcher, S2cMailOperation, ServerPacket,
     };
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::LayoutLoader;
@@ -774,6 +769,13 @@ mod tests {
     use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    fn feed_mail_s2c(session: &mut GameSession, op: S2cMailOperation) {
+        let bytes = ProtocolDispatcher::new()
+            .encode_s2c(&ServerPacket::MailOperation(Box::new(op)))
+            .expect("encode S2C 0xa6");
+        assert!(session.feed_network_frame(&bytes));
+    }
 
     fn test_session() -> Option<GameSession> {
         let client_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
@@ -839,70 +841,66 @@ mod tests {
             ))]
         );
 
-        let mail_guid = 0x0000_0002_0000_002au64;
-        state.store_mut().apply_mail_list(&S2cMailList {
-            replace_mailbox: Some(MailBoxKind::Inbox),
-            entries: vec![S2cMailListEntry {
-                guid: mail_guid,
-                mailbox: MailBoxKind::Inbox,
-                sender: "BangChu".to_owned(),
-                recipient: "Hero".to_owned(),
-                title: "Gift".to_owned(),
-                read: false,
-                has_attachment: true,
-                attachment_taken: false,
-                silver_copper: 500,
-                left_seconds: 3600,
-                mail_type: 1,
-            }],
-        });
-
-        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_READ.into()), &mut ctx));
-        assert!(state.handle_ui_action(
-            &UiAction::RunScript(SCRIPT_MAIL_TAKE_ATTACHMENT.into()),
-            &mut ctx
+        let mail_guid_lo = 0x2a;
+        let mail_guid_hi = 2;
+        let seed_outbox = S2cMailOperation::SendResult {
+            recipient: "BangChu".to_owned(),
+            result: 0,
+            mail_guid_lo,
+            mail_guid_hi,
+        };
+        feed_mail_s2c(ctx.session, seed_outbox.clone());
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::MailOperation(Box::new(seed_outbox)),
+            &mut ctx,
         ));
-        state.store_mut().apply_mail_body(&S2cMailBody {
-            guid: mail_guid,
+        assert_eq!(ctx.session.mail_view().outbox.len(), 1);
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(format!("{SCRIPT_MAIL_TAB_PREFIX}1")),
+            &mut ctx,
+        ));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_READ.into()), &mut ctx));
+
+        let announce = S2cMailOperation::NewMailAnnounce {
             sender: "BangChu".to_owned(),
-            recipient: "Hero".to_owned(),
-            title: "Gift".to_owned(),
-            content: "Take this".to_owned(),
-            silver_copper: 500,
-            attachment_taken: false,
-            attachments: vec![MailAttachmentItemView {
-                item_name: "GoldBox".to_owned(),
-                item_genre: 2,
-                item_detail: 1,
-                item_particular: 10,
-                count: 1,
-            }],
-            cost_copper: 0,
-        });
-        state
-            .store_mut()
-            .apply_take_out_attachment_result(&S2cTakeOutAttachmentResult {
-                item_or_sender: "GoldBox".to_owned(),
-                result: 0,
-                mail_guid_lo: 0x2a,
-                mail_guid_hi: 2,
-            });
-        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_DELETE.into()), &mut ctx));
-        state
-            .store_mut()
-            .apply_delete_mail_result(&S2cDeleteMailResult {
-                info: "ok".to_owned(),
-                result: 0,
-                mail_guid_lo: 0x2a,
-                mail_guid_hi: 2,
-            });
-        assert!(state.store().view().inbox.is_empty());
+        };
+        feed_mail_s2c(ctx.session, announce.clone());
+        assert!(state.on_parity_s2c(&ParityS2cEvent::MailOperation(Box::new(announce)), &mut ctx,));
+        assert!(ctx.session.mail_view().new_mail_announced);
 
         state.set_compose_draft("KiemKhach", "Hello", "Test body", 100);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_SEND.into()), &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_DELETE.into()), &mut ctx));
 
         let ops = ctx.session.drain_outbound_packets();
-        assert_eq!(ops.len(), 4);
+        assert_eq!(ops.len(), 3, "expected sub 6, sub 0, sub 9: {ops:?}");
+        assert!(matches!(
+            &ops[0],
+            ClientPacket::MailOperation(op)
+                if matches!(op.as_ref(), C2sMailOperation::Action { sub_cmd: 6, .. })
+        ));
+        assert!(matches!(
+            &ops[1],
+            ClientPacket::MailOperation(op)
+                if matches!(op.as_ref(), C2sMailOperation::SendRaw { data } if !data.is_empty())
+        ));
+        assert!(matches!(
+            &ops[2],
+            ClientPacket::MailOperation(op)
+                if matches!(op.as_ref(), C2sMailOperation::Action { sub_cmd: 9, .. })
+        ));
+
+        let del_res = S2cMailOperation::DeleteMailResult {
+            info: "ok".to_owned(),
+            result: 0,
+            mail_guid_lo,
+            mail_guid_hi,
+        };
+        feed_mail_s2c(ctx.session, del_res.clone());
+        assert!(state.on_parity_s2c(&ParityS2cEvent::MailOperation(Box::new(del_res)), &mut ctx,));
+        assert!(ctx.session.mail_view().outbox.is_empty());
+        assert!(!ctx.session.mail_view().new_mail_announced);
     }
 
     #[test]
@@ -930,25 +928,6 @@ mod tests {
         );
 
         let mut state = MailUiState::default();
-        let entries: Vec<S2cMailListEntry> = (0..12)
-            .map(|i| S2cMailListEntry {
-                guid: (i as u64) + 1,
-                mailbox: MailBoxKind::Inbox,
-                sender: format!("Sender{i:02}"),
-                recipient: "Hero".to_owned(),
-                title: format!("Title{i:02}"),
-                read: i % 2 == 0,
-                has_attachment: false,
-                attachment_taken: true,
-                silver_copper: 0,
-                left_seconds: 3600,
-                mail_type: 1,
-            })
-            .collect();
-        state.store_mut().apply_mail_list(&S2cMailList {
-            replace_mailbox: Some(MailBoxKind::Inbox),
-            entries,
-        });
 
         let mut shell = DawnUiShell::new(
             LayoutLoader::from_docs(docs),

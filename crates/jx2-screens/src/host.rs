@@ -5237,7 +5237,7 @@ impl ScreenHost {
     }
 
     fn sync_sys_msg_centre(&mut self, now_ms: u32) {
-        let (party_inv, trade_inv) = {
+        let (party_inv, trade_inv, mail_badge) = {
             let Some(world) = self.world.as_mut() else {
                 return;
             };
@@ -5255,6 +5255,19 @@ impl ScreenHost {
                 } => Some((requester_dw_id, requester_name)),
                 _ => None,
             };
+            let mail_view = world.session.mail_view();
+            let mail_badge =
+                (mail_view.new_mail_announced || mail_view.unread_count > 0).then(|| {
+                    let preview = if mail_view.unread_count > 0 {
+                        format!("New mail ({} unread)", mail_view.unread_count)
+                    } else {
+                        mail_view
+                            .last_notice
+                            .clone()
+                            .unwrap_or_else(|| "New mail arrived".to_owned())
+                    };
+                    (mail_view.epoch.max(1), preview)
+                });
             world.sys_msg_centre.retain_live_source(
                 SysMsgCategory::PartyInvite,
                 p.as_ref().map(|(id, _)| u64::from(*id)),
@@ -5263,7 +5276,11 @@ impl ScreenHost {
                 SysMsgCategory::TradeInvite,
                 t.as_ref().map(|(id, _)| u64::from(*id)),
             );
-            (p, t)
+            world.sys_msg_centre.retain_live_source(
+                world_huds::SysMsgCategory::Other,
+                mail_badge.as_ref().map(|(k, _)| *k),
+            );
+            (p, t, mail_badge)
         };
         if let Some((id, name)) = party_inv {
             self.push_sys_msg(
@@ -5280,6 +5297,9 @@ impl ScreenHost {
                 format!("Trade invite: {name}"),
                 now_ms,
             );
+        }
+        if let Some((key, preview)) = mail_badge {
+            self.push_sys_msg(world_huds::SysMsgCategory::Other, key, preview, now_ms);
         }
         // TODO(FEAT-15-30-03): wire FriendRequest (FriendListStore incoming queue) and LevelUp (TASK-15-28-01 banked level-up).
         if let (Some(w), Some(s)) = (
