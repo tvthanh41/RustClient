@@ -175,3 +175,20 @@ Line estimates are **Derived** from current `host.rs` spans plus module header/i
 ### Open Unknowns
 
 - **`U-24-4` (owned by `TASK-24-06` / `TASK-24-11`):** Exact visibility/re-export boundary for `host/tests.rs` vs `106/122` integration test targets, and whether `open_external_url`'s 16L `#[cfg(test)]` branch (`L2809–2824`) should stay inline inside its target submodule or move behind a `#[cfg(test)]` seam.
+
+---
+
+## Addendum 2026-12-29 — TASK-24-06 Post-TASK-24-05 Baseline SHA-256
+
+### Decision (TASK-24-06)
+The pre-`TASK-24-06` SHA-256 of `crates/jx2-screens/src/host.rs` at `main` (`7fa2a16e`) is `21bd55b6f3cbad2d20826315e2f09d7981c085bba0d3c7d8305d31f22428be1f` (`20,039` lines via `Get-Content`), not `b04c05d2c991f89153e8876f301b01d58dfdf3bba8f35e81a0f7b3f7cd30ef1b` (`20,038` lines).
+
+**Cause:** Two prior WS-A tasks intentionally modified `crates/jx2-screens/src/host.rs`:
+- `6bd29a1c` (`TASK-24-01`): added `pub(crate) mod ui_helpers;` (+1 line).
+- `eac100b3` (`TASK-24-05`): narrowed `pub(crate) mod trade;` to `mod trade;` (1 line replaced).
+
+**Chosen option:** Accept `21bd55b6f3cbad2d20826315e2f09d7981c085bba0d3c7d8305d31f22428be1f` as the verified baseline for `TASK-24-06` and proceed with the `host.rs` -> `host/mod.rs` pivot and Phase A foundation split.
+
+**Alternatives considered:** Halting for manual intervention on the stale pre-WS-A SHA-256 — rejected because the exact 2-line diff from `TASK-24-01`/`TASK-24-05` is verified in git history and contains no unrelated changes.
+
+**Rationale:** The hash mismatch is solely from documented prerequisite task edits; continuing preserves the exact 20,038-line baseline plus the 1 `ui_helpers` declaration and narrowed `trade` visibility.

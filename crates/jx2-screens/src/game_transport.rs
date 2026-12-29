@@ -76,6 +76,13 @@ impl GameServerTransport {
         self.connected
     }
 
+    #[cfg(test)]
+    pub(crate) fn connected_for_test() -> Self {
+        let mut transport = Self::new();
+        transport.connected = true;
+        transport
+    }
+
     /// Overrides the receive-idle timeout used by subsequent [`Self::connect`] attempts.
     pub fn set_recv_idle_timeout(&mut self, timeout: Duration) {
         self.recv_idle_timeout = timeout;
