@@ -280,7 +280,7 @@ pub(super) fn draw_legacy_party_overlay(
 }
 
 fn legacy_widget_hits(screen: &OpenScreen, panel_clip: RectI, name: &str, cursor: PointI) -> bool {
-    panel_clip.contains(cursor) && crate::host::trade::widget_hit(screen, name, cursor)
+    panel_clip.contains(cursor) && super::super::ui_helpers::widget_hit(screen, name, cursor)
 }
 
 pub(super) fn handle_legacy_party_click(

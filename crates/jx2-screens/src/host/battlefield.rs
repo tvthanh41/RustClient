@@ -20,8 +20,8 @@ use jx2_world::{
     dir64_cos_q10, dir64_sin_q10, NpcCommand, RelationContext, RelationOutcome, RelationRaw,
 };
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;

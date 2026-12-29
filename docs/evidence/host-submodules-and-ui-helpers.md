@@ -110,3 +110,25 @@ High fan-in shared-helper origins:
 | `host/guild` | `guild_*`, `tong_*`, `parity_social_*` |
 | `host/party` | `party_*`, `team_*`, `player_interact_*` |
 | `host/ui_helpers` (via `trade`/`enhance`/`chat`/`stall`/`shop`/`storage`) | `trade_*`, `enhance_*`, `chat_*`, `stall_*`, `shop_*`, `storage_*`, `crafting_*` |
+
+---
+
+## Addendum 2026-12-29 — TASK-24-05 Non-Verbatim Local Helper Disposition
+
+### Decision (TASK-24-05)
+During `TASK-24-05` Step 3 / `Done when` sweep #3, four local helper functions in `crates/jx2-screens/src/host/` were found to differ in signature or behavior from canonical `host/ui_helpers.rs`:
+1. `host/item_protection.rs:444` `clipped_rect(root, panel_clip, geom: (i32, i32, i32, i32))` — identical math to `ui_helpers::clipped_rect`, differing only by tuple argument vs 4 scalars.
+2. `host/item_protection.rs:450` `push_text(..., &str, ..., h_align: u8)` — passes `h_align` (`0` or `1`) into `UiTextCmd` vs canonical `h_align: 0`.
+3. `host/quest_log.rs:595` `push_text(..., multiline: bool)` — sets `multiline` on `UiTextCmd` vs canonical `multiline: false`.
+4. `host/mail.rs:160` `set_widget_edit(..., numeric: bool)` — sets `"Type"="1"` for numeric fields without clearing `HIDDEN` or reflowing vs canonical `"Password"="1"` + unhide/reflow.
+5. `host/meridian.rs:157` `pub(crate) fn push_overlay_text(...)` — sets `row_space: 0` (sole caller at `meridian.rs:920`) vs canonical `row_space: 2`.
+
+**Chosen option:** Keep 100% behavior preservation (per `FEAT-24` §1/§5 and `TASK-24-05` `STOP` #1 / `Do NOT touch`) without widening `host/ui_helpers.rs`:
+- Unpack `item_protection.rs` `clipped_rect` tuple call sites (`geom.0, geom.1, geom.2, geom.3`) and import canonical `ui_helpers::clipped_rect` directly.
+- Rename the four behavior-differing local helpers in place so they remain local with distinct non-colliding names (`push_aligned_text` in `item_protection.rs`, `push_multiline_text` in `quest_log.rs`, `set_mail_widget_edit` in `mail.rs`, and `push_meridian_overlay_text` in `meridian.rs`).
+
+**Alternatives considered:**
+- Replace the four differing helpers with `ui_helpers.rs` functions: rejected because it would alter text alignment, multiline wrapping, numeric `"Type"="1"` input behavior, or overlay row spacing, violating `STOP` #1 and `Do NOT touch`.
+- Leave local `fn push_text` / `fn set_widget_edit` / `fn push_overlay_text` untouched and waive `Done when` sweep #3: rejected because renaming local helpers achieves zero behavior change while satisfying the `Done when` sweep (`ui_helpers.rs` is the sole definition of those canonical names) without modifying `ui_helpers.rs`.
+
+**Rationale:** Local renames and tuple unpacking are strictly mechanical, zero-behavior-change edits that preserve every existing call site's runtime semantics and keep `host/ui_helpers.rs` untouched (`TASK-24-01` boundary).

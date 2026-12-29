@@ -10,7 +10,7 @@ use jx2_ui::{
 };
 use jx2_world::WorldMpsCoord;
 
-use crate::host::trade::{set_edit_text, set_widget_visible};
+use crate::host::ui_helpers::{set_edit_text, set_widget_visible};
 use crate::minimap::{
     hide_exact_case_widgets, hide_widget, minimap_jpg_mps_bounds, radar_splice_index,
     reparent_unlinked_to_root, set_widget_button, splice_draw_list, strip_missing_sprites,

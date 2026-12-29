@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use crate::host::trade::{
-    ensure_button_idle_frame, ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect,
-    parse_gold_silver_coin_edits, resolve_item_icon_sprite, set_edit_text, set_text_prop,
-    set_widget_edit, set_widget_enabled, set_widget_visible, widget_hit,
+use super::ui_helpers::{
+    clipped_rect, ensure_button_idle_frame, ensure_text_height, legacy_grid_cell_at,
+    legacy_grid_cell_rect, parse_gold_silver_coin_edits, push_text, resolve_item_icon_sprite,
+    set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled, set_widget_visible,
+    widget_hit,
 };
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -16,7 +17,7 @@ use jx2_item::{split_copper, ItemCatalog, MAX_SILVER_COPPER};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
-    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass, F4_INVENTORY_HASH,
+    SpriteKey, UiQuad, WidgetFlags, WidgetId, WndClass, F4_INVENTORY_HASH,
 };
 
 pub(crate) const STALL_MANAGE_PANEL_HASH: u32 = 0x4A58_3511;
@@ -486,12 +487,6 @@ pub(crate) fn format_stall_error(err: StallError) -> String {
     }
 }
 
-fn clipped_rect(root: RectI, panel_clip: RectI, x: i32, y: i32, w: i32, h: i32) -> (RectI, RectI) {
-    let rect = RectI::new(root.x + x, root.y + y, w, h);
-    let scissor = rect.intersect(&panel_clip);
-    (rect, scissor)
-}
-
 fn panel_clip_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
     let root = screen.tree.widget(screen.root)?;
     if root.flags.contains(WidgetFlags::HIDDEN) {
@@ -506,30 +501,6 @@ fn panel_clip_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<(RectI, 
         return None;
     }
     Some((root.absolute, panel_clip))
-}
-
-fn push_text(
-    part: &mut DrawList,
-    widget: WidgetId,
-    text: Arc<str>,
-    color: [u8; 3],
-    rect: RectI,
-    scissor: RectI,
-) {
-    part.items.push(DrawItem::Text(UiTextCmd {
-        widget,
-        text,
-        font: 12,
-        color,
-        border: None,
-        rect,
-        h_align: 0,
-        v_align: 1,
-        multiline: false,
-        row_space: 0,
-        scissor,
-    }));
-    part.stats.texts += 1;
 }
 
 fn push_button(

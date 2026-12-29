@@ -18,8 +18,8 @@ use jx2_ui::{
 };
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::{set_text_prop, set_widget_visible};
+use super::ui_helpers::{set_text_prop, set_widget_visible};
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
@@ -910,7 +910,7 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
     if screen.tree.find("BtnLockStore").is_some() {
         set_widget_button(screen, "BtnLockStore", Some(SCRIPT_IB_LOCK_STORE));
     }
-    crate::host::trade::set_widget_visible(screen, "BtnNewServ", false);
+    super::ui_helpers::set_widget_visible(screen, "BtnNewServ", false);
     if screen.tree.find("BtnClose").is_some() {
         set_widget_button(screen, "BtnClose", Some(SCRIPT_IB_CLOSE));
     }
@@ -1218,7 +1218,7 @@ impl ParityScreenModule for IbShopUiState {
                 screen.hash,
                 LEGACY_IB_MAIN_BUTTON_HASH | IB_MAIN_BUTTON_PANEL_HASH
             ) {
-                crate::host::trade::set_widget_enabled(screen, "BtnOpen", can_open);
+                super::ui_helpers::set_widget_enabled(screen, "BtnOpen", can_open);
                 set_widget_visible(screen, "BtnNewServ", false);
                 set_text_prop(screen, "txtLockRemainTime", &lock_text);
             }

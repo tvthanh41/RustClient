@@ -20,7 +20,7 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
-use crate::host::trade::{set_text_prop, set_widget_visible};
+use super::ui_helpers::{set_text_prop, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
@@ -1137,9 +1137,8 @@ pub(crate) fn collect_bagua_compose_item_ids(
     ids
 }
 
-// Temporary compatibility shim; removed in TASK-24-05.
-pub(crate) use super::ui_helpers::{
-    hide_section, prepare_legacy_parity_doc, push_overlay_text, reparent_section, set_section_class,
+use super::ui_helpers::{
+    hide_section, prepare_legacy_parity_doc, reparent_section, set_section_class,
 };
 
 fn bind_widget_script(screen: &mut OpenScreen, name: &str, script: &str) {

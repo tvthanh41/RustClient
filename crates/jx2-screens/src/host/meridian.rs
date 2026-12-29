@@ -22,8 +22,8 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
@@ -154,7 +154,7 @@ pub(crate) fn load_tab_rows(vfs: &VirtualFileSystem, path: &str) -> Vec<Vec<Stri
 
 /// Shared overlay text draw command helper for FEAT-23 progression panels.
 #[allow(dead_code)]
-pub(crate) fn push_overlay_text(
+fn push_meridian_overlay_text(
     part: &mut DrawList,
     screen: &OpenScreen,
     clip: RectI,
@@ -917,7 +917,7 @@ impl ParityScreenModule for MeridianUiState {
             return;
         }
         let clip = page.absolute.intersect(&page.clip);
-        push_overlay_text(
+        push_meridian_overlay_text(
             part,
             screen,
             clip,

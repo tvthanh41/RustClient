@@ -126,7 +126,7 @@ pub(crate) fn bind_legacy_party_widgets(
             "BtnDismiss",
             "BtnLeave",
         ] {
-            crate::host::trade::ensure_button_idle_frame(screen, btn);
+            super::super::ui_helpers::ensure_button_idle_frame(screen, btn);
         }
         for i in 0..8 {
             hide_widget(screen, &format!("ImgPlayerFlag{i}"));
@@ -211,7 +211,7 @@ pub(crate) fn sync_legacy_party_widgets(shell: &mut DawnUiShell, view: &PartyPan
     if let Some(id) = screen.tree.find("BtnRejectBuildTeam") {
         screen.set_button_checked(id, view.reject_invites);
     }
-    crate::host::trade::set_widget_enabled(
+    super::super::ui_helpers::set_widget_enabled(
         screen,
         "BtnRejectBuildTeam",
         view.role != PartyRoleState::Unavailable,
@@ -223,7 +223,7 @@ pub(crate) fn sync_legacy_party_widgets(shell: &mut DawnUiShell, view: &PartyPan
         ("BtnGoodsInOrder", 2u8),
         ("BtnGoodsShare", 3u8),
     ] {
-        crate::host::trade::set_widget_enabled(screen, name, is_leader);
+        super::super::ui_helpers::set_widget_enabled(screen, name, is_leader);
         if let Some(id) = screen.tree.find(name) {
             screen.set_button_checked(id, view.loot_mode == mode);
         }

@@ -15,16 +15,18 @@ use jx2_protocol::{
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    list_spec, parse_layout, DawnUiShell, LayoutDoc, ListModel, OpenScreen, RawValue, ShellResult,
-    UiAction, WidgetFlags, WndClass,
+    list_spec, parse_layout, DawnUiShell, LayoutDoc, ListModel, OpenScreen, ShellResult, UiAction,
+    WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
+use super::ui_helpers::{
+    hide_section, reparent_section, set_text_prop, set_widget_enabled, set_widget_visible,
+};
 use crate::host::enhance::{
     collect_bagua_compose_item_ids, collect_enhance_and_bag_items, LEGACY_BAGUA_COMPOSE_ENH_HASH,
 };
 use crate::host::skill_screen::LiveSkillRecipeOpen;
-use crate::host::trade::{set_text_prop, set_widget_enabled, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
@@ -831,38 +833,6 @@ fn promote_section_class(doc: &mut LayoutDoc, name: &str, class: WndClass) {
         .find(|s| s.name.eq_ignore_ascii_case(name))
     {
         sec.class = class;
-    }
-}
-
-fn hide_section(doc: &mut LayoutDoc, name: &str) {
-    if let Some(sec) = doc
-        .sections
-        .iter_mut()
-        .find(|s| s.name.eq_ignore_ascii_case(name))
-    {
-        sec.explicit.insert("Hide", RawValue::text("1"));
-        if let Some(resolved) = sec.resolved.as_mut() {
-            resolved.insert("Hide", RawValue::text("1"));
-        }
-    }
-}
-
-fn reparent_section(doc: &mut LayoutDoc, child: &str, parent: &str) {
-    if let (Some(c_idx), Some(p_idx)) = (
-        doc.sections
-            .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(child)),
-        doc.sections
-            .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(parent)),
-    ) {
-        let p_name = doc.sections[p_idx].name.clone();
-        let sec = &mut doc.sections[c_idx];
-        sec.parent = Some(p_name.clone());
-        sec.parent_index = Some(p_idx);
-        sec.implicit_parent = false;
-        sec.explicit
-            .insert("._Parent", RawValue::text(p_name.as_ref()));
     }
 }
 

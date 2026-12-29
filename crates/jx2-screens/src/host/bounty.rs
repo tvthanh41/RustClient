@@ -16,8 +16,8 @@ use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{parse_layout, LayoutDoc, OpenScreen, UiAction};
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::{set_text_prop, set_widget_visible};
+use super::ui_helpers::{set_text_prop, set_widget_visible};
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;

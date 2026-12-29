@@ -1,5 +1,6 @@
 //! In-game mailbox (`KUiPostOfficeFrame` / `InBox` / `OutBox` / `MailList` / `Mail`) UI state (`FEAT-23`).
 
+use super::ui_helpers::find_section_ci;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -17,8 +18,8 @@ use jx2_ui::{
 use jx2_ui::{DrawList, PointI};
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -84,12 +85,6 @@ impl Default for MailUiState {
             status_banner: None,
         }
     }
-}
-
-fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
-    doc.sections
-        .iter()
-        .position(|s| s.name.eq_ignore_ascii_case(name))
 }
 
 fn offset_section_origin(sec: &mut jx2_ui::WidgetDef, dx: i32, dy: i32) {
@@ -162,7 +157,7 @@ pub(crate) fn compose_legacy_post_office_layout(
     doc
 }
 
-fn set_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str, numeric: bool) {
+fn set_mail_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str, numeric: bool) {
     let Some(id) = screen.tree.find(name) else {
         return;
     };
@@ -309,7 +304,7 @@ impl MailUiState {
             ("Mail/editSilver", "2", true),
             ("Mail/editCopper", "2", true),
         ] {
-            set_widget_edit(screen, name, max_len, numeric);
+            set_mail_widget_edit(screen, name, max_len, numeric);
         }
         for (name, class) in [
             ("Mail/objAttachment", WndClass::WndObjectBox),

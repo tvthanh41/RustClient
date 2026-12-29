@@ -1,7 +1,7 @@
 use jx2_app::OfflineTradeView;
 use jx2_ui::{parse_layout, DawnUiShell, LayoutDoc, OpenScreen, PointI, WidgetFlags, WndClass};
 
-use crate::host::trade::{
+use crate::host::ui_helpers::{
     ensure_button_idle_frame, set_text_prop, set_widget_enabled, set_widget_visible, widget_hit,
 };
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
