@@ -108,10 +108,10 @@ use jx2_app::user_settings::RoleUiConfig;
 use jx2_app::{
     estimate_item_repair_price, ActiveNpcDialogView, AutomationOutcome, BuyerStallStage,
     CombatAction, CombatInputOutcome, CombatInputRouter, CommonInputView, DoScriptAction,
-    GameSession, GameSessionParityExt, ItemSessionSetupError, ParityS2cEvent, SellerStallStage,
-    ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError,
-    SystemMessageEvent, TradeError, TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT,
-    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    GameSession, GameSessionParityExt, IncomingInteractiveRequest, ItemSessionSetupError,
+    ParityS2cEvent, SellerStallStage, ShopError, ShopRepairMode, ShortcutProfile, StallError,
+    StorageBoxRequest, StorageError, SystemMessageEvent, TradeError, TradeStage,
+    SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -6026,6 +6026,15 @@ impl ScreenHost {
                     );
                 }
                 for event in &parity_s2c_events {
+                    if matches!(
+                        event,
+                        ParityS2cEvent::InteractiveRequest(_)
+                            | ParityS2cEvent::InteractiveResponse(_)
+                            | ParityS2cEvent::InteractiveCleanSync(_)
+                            | ParityS2cEvent::InteractiveFlagSync(_)
+                    ) {
+                        tracing::trace!(?event, "interactive parity S2C event");
+                    }
                     let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
                 }
                 for event in &sysmsg_events {
@@ -6383,6 +6392,33 @@ impl ScreenHost {
             }
         ) && !self.shell.has_modal()
         {
+            if let Some(world) = self.world.as_mut() {
+                if world.session.interactive_request_view().is_some() {
+                    let viewport = self.shell.viewport();
+                    let (panel, _, _, _) = interactive_prompt_rects(viewport);
+                    let hit = hit_interactive_prompt(viewport, self.last_cursor);
+                    match hit {
+                        Some(InteractivePromptButton::Accept) => {
+                            world.session.reply_interactive_request(true);
+                        }
+                        Some(InteractivePromptButton::Decline) => {
+                            world.session.reply_interactive_request(false);
+                        }
+                        Some(InteractivePromptButton::Cancel) => {
+                            world.session.cancel_interactive_request();
+                        }
+                        None => {}
+                    }
+                    if hit.is_some() || panel.contains(self.last_cursor) {
+                        world.hovered_world_target = None;
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                }
+            }
             let menu_click = self.world.as_mut().and_then(|world| {
                 world.player_menu.take().map(|menu| {
                     player_interact::hit_extended_player_social_menu(
@@ -12188,6 +12224,38 @@ impl ScreenHost {
                                 }
                             }
                         }
+                        OpenTarget::MasterPrentice => {
+                            let f3_hash = self.active_hash(LEGACY_F3_FRAME_HASH, F3_EQUIPMENT_HASH);
+                            if !self.shell.screens().iter().any(|s| s.hash == f3_hash)
+                                && self.shell.open(f3_hash)
+                            {
+                                result.opened = Some(f3_hash);
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == f3_hash)
+                            {
+                                if result.opened == Some(f3_hash) {
+                                    bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                }
+                                if f3_hash == LEGACY_F3_FRAME_HASH {
+                                    if let Some(world) = self.world.as_mut() {
+                                        sync_f3_secondary_tab_gating(world, Some(screen));
+                                        if !world.session.is_master_prentice_enabled() {
+                                            world.session.request_master_prentice_sync();
+                                            world
+                                                .controller
+                                                .set_f3_master_prentice_enabled(Some(screen), true);
+                                        }
+                                        world.controller.set_f3_tab(screen, 3);
+                                    }
+                                }
+                            }
+                        }
                         OpenTarget::ItemsF4 => {
                             let f4_hash =
                                 self.active_hash(LEGACY_F4_INVENTORY_HASH, F4_INVENTORY_HASH);
@@ -15585,6 +15653,15 @@ impl ScreenHost {
                     );
                 }
                 for event in &parity_s2c_events {
+                    if matches!(
+                        event,
+                        ParityS2cEvent::InteractiveRequest(_)
+                            | ParityS2cEvent::InteractiveResponse(_)
+                            | ParityS2cEvent::InteractiveCleanSync(_)
+                            | ParityS2cEvent::InteractiveFlagSync(_)
+                    ) {
+                        tracing::trace!(?event, "interactive parity S2C event");
+                    }
                     let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
                 }
                 for event in &sysmsg_events {
@@ -16589,6 +16666,18 @@ impl ScreenHost {
                         pending,
                         self.last_cursor,
                     );
+                }
+                if let Some(req) = world.session.interactive_request_view() {
+                    let requester = world
+                        .session
+                        .sim
+                        .world
+                        .get_by_dw_id(req.requester_id)
+                        .and_then(|key| world.session.sim.world.get(key))
+                        .map(|entity| entity.name.clone())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| format!("#{}", req.requester_id));
+                    draw_interactive_prompt_overlay(&mut list, viewport, req, &requester);
                 }
             }
             list
@@ -18348,6 +18437,104 @@ fn trim_ascii_bytes(mut bytes: &[u8]) -> &[u8] {
         }
     }
     bytes
+}
+
+pub const INTERACTIVE_PROMPT_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 17);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InteractivePromptButton {
+    Accept,
+    Decline,
+    Cancel,
+}
+
+/// Returns `(panel, accept, decline, cancel)` rects for the incoming `S2C 0x52` prompt.
+#[must_use]
+pub fn interactive_prompt_rects(viewport: (i32, i32)) -> (RectI, RectI, RectI, RectI) {
+    let x = (viewport.0 - 320).max(0) / 2;
+    let y = 140.min((viewport.1 - 112).max(0));
+    (
+        RectI::new(x, y, 320, 112),
+        RectI::new(x + 16, y + 72, 88, 26),
+        RectI::new(x + 116, y + 72, 88, 26),
+        RectI::new(x + 216, y + 72, 88, 26),
+    )
+}
+
+fn hit_interactive_prompt(viewport: (i32, i32), cursor: PointI) -> Option<InteractivePromptButton> {
+    let (_, accept, decline, cancel) = interactive_prompt_rects(viewport);
+    if accept.contains(cursor) {
+        Some(InteractivePromptButton::Accept)
+    } else if decline.contains(cursor) {
+        Some(InteractivePromptButton::Decline)
+    } else if cancel.contains(cursor) {
+        Some(InteractivePromptButton::Cancel)
+    } else {
+        None
+    }
+}
+
+fn draw_interactive_prompt_overlay(
+    list: &mut DrawList,
+    viewport: (i32, i32),
+    req: IncomingInteractiveRequest,
+    requester_label: &str,
+) {
+    let (panel, accept, decline, cancel) = interactive_prompt_rects(viewport);
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = panel.intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return;
+    }
+
+    append_solid_box(
+        list,
+        INTERACTIVE_PROMPT_DRAW_TAG,
+        panel,
+        [18, 22, 32, 240],
+        [184, 152, 92, 240],
+        panel_clip,
+    );
+
+    let push_text = |list: &mut DrawList, text: String, rect: RectI, color: [u8; 3]| {
+        let scissor = rect.intersect(&panel_clip);
+        if scissor.is_empty() {
+            return;
+        }
+        list.items.push(DrawItem::Text(UiTextCmd {
+            widget: INTERACTIVE_PROMPT_DRAW_TAG,
+            text: Arc::from(text),
+            font: 12,
+            color,
+            border: Some([0, 0, 0]),
+            rect,
+            h_align: 1,
+            v_align: 1,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        list.stats.texts += 1;
+    };
+
+    push_text(
+        list,
+        format!("Interactive #{}: {requester_label}", req.action_id),
+        RectI::new(panel.x + 12, panel.y + 14, panel.width - 24, 24),
+        [255, 224, 128],
+    );
+
+    for (label, rect) in [("Đồng ý", accept), ("Từ chối", decline), ("Hủy", cancel)] {
+        append_solid_box(
+            list,
+            INTERACTIVE_PROMPT_DRAW_TAG,
+            rect,
+            [36, 48, 68, 235],
+            [120, 140, 170, 240],
+            panel_clip,
+        );
+        push_text(list, label.to_owned(), rect, [238, 238, 238]);
+    }
 }
 
 fn on_legacy_f3_opened(world: &mut WorldItems, screen: &mut OpenScreen) {

@@ -516,6 +516,11 @@ fn expanded_open_and_switch_targets_cover_stage1_and_legacy_tables() {
     assert_eq!(classify_open_target("paradeitem"), OpenTarget::ParadeItem);
     assert_eq!(classify_open_target("collection"), OpenTarget::Collection);
     assert_eq!(classify_open_target("friends"), OpenTarget::Friends);
+    assert_eq!(
+        classify_open_target("masterprentice"),
+        OpenTarget::MasterPrentice
+    );
+    assert_eq!(classify_open_target("shitu"), OpenTarget::MasterPrentice);
     assert_eq!(classify_open_target("mail"), OpenTarget::Mail);
     assert_eq!(classify_open_target("battlefield"), OpenTarget::Battlefield);
     assert_eq!(classify_open_target("arena"), OpenTarget::Arena);
