@@ -22,6 +22,7 @@ mod party;
 mod pet_book;
 mod pet_compose;
 mod player_interact;
+mod pop_large_msg;
 mod quest_log;
 mod role_status_hud;
 mod shop;
@@ -199,6 +200,10 @@ pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTI
 pub use pet_book::{prepare_pet_book_pak_doc, LEGACY_PET_BOOK_HASH};
 pub use pet_compose::{prepare_pet_compose_pak_doc, LEGACY_PET_COMPOSE_HASH};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
+pub use pop_large_msg::{
+    prepare_legacy_large_msg_layout, prepare_legacy_pop_frame_layout, LEGACY_LARGE_MSG_HASH,
+    LEGACY_POP_FRAME_HASH,
+};
 pub use quest_log::{
     compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
@@ -650,11 +655,12 @@ pub(crate) struct ParityHostStates {
     pub(crate) arena: arena::ArenaUiState,
     pub(crate) bounty: bounty::BountyUiState,
     pub(crate) help: help::HelpUiState,
+    pub(crate) pop_large_msg: pop_large_msg::PopLargeMsgUiState,
     pub(crate) alerts: alerts::AlertsUiState,
 }
 
 impl ParityHostStates {
-    fn modules(&self) -> [&dyn ParityScreenModule; 19] {
+    fn modules(&self) -> [&dyn ParityScreenModule; 20] {
         [
             &self.enhance,
             &self.crafting,
@@ -674,11 +680,12 @@ impl ParityHostStates {
             &self.arena,
             &self.bounty,
             &self.help,
+            &self.pop_large_msg,
             &self.alerts,
         ]
     }
 
-    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 19] {
+    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 20] {
         [
             &mut self.enhance,
             &mut self.crafting,
@@ -698,6 +705,7 @@ impl ParityHostStates {
             &mut self.arena,
             &mut self.bounty,
             &mut self.help,
+            &mut self.pop_large_msg,
             &mut self.alerts,
         ]
     }
