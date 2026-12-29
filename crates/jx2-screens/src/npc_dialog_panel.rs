@@ -25,6 +25,8 @@ pub const LEGACY_NPC_MSG_SEL_HASH: u32 = 0xd7a9_5ff2;
 /// Cloned from `0x6c93_2e86` (`\ui\第三版\提示.ini`) so `LEGACY_PROMPT_HASH` stays
 /// exclusively owned by F4 inventory sort confirmation.
 pub const LEGACY_NPC_TALK_INFO_HASH: u32 = 0x6c93_2e88;
+/// Legacy `KUiInformation2` (`\ui\第三版\提示2.ini`, `update_c.pak` shadowing `ui.pak`).
+pub const LEGACY_NPC_TALK_INFO2_HASH: u32 = 0x9e4a_9744;
 pub const LEGACY_GET_STRING_HASH: u32 = 0x951c_85d8;
 /// Legacy `KUiCountDown` (`\ui\第三版\倒计时.ini`, `update_c.pak` shadowing `ui.pak`, `vt=0x0088c7a4`).
 pub const LEGACY_COUNTDOWN_DIALOG_HASH: u32 = 0x9d31_33c1;
@@ -39,7 +41,10 @@ pub const fn is_npc_msg_sel_hash(hash: u32) -> bool {
 }
 
 pub const fn is_npc_talk_info_hash(hash: u32) -> bool {
-    matches!(hash, NPC_TALK_INFO_HASH | LEGACY_NPC_TALK_INFO_HASH)
+    matches!(
+        hash,
+        NPC_TALK_INFO_HASH | LEGACY_NPC_TALK_INFO_HASH | LEGACY_NPC_TALK_INFO2_HASH
+    )
 }
 
 pub const fn is_get_string_hash(hash: u32) -> bool {
@@ -279,12 +284,20 @@ pub fn prepare_legacy_msg_sel_layout(layout: &LayoutDoc) -> LayoutDoc {
 
 pub fn prepare_legacy_npc_talk_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
-    doc.hash = LEGACY_NPC_TALK_INFO_HASH;
+    // Keep `提示2.ini` under its native hash; clone `提示.ini` away from `LEGACY_PROMPT_HASH`.
+    if doc.hash != LEGACY_NPC_TALK_INFO2_HASH {
+        doc.hash = LEGACY_NPC_TALK_INFO_HASH;
+    }
     reparent_unlinked_to_root(&mut doc, "Main");
     for sec in &mut doc.sections {
         if sec.name.eq_ignore_ascii_case("Info") {
             sec.class = WndClass::WndText;
             sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        } else if sec.name.eq_ignore_ascii_case("NpcPic")
+            || sec.name.eq_ignore_ascii_case("ImgHead")
+        {
+            sec.class = WndClass::WndImage;
+            sec.explicit.insert("._WndType", RawValue::text("WndImage"));
         }
     }
     doc
@@ -391,15 +404,23 @@ pub fn bind_legacy_npc_dialog_widgets(
             w.flags.remove(WidgetFlags::DUMMY);
             w.flags.insert(WidgetFlags::INTERACTIVE);
         }
-        for hidden in ["ImgHead", "FirstBtn", "SecondBtn"] {
+        for hidden in ["FirstBtn", "SecondBtn"] {
             hide_widget(screen, hidden);
         }
-        if let Some(id) = screen.tree.find("NpcPic") {
-            if let Some(w) = screen.tree.widget_mut(id) {
-                w.class = WndClass::WndImage;
-                w.flags.remove(WidgetFlags::DUMMY);
+        for portrait in ["NpcPic", "ImgHead"] {
+            if let Some(id) = screen.tree.find(portrait) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = WndClass::WndImage;
+                    w.flags.remove(WidgetFlags::DUMMY);
+                    // Clamp `ImgHead` above `Main` (`y < 0`) to remove the 5px top overlap.
+                    if portrait == "ImgHead" && w.local.y < 0 && w.local.y + w.local.height > 0 {
+                        w.local.height = -w.local.y;
+                    }
+                }
             }
+            set_widget_visible(screen, portrait, false);
         }
+        screen.tree.reflow();
         if let Some(id) = screen.tree.find("Info") {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.class = WndClass::WndText;
@@ -509,23 +530,37 @@ pub fn get_string_max_len(view: &CommonInputView) -> usize {
 fn apply_npc_portrait_prop(
     screen: &mut OpenScreen,
     portrait_spr: Option<&str>,
+    speaker_npc_id: Option<u32>,
     sprite_exists: &mut impl FnMut(u32) -> bool,
 ) {
+    let speaker_text = speaker_npc_id.map_or_else(String::new, |id| id.to_string());
+    let primary_slot = if screen.tree.find("NpcPic").is_some() {
+        Some("NpcPic")
+    } else if screen.tree.find("ImgHead").is_some() {
+        Some("ImgHead")
+    } else {
+        None
+    };
+    if let Some(id) = primary_slot.and_then(|slot| screen.tree.find(slot)) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("SpeakerNpcId", RawValue::text(speaker_text));
+        }
+    }
     let show_portrait = portrait_spr
         .filter(|s| !s.trim().is_empty())
-        .and_then(|path| {
-            let key = SpriteKey::from_path(path, 0);
-            sprite_exists(key.hash).then_some(path)
-        });
-    if let Some(path) = show_portrait {
-        if let Some(id) = screen.tree.find("NpcPic") {
+        .and_then(|path| sprite_exists(SpriteKey::from_path(path, 0).hash).then_some(path));
+    if let (Some(slot), Some(path)) = (primary_slot, show_portrait) {
+        if let Some(id) = screen.tree.find(slot) {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.props.insert("Image", RawValue::text(path));
             }
         }
-        set_widget_visible(screen, "NpcPic", true);
+        // Keep `[NpcPic]` and `[ImgHead]` mutually exclusive so overlapping INI rects never collide.
+        set_widget_visible(screen, "NpcPic", slot == "NpcPic");
+        set_widget_visible(screen, "ImgHead", slot == "ImgHead");
     } else {
         set_widget_visible(screen, "NpcPic", false);
+        set_widget_visible(screen, "ImgHead", false);
     }
 }
 
@@ -539,12 +574,18 @@ pub fn sync_npc_dialog_widgets(
         if is_npc_msg_sel_hash(screen.hash) {
             if let Some(ActiveNpcDialogView::Say {
                 portrait_spr,
+                speaker_npc_id,
                 question,
                 ..
             }) = dialog_view
             {
                 set_text_prop(screen, "InfoText_Big", question);
-                apply_npc_portrait_prop(screen, portrait_spr.as_deref(), &mut sprite_exists);
+                apply_npc_portrait_prop(
+                    screen,
+                    portrait_spr.as_deref(),
+                    *speaker_npc_id,
+                    &mut sprite_exists,
+                );
             }
         } else if is_npc_talk_info_hash(screen.hash) {
             if let Some(ActiveNpcDialogView::Talk { pages, page_index }) = dialog_view {
@@ -966,15 +1007,16 @@ pub fn draw_get_string_overlay(screen: &OpenScreen, part: &mut DrawList, viewpor
     );
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): sync Talk portrait from NpcDialogState::talk_portrait_spr in ScreenHost.
+/// Synchronizes `[NpcPic]`/`[ImgHead]` portrait sprite and speaker NPC ID on open Talk panels.
 pub fn sync_talk_portrait_widget(
     shell: &mut DawnUiShell,
     portrait_spr: Option<&str>,
+    speaker_npc_id: Option<u32>,
     mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     for screen in shell.screens_mut() {
         if is_npc_talk_info_hash(screen.hash) {
-            apply_npc_portrait_prop(screen, portrait_spr, &mut sprite_exists);
+            apply_npc_portrait_prop(screen, portrait_spr, speaker_npc_id, &mut sprite_exists);
         }
     }
 }
@@ -1161,7 +1203,8 @@ mod tests {
     fn talk_binds_npc_pic_and_syncs_portrait() {
         let raw = b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=400\nHeight=200\n\
             [Info]\n._WndType=WndText\n._Parent=Main\nLeft=80\nTop=16\nWidth=300\nHeight=120\n\
-            [NpcPic]\n._WndType=WndWindow\n._Parent=Main\nLeft=8\nTop=8\nWidth=64\nHeight=64\n";
+            [NpcPic]\n._WndType=WndWindow\n._Parent=Main\nLeft=0\nTop=-220\nWidth=220\nHeight=220\n\
+            [ImgHead]\n._WndType=WndWindow\n._Parent=Main\nLeft=10\nTop=-145\nWidth=180\nHeight=150\n";
         let doc = prepare_legacy_npc_talk_layout(&parse_layout(raw, LEGACY_NPC_TALK_INFO_HASH));
         let mut shell = DawnUiShell::new(
             LayoutLoader::from_docs(vec![doc]),
@@ -1170,29 +1213,49 @@ mod tests {
         );
         assert!(shell.open(LEGACY_NPC_TALK_INFO_HASH));
         bind_legacy_npc_dialog_widgets(&mut shell.screens_mut()[0], |_| true);
-        let pic_id = shell.screens()[0].tree.find("NpcPic").expect("NpcPic");
+        let screen = &shell.screens()[0];
+        let pic_id = screen.tree.find("NpcPic").expect("NpcPic");
+        let head_id = screen.tree.find("ImgHead").expect("ImgHead");
+        let main_rect = screen.tree.widget(screen.root).unwrap().absolute;
+        let head_w = screen.tree.widget(head_id).unwrap();
+        assert_eq!(head_w.class, WndClass::WndImage);
+        assert_eq!(head_w.local.height, 145);
+        assert!(head_w.absolute.intersect(&main_rect).is_empty());
         assert_eq!(
-            shell.screens()[0]
-                .tree
-                .widget(pic_id)
-                .map(|w| w.class.clone()),
+            screen.tree.widget(pic_id).map(|w| w.class.clone()),
             Some(WndClass::WndImage)
         );
 
-        sync_talk_portrait_widget(&mut shell, Some("\\spr\\Ui3\\npc\\hero.spr"), |_| true);
-        let w = shell.screens()[0].tree.widget(pic_id).unwrap();
-        assert!(!w.flags.contains(WidgetFlags::HIDDEN));
-        assert_eq!(
-            w.props.get_text("Image").as_deref(),
-            Some("\\spr\\Ui3\\npc\\hero.spr")
+        sync_talk_portrait_widget(
+            &mut shell,
+            Some(r"\spr\Ui3\npc\hero.spr"),
+            Some(2001),
+            |_| true,
         );
-
-        sync_talk_portrait_widget(&mut shell, None, |_| true);
-        assert!(shell.screens()[0]
+        let screen = &shell.screens()[0];
+        let pic_w = screen.tree.widget(pic_id).unwrap();
+        assert!(!pic_w.flags.contains(WidgetFlags::HIDDEN));
+        assert_eq!(
+            pic_w.props.get_text("Image").as_deref(),
+            Some(r"\spr\Ui3\npc\hero.spr")
+        );
+        assert_eq!(
+            pic_w.props.get_text("SpeakerNpcId").as_deref(),
+            Some("2001")
+        );
+        assert!(screen
             .tree
-            .widget(pic_id)
+            .widget(head_id)
             .unwrap()
             .flags
             .contains(WidgetFlags::HIDDEN));
+
+        sync_talk_portrait_widget(&mut shell, None, None, |_| true);
+        let screen = &shell.screens()[0];
+        let pic_w = screen.tree.widget(pic_id).unwrap();
+        let head_w = screen.tree.widget(head_id).unwrap();
+        assert!(pic_w.flags.contains(WidgetFlags::HIDDEN));
+        assert!(head_w.flags.contains(WidgetFlags::HIDDEN));
+        assert_eq!(pic_w.props.get_text("SpeakerNpcId").as_deref(), Some(""));
     }
 }
