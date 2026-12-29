@@ -606,10 +606,10 @@ impl ChatStore {
                 if self.is_channel_banned(&entry.name, entry.kind) {
                     return Err(ChatSendError::ChannelBanned);
                 }
-                if self.sent_filter.matches(text) {
+                validate_channel_policy(entry.kind, text)?;
+                if entry.kind != ChatChannelKind::Gm && self.sent_filter.matches(text) {
                     return Err(ChatSendError::FilteredText);
                 }
-                validate_channel_policy(entry.kind, text)?;
                 let encoded = jx2_data::utf8_to_tcvn3(text);
                 let (max_bytes, packet) = if *channel_id == TONG_CHANNEL_ID {
                     (
