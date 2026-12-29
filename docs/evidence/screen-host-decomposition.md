@@ -200,3 +200,7 @@ The pre-`TASK-24-06` SHA-256 of `crates/jx2-screens/src/host.rs` at `main` (`7fa
 **Rationale.** The click also failed on `ab78d516`. The mock returned after reading the client's `SyncEnd`, causing EOF. The intended TASK-15-48-04 disconnect modal then intercepted the click. Slow debug PAK loads can also exceed the 15-second receive idle timeout while the test holds back `SyncEnd`.
 
 **Alternatives.** Increasing the single-read timeout still lets the first packet close the connection. Dismissing the modal or suppressing production disconnect handling would conceal the premature EOF and weaken the test.
+
+## Addendum 2026-12-29 — TASK-24-10 host size
+
+**Decision.** Use approximately 2,140–2,440 lines for `host/mod.rs` after Phase A. The earlier 620-line estimate omitted retained code. At `432fb406`, `git show 432fb406:crates/jx2-screens/src/host/mod.rs` has 7,303 lines. `handle_input_inner` spans lines 1,655–6,638, leaving 2,319 lines outside the method. The six-module extraction keeps constructors, accessors, fonts and shared imports in place. `Get-Content crates/jx2-screens/src/host/mod.rs | Measure-Object` reports 2,356 lines including the final two test-module lines, with a 107-line coordinator.
