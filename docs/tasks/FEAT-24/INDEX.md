@@ -2,14 +2,14 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `1` | In Progress: `0` | Planned: `28`
+- **Aggregate Counts:** Total: `29` | Completed: `2` | In Progress: `0` | Planned: `27`
 
 ## Execution Queue & Task Status
 
 | Task ID | Workstream | Priority | Title | Complexity | Status | Depends On |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- |
 | [TASK-24-01](Task-24-01.md) | `WS-A` | `P0` | Extract shared `host/ui_helpers.rs` from `trade.rs` and `enhance.rs` | `Medium` | `[x]` Completed | — |
-| [TASK-24-02](Task-24-02.md) | `WS-A` | `P0` | Decompose `host/skill_screen.rs` into `host/skill_screen/` folder-module | `High` | `[ ]` Planned | [TASK-24-01](Task-24-01.md) |
+| [TASK-24-02](Task-24-02.md) | `WS-A` | `P0` | Decompose `host/skill_screen.rs` into `host/skill_screen/` folder-module | `High` | `[x]` Completed | [TASK-24-01](Task-24-01.md) |
 | [TASK-24-03](Task-24-03.md) | `WS-A` | `P1` | Decompose `host/guild.rs` into `host/guild/` folder-module | `High` | `[ ]` Planned | [TASK-24-01](Task-24-01.md) |
 | [TASK-24-04](Task-24-04.md) | `WS-A` | `P1` | Decompose `host/party.rs` into `host/party/` folder-module and isolate `hud_menu` | `Medium` | `[ ]` Planned | [TASK-24-01](Task-24-01.md) |
 | [TASK-24-05](Task-24-05.md) | `WS-A` | `P2` | Sweep `jx2-screens` callers to `host::ui_helpers` and remove duplicate helpers and shims | `Medium` | `[ ]` Planned | [TASK-24-02](Task-24-02.md), [TASK-24-03](Task-24-03.md), [TASK-24-04](Task-24-04.md) |
