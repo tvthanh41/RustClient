@@ -32,7 +32,7 @@ use jx2_ui::render::{
     collect_sprite_keys, DrawItem, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer,
     UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
-use jx2_ui::{DrawList, RectI, UiError, F3_PAPERDOLL_TEXTURE_ID};
+use jx2_ui::{DrawList, RectI, UiError, F3_PAPERDOLL_TEXTURE_ID, F3_PET_VIEW_TEXTURE_ID};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -65,6 +65,7 @@ struct ActiveWindow {
     role_preview_renderer: Option<RolePreviewRenderer>,
     f3_paperdoll_renderer: Option<RolePreviewRenderer>,
     f3_paperdoll_target: Option<F3PaperdollTarget>,
+    f3_pet_view_target: Option<F3PaperdollTarget>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
     synced_tree_revision: Option<u64>,
@@ -281,6 +282,7 @@ impl ScreenApp {
             role_preview_renderer: None,
             f3_paperdoll_renderer: None,
             f3_paperdoll_target: None,
+            f3_pet_view_target: None,
             host,
             sprite_source,
             synced_tree_revision: None,
@@ -497,6 +499,70 @@ impl ActiveWindow {
         }
     }
 
+    fn update_f3_pet_view(&mut self) {
+        if let Some((preview_state, vfs, (w, h))) = self.host.f3_pet_view_inputs() {
+            let size = (w.max(1), h.max(1));
+            let recreate = self.f3_pet_view_target.as_ref().is_none_or(|t| {
+                let extent = t.texture.size();
+                extent.width != size.0 || extent.height != size.1
+            });
+            if recreate {
+                let texture = self
+                    .context
+                    .device()
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("jx2_f3_pet_view_offscreen"),
+                        size: wgpu::Extent3d {
+                            width: size.0,
+                            height: size.1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                self.renderer.set_external_texture(
+                    self.context.device(),
+                    F3_PET_VIEW_TEXTURE_ID,
+                    &view,
+                );
+                self.f3_pet_view_target = Some(F3PaperdollTarget { texture, view });
+            }
+            let target = self
+                .f3_pet_view_target
+                .as_ref()
+                .expect("f3 pet view target initialized");
+            let preview_renderer = self.f3_paperdoll_renderer.get_or_insert_with(|| {
+                RolePreviewRenderer::with_shared_registry(
+                    self.context.device(),
+                    self.context.queue(),
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    size,
+                    vfs,
+                    self.host.shared_npc_res(vfs),
+                )
+            });
+            preview_renderer.render_to_view(
+                self.context.device(),
+                self.context.queue(),
+                &target.view,
+                size,
+                [0.0, 0.0, size.0 as f32, size.1 as f32],
+                Some(wgpu::Color::TRANSPARENT),
+                vfs,
+                preview_state,
+            );
+        } else if self.f3_pet_view_target.take().is_some() {
+            self.renderer
+                .remove_external_texture(F3_PET_VIEW_TEXTURE_ID);
+        }
+    }
+
     /// Syncs winit IME activation, purpose, and cursor area with the focused UI edit.
     /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
     fn sync_ime(&mut self) {
@@ -708,6 +774,7 @@ impl ApplicationHandler for ScreenApp {
                         // Includes offscreen RolePreviewRenderer::render_to_view recording and internal submit when F3 is open.
                         let t_paperdoll = Instant::now();
                         active.update_f3_paperdoll();
+                        active.update_f3_pet_view();
                         let paperdoll = t_paperdoll.elapsed();
                         let (frame_kind, world_record, ui_record, preview_render, submit) =
                             match frame_lists {

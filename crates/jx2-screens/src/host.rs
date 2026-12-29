@@ -136,22 +136,23 @@ use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
     bind_legacy_f4_widgets, compose_legacy_f3_layout, ext_bag_visible_rows, f3_equip_slot_at,
-    f3_paperdoll_rect, f4_bag_cell_at_for_page, is_f3_screen_hash, is_f4_primary_hash,
-    is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
+    f3_paperdoll_rect, f3_pet_view_rect, f4_bag_cell_at_for_page, is_f3_screen_hash,
+    is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
     prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ScreenLayer, ShellResult,
-    StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, WidgetId,
-    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
-    LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH,
-    LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH,
-    LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE,
-    SCRIPT_F3_FORCE_UNLOCK, SCRIPT_F3_ITEM_UNLOCKING, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1,
-    SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3, SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN,
-    SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE,
-    SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE, SCRIPT_F4_EX_BAG,
-    SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK,
-    SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM,
-    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    ItemScreenInput, LayoutDoc, LayoutLoader, ModelViewState, OpenScreen, PointI, RectI,
+    ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
+    WidgetFlags, WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F3_PAPERDOLL_TEXTURE_ID,
+    F3_PET_VIEW_TEXTURE_ID, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH,
+    LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH,
+    LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH,
+    LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F3_FORCE_UNLOCK,
+    SCRIPT_F3_ITEM_UNLOCKING, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
+    SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT,
+    SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE,
+    SCRIPT_F4_EXT_PREV_PAGE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE,
+    SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3,
+    SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL,
+    SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -925,6 +926,7 @@ struct WorldItems {
     role_status_show_bar_text: bool,
     compose_progress: Option<(i32, i32, String)>,
     f3_preview: RolePreviewState,
+    f3_pet_preview: RolePreviewState,
     role_resource: crate::role_preview::RoleResourceConfig,
     last_role_button_body_type: Option<u8>,
     show_coat: bool,
@@ -4704,6 +4706,7 @@ impl ScreenHost {
             role_status_show_bar_text: true,
             compose_progress: None,
             f3_preview: RolePreviewState::new(),
+            f3_pet_preview: RolePreviewState::new(),
             role_resource,
             last_role_button_body_type: None,
             show_coat: true,
@@ -5330,26 +5333,103 @@ impl ScreenHost {
         sync_f3_secondary_tab_gating(world, screen);
         let show_coat = world.show_coat;
         let active_tab = world.controller.active_f3_tab();
-        let f3_visible_tab0 = if active_tab == 0 {
+        let active_pet_display: Option<String> = if active_tab == 2 {
+            world
+                .session
+                .pet_summary()
+                .active_pet()
+                .and_then(|p| {
+                    world
+                        .session
+                        .sim
+                        .world
+                        .templates
+                        .effective_res_type(p.template_id)
+                })
+                .map(str::to_string)
+        } else {
+            None
+        };
+
+        let mut f3_visible_tab0 = false;
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))
+        {
+            if active_tab == 0 {
+                if let Some(id) = screen.tree.find("CheckButton") {
+                    screen.set_button_checked(id, show_coat);
+                }
+                if let Some((widget_id, _, _)) = f3_paperdoll_rect(&screen.tree) {
+                    screen.set_model_view(
+                        widget_id,
+                        ModelViewState::new().with_texture(F3_PAPERDOLL_TEXTURE_ID),
+                    );
+                    f3_visible_tab0 = true;
+                }
+            }
+
+            if active_tab == 2 {
+                if let Some((pet_id, _, _)) = f3_pet_view_rect(&screen.tree) {
+                    if let Some(npc_display_type) = active_pet_display {
+                        let next_target = RolePreviewTarget::NpcTemplate { npc_display_type };
+                        if world.f3_pet_preview.target.as_ref() != Some(&next_target) {
+                            let was_inactive = world.f3_pet_preview.target.is_none();
+                            world.f3_pet_preview.target = Some(next_target);
+                            if was_inactive {
+                                world.f3_pet_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
+                                world.f3_pet_preview.anim_time_s = 0.0;
+                            }
+                        }
+                        screen.set_model_view(
+                            pet_id,
+                            ModelViewState::new().with_texture(F3_PET_VIEW_TEXTURE_ID),
+                        );
+                    } else {
+                        world.f3_pet_preview.target = None;
+                        screen.set_model_view(pet_id, ModelViewState::default());
+                    }
+                } else {
+                    world.f3_pet_preview.target = None;
+                    if let Some(pet_id) = screen.tree.find("TabPage_2_PetView") {
+                        screen.set_model_view(pet_id, ModelViewState::default());
+                    }
+                }
+            } else {
+                world.f3_pet_preview.target = None;
+                if let Some(pet_id) = screen.tree.find("TabPage_2_PetView") {
+                    screen.set_model_view(pet_id, ModelViewState::default());
+                }
+            }
+
+            if !f3_visible_tab0 {
+                world.f3_preview.target = None;
+                for name in ["RoleImg", "SelfImage"] {
+                    if let Some(id) = screen.tree.find(name) {
+                        screen.set_model_view(id, ModelViewState::default());
+                    }
+                }
+            }
+        } else {
+            world.f3_preview.target = None;
+            world.f3_pet_preview.target = None;
             if let Some(screen) = self
                 .shell
                 .screens_mut()
                 .iter_mut()
-                .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))
+                .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
             {
-                if let Some(id) = screen.tree.find("CheckButton") {
-                    screen.set_button_checked(id, show_coat);
+                for name in ["RoleImg", "SelfImage", "TabPage_2_PetView"] {
+                    if let Some(id) = screen.tree.find(name) {
+                        screen.set_model_view(id, ModelViewState::default());
+                    }
                 }
-                f3_paperdoll_rect(&screen.tree).is_some()
-            } else {
-                false
             }
-        } else {
-            false
-        };
+        }
 
         if !f3_visible_tab0 {
-            world.f3_preview.target = None;
             return;
         }
 
@@ -15121,6 +15201,9 @@ impl ScreenHost {
             if world.f3_preview.target.is_some() {
                 world.f3_preview.advance((dt_ms as f32) / 1000.0);
             }
+            if world.f3_pet_preview.target.is_some() {
+                world.f3_pet_preview.advance((dt_ms as f32) / 1000.0);
+            }
             let _ = world.chat_view_arc();
             self.drain_and_apply_do_script_actions(now_ms);
             self.sync_legacy_party_hud_visibility();
@@ -15973,6 +16056,30 @@ impl ScreenHost {
         world.f3_preview.target.as_ref()?;
         Some((
             &world.f3_preview,
+            vfs,
+            (dst.width as u32, dst.height as u32),
+        ))
+    }
+
+    #[must_use]
+    pub fn f3_pet_view_inputs(
+        &self,
+    ) -> Option<(&RolePreviewState, &VirtualFileSystem, (u32, u32))> {
+        let world = self.world.as_ref()?;
+        if world.controller.active_f3_tab() != 2 {
+            return None;
+        }
+        let vfs = self.active_world_vfs()?.as_ref();
+        let screen = self
+            .shell
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))?;
+        let (_, dst, _) = f3_pet_view_rect(&screen.tree)?;
+        world.f3_pet_preview.target.as_ref()?;
+        Some((
+            &world.f3_pet_preview,
             vfs,
             (dst.width as u32, dst.height as u32),
         ))

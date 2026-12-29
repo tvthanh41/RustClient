@@ -193,6 +193,14 @@ pub struct ExternalTextureId(pub u32);
 
 /// Reserved external texture slot for the F3 3D character paperdoll preview.
 pub const F3_PAPERDOLL_TEXTURE_ID: ExternalTextureId = ExternalTextureId(1);
+/// Reserved external texture slot for F3 Tab 2 `TabPage_2_PetView` 3D pet preview.
+pub const F3_PET_VIEW_TEXTURE_ID: ExternalTextureId = ExternalTextureId(2);
+/// Reserved external texture slot for `KUiIbPreview` (`0xe497f5d8`) 3D try-on.
+// TODO(FEAT-15-46-03): bound by KUiIbPreview in host/ib_shop.rs and main.rs.
+pub const IB_PREVIEW_TEXTURE_ID: ExternalTextureId = ExternalTextureId(3);
+/// Base ID for dynamic `WndModel`/`WndModelDice`/`WndEffect` external view slots.
+// TODO(FEAT-15-46-03): allocated per active generic 3D widget in host.rs and main.rs.
+pub const DYNAMIC_VIEW_TEXTURE_ID_BASE: u32 = 16;
 
 /// Một mục trong draw list, giữ đúng thứ tự vẽ.
 #[derive(Debug, Clone, PartialEq)]
