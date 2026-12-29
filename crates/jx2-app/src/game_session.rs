@@ -3115,6 +3115,18 @@ impl GameSession {
         self.npc_dialog.view()
     }
 
+    /// Read-only portrait SPR path of the active NPC `Talk` dialogue, if any.
+    #[must_use]
+    pub fn npc_dialog_talk_portrait_spr(&self) -> Option<&str> {
+        self.npc_dialog.talk_portrait_spr()
+    }
+
+    /// Read-only speaker NPC ID of the active NPC `Talk` dialogue, if any.
+    #[must_use]
+    pub fn npc_dialog_talk_speaker_npc_id(&self) -> Option<u32> {
+        self.npc_dialog.talk_speaker_npc_id()
+    }
+
     /// Read-only view of an active `S2C 0x7c` countdown choice prompt (`KUiCountDown`).
     #[must_use]
     pub fn countdown_dialog_view(&self) -> Option<&CountDownDialogView> {

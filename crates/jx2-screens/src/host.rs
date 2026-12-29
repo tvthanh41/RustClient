@@ -1511,6 +1511,11 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
             docs.push(doc);
         }
     }
+    if let Some(talk2) =
+        load_optional_layout(archives, npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH)
+    {
+        docs.push(npc_dialog_panel::prepare_legacy_npc_talk_layout(&talk2));
+    }
     if let Some(msg_sel) = load_optional_layout(archives, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH)
     {
         docs.push(npc_dialog_panel::prepare_legacy_msg_sel_layout(&msg_sel));
@@ -6456,10 +6461,20 @@ impl ScreenHost {
                                 input_view.as_ref(),
                                 |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                             );
+                            npc_dialog_panel::sync_talk_portrait_widget(
+                                &mut self.shell,
+                                world.session.npc_dialog_talk_portrait_spr(),
+                                world.session.npc_dialog_talk_speaker_npc_id(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
+                            );
                         } else {
                             let _ = close_screen_by_hash(
                                 &mut self.shell,
                                 npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                            );
+                            let _ = close_screen_by_hash(
+                                &mut self.shell,
+                                npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH,
                             );
                             let _ = close_screen_by_hash(
                                 &mut self.shell,
@@ -10499,10 +10514,20 @@ impl ScreenHost {
                                         input_view.as_ref(),
                                         |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                                     );
+                                    npc_dialog_panel::sync_talk_portrait_widget(
+                                        &mut self.shell,
+                                        world.session.npc_dialog_talk_portrait_spr(),
+                                        world.session.npc_dialog_talk_speaker_npc_id(),
+                                        |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
+                                    );
                                 } else {
                                     let _ = close_screen_by_hash(
                                         &mut self.shell,
                                         npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                                    );
+                                    let _ = close_screen_by_hash(
+                                        &mut self.shell,
+                                        npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH,
                                     );
                                     let _ = close_screen_by_hash(
                                         &mut self.shell,
@@ -11237,6 +11262,11 @@ impl ScreenHost {
         }
         if close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH) {
             closed = Some(npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        } else if close_screen_by_hash(
+            &mut self.shell,
+            npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH,
+        ) {
+            closed = Some(npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH);
         } else if close_screen_by_hash(&mut self.shell, npc_dialog_panel::NPC_TALK_INFO_HASH) {
             closed = Some(npc_dialog_panel::NPC_TALK_INFO_HASH);
         }
@@ -17309,6 +17339,7 @@ fn sync_npc_dialog_panels_inner(
 
     if matches!(dialog_view, Some(ActiveNpcDialogView::Say { .. })) {
         let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH);
         let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_TALK_INFO_HASH);
         if !shell
             .screens()
@@ -17334,11 +17365,20 @@ fn sync_npc_dialog_panels_inner(
             .iter()
             .any(|s| npc_dialog_panel::is_npc_talk_info_hash(s.hash))
         {
+            let preferred_talk_hash = if shell
+                .loader()
+                .by_hash(npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH)
+                .is_some()
+            {
+                npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH
+            } else {
+                npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH
+            };
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
                 audio,
-                npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                preferred_talk_hash,
                 npc_dialog_panel::NPC_TALK_INFO_HASH,
                 false,
             );
@@ -17347,6 +17387,7 @@ fn sync_npc_dialog_panels_inner(
         let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
         let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_MSG_SEL_HASH);
         let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH);
         let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_TALK_INFO_HASH);
     }
 
@@ -17417,6 +17458,12 @@ fn sync_npc_dialog_panels_inner(
         shell,
         dialog_view.as_ref(),
         input_view.as_ref(),
+        |hash| sprite_exists_in_pak(pak_source, hash),
+    );
+    npc_dialog_panel::sync_talk_portrait_widget(
+        shell,
+        world.session.npc_dialog_talk_portrait_spr(),
+        world.session.npc_dialog_talk_speaker_npc_id(),
         |hash| sprite_exists_in_pak(pak_source, hash),
     );
 }
