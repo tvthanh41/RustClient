@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_social::{FriendActionRequest, FriendListStore, RelationKind, SPOUSE_GROUP_NAME};
+use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_social::{FriendActionRequest, FriendPanelView, RelationKind, SPOUSE_GROUP_NAME};
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::{list_spec, ListModel, TextMetrics};
 use jx2_ui::{
@@ -83,7 +83,6 @@ struct VisibleFriendRow {
 
 #[derive(Debug, Default)]
 pub(crate) struct FriendsUiState {
-    store: FriendListStore,
     active_tab: FriendTab,
     selected_index: usize,
     sync_requested: bool,
@@ -93,16 +92,6 @@ pub(crate) struct FriendsUiState {
 }
 
 impl FriendsUiState {
-    #[cfg(test)]
-    pub(crate) fn store(&self) -> &FriendListStore {
-        &self.store
-    }
-
-    #[cfg(test)]
-    pub(crate) fn store_mut(&mut self) -> &mut FriendListStore {
-        &mut self.store
-    }
-
     #[cfg(test)]
     pub(crate) fn status_banner(&self) -> Option<&str> {
         self.status_banner.as_deref()
@@ -124,8 +113,7 @@ impl FriendsUiState {
         }
     }
 
-    fn visible_rows(&self) -> Vec<VisibleFriendRow> {
-        let view = self.store.view();
+    fn visible_rows(&self, view: &FriendPanelView) -> Vec<VisibleFriendRow> {
         let unit_matches = |g: &jx2_social::FriendGroupView, unit: &str| -> bool {
             if g.unit.is_empty() {
                 g.group == unit
@@ -189,8 +177,8 @@ impl FriendsUiState {
         rows
     }
 
-    fn selected_row(&self) -> Option<VisibleFriendRow> {
-        let mut rows = self.visible_rows();
+    fn selected_row(&self, view: &FriendPanelView) -> Option<VisibleFriendRow> {
+        let mut rows = self.visible_rows(view);
         if rows.is_empty() {
             None
         } else {
@@ -199,18 +187,8 @@ impl FriendsUiState {
         }
     }
 
-    fn selected_member_name(&self) -> Option<String> {
-        self.selected_row().map(|row| row.name)
-    }
-
-    fn sync_local_player_name(&mut self, session: &GameSession) {
-        let local_name = session
-            .sim
-            .world
-            .local_player
-            .and_then(|key| session.sim.world.get(key))
-            .map(|entity| entity.name.clone());
-        self.store.set_local_player_name(local_name);
+    fn selected_member_name(&self, view: &FriendPanelView) -> Option<String> {
+        self.selected_row(view).map(|row| row.name)
     }
 
     fn selected_world_player_name(session: &GameSession) -> Option<String> {
@@ -225,20 +203,15 @@ impl FriendsUiState {
             .map(|ent| ent.name.clone())
     }
 
+    /// Dispatches a `C2S 0x72` or local blacklist action through `GameSession`'s authoritative friend store (§1).
     fn dispatch_friend_action(
         &mut self,
         req: FriendActionRequest,
         session: &mut GameSession,
     ) -> bool {
-        // TODO(FEAT-23-STAGE2): route S2C 0x3e updates from GameSession into FriendListStore.
-        match self.store.prepare_action(&req) {
-            Ok(Some(pkt)) => {
-                session.queue_client_packet(pkt);
-                self.status_banner = self.store.view().last_notice;
-                true
-            }
-            Ok(None) => {
-                self.status_banner = self.store.view().last_notice;
+        match session.prepare_friend_action(&req) {
+            Ok(_) => {
+                self.status_banner = session.friend_view().last_notice;
                 true
             }
             Err(err) => {
@@ -357,8 +330,8 @@ impl FriendsUiState {
         });
     }
 
-    fn sync_widget_labels(&self, screen: &mut OpenScreen) {
-        let invis_label = if self.store.check_invisible() {
+    fn sync_widget_labels(&self, screen: &mut OpenScreen, view: &FriendPanelView) {
+        let invis_label = if view.check_invisible {
             "Invisible: ON"
         } else {
             "Invisible: OFF"
@@ -375,7 +348,7 @@ impl FriendsUiState {
     }
 
     /// Synchronizes `MemberList` (`WndList`) and `FriendScroll` (`WndScrollBar`) with `visible_rows()`.
-    fn sync_member_list(&mut self, screen: &mut OpenScreen) {
+    fn sync_member_list(&mut self, screen: &mut OpenScreen, view: &FriendPanelView) {
         let Some(list_id) = screen.tree.find("MemberList") else {
             return;
         };
@@ -392,7 +365,7 @@ impl FriendsUiState {
                 }
             }
         }
-        let rows = self.visible_rows();
+        let rows = self.visible_rows(view);
         let items: Vec<String> = rows
             .iter()
             .map(|r| {
@@ -440,13 +413,13 @@ impl FriendsUiState {
         }
     }
 
-    fn sync_open_member_lists(&mut self, shell: &mut DawnUiShell) {
+    fn sync_open_member_lists(&mut self, shell: &mut DawnUiShell, view: &FriendPanelView) {
         for screen in shell
             .screens_mut()
             .iter_mut()
             .filter(|s| Self::is_own_screen_hash(s.hash))
         {
-            self.sync_member_list(screen);
+            self.sync_member_list(screen, view);
         }
     }
 }
@@ -490,7 +463,6 @@ impl ParityScreenModule for FriendsUiState {
         if target != OpenTarget::Friends {
             return false;
         }
-        self.sync_local_player_name(ctx.session);
         if ctx
             .shell
             .screens()
@@ -512,6 +484,7 @@ impl ParityScreenModule for FriendsUiState {
             FRIENDS_PANEL_HASH,
             false,
         ) {
+            let view = ctx.session.friend_view();
             if let Some(screen) = ctx
                 .shell
                 .screens_mut()
@@ -519,8 +492,8 @@ impl ParityScreenModule for FriendsUiState {
                 .find(|s| s.hash == open_hash)
             {
                 self.bind_friend_widgets(screen, ctx.pak_source);
-                self.sync_widget_labels(screen);
-                self.sync_member_list(screen);
+                self.sync_widget_labels(screen, &view);
+                self.sync_member_list(screen, &view);
             }
         }
         true
@@ -534,7 +507,8 @@ impl ParityScreenModule for FriendsUiState {
             if let Ok(idx) = idx_str.trim().parse::<usize>() {
                 self.active_tab = FriendTab::from_index(idx);
                 self.selected_index = 0;
-                self.sync_open_member_lists(ctx.shell);
+                let view = ctx.session.friend_view();
+                self.sync_open_member_lists(ctx.shell, &view);
                 return true;
             }
         }
@@ -549,7 +523,6 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_INTERACTIVE_ADD_FRIEND => {
-                self.sync_local_player_name(ctx.session);
                 if let Some(target_name) = Self::selected_world_player_name(ctx.session) {
                     let _ = self.dispatch_friend_action(
                         FriendActionRequest::AddRelation {
@@ -564,7 +537,6 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_FRIENDS_ADD_NEAREST => {
-                self.sync_local_player_name(ctx.session);
                 if let Some(target_name) = Self::selected_world_player_name(ctx.session) {
                     let rel_type = match self.active_tab {
                         FriendTab::Enemies => RelationKind::Enemy,
@@ -591,7 +563,7 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_FRIENDS_WHISPER => {
-                if let Some(name) = self.selected_member_name() {
+                if let Some(name) = self.selected_member_name(&ctx.session.friend_view()) {
                     let _ = crate::host::prefill_chat_input(
                         ctx.shell,
                         ctx.pak_source,
@@ -605,7 +577,7 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_FRIENDS_TOGGLE_INVIS => {
-                let next = !self.store.check_invisible();
+                let next = !ctx.session.friend_view().check_invisible;
                 let _ = self.dispatch_friend_action(
                     FriendActionRequest::SetCheckInvisible(next),
                     ctx.session,
@@ -613,7 +585,7 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_FRIENDS_BLACKLIST_SELECTED => {
-                if let Some(name) = self.selected_member_name() {
+                if let Some(name) = self.selected_member_name(&ctx.session.friend_view()) {
                     let _ = self.dispatch_friend_action(
                         FriendActionRequest::AddBlackList { name },
                         ctx.session,
@@ -622,7 +594,8 @@ impl ParityScreenModule for FriendsUiState {
                 true
             }
             SCRIPT_FRIENDS_REMOVE_SELECTED => {
-                if let Some(row) = self.selected_row() {
+                let view = ctx.session.friend_view();
+                if let Some(row) = self.selected_row(&view) {
                     match self.active_tab {
                         FriendTab::Blacklist => {
                             let _ = self.dispatch_friend_action(
@@ -631,9 +604,7 @@ impl ParityScreenModule for FriendsUiState {
                             );
                         }
                         FriendTab::Friends | FriendTab::FamilyAndSpouse | FriendTab::Enemies => {
-                            let remaining: Vec<String> = self
-                                .store
-                                .view()
+                            let remaining: Vec<String> = view
                                 .groups
                                 .into_iter()
                                 .filter(|g| g.group == row.raw_group)
@@ -655,15 +626,17 @@ impl ParityScreenModule for FriendsUiState {
             }
             SCRIPT_FRIENDS_PREV => {
                 self.selected_index = self.selected_index.saturating_sub(1);
-                self.sync_open_member_lists(ctx.shell);
+                let view = ctx.session.friend_view();
+                self.sync_open_member_lists(ctx.shell, &view);
                 true
             }
             SCRIPT_FRIENDS_NEXT => {
-                let len = self.visible_rows().len();
+                let view = ctx.session.friend_view();
+                let len = self.visible_rows(&view).len();
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
-                self.sync_open_member_lists(ctx.shell);
+                self.sync_open_member_lists(ctx.shell, &view);
                 true
             }
             _ => false,
@@ -688,17 +661,19 @@ impl ParityScreenModule for FriendsUiState {
         match code {
             KeyCode::ArrowUp => {
                 self.selected_index = self.selected_index.saturating_sub(1);
-                self.sync_open_member_lists(ctx.shell);
+                let view = ctx.session.friend_view();
+                self.sync_open_member_lists(ctx.shell, &view);
                 result.consumed = true;
                 result.redraw = true;
                 true
             }
             KeyCode::ArrowDown => {
-                let len = self.visible_rows().len();
+                let view = ctx.session.friend_view();
+                let len = self.visible_rows(&view).len();
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
-                self.sync_open_member_lists(ctx.shell);
+                self.sync_open_member_lists(ctx.shell, &view);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -707,20 +682,38 @@ impl ParityScreenModule for FriendsUiState {
         }
     }
 
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if let ParityS2cEvent::FriendRelationSync(_) = event {
+            let view = ctx.session.friend_view();
+            self.status_banner = view.last_notice.clone();
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| Self::is_own_screen_hash(s.hash))
+            {
+                self.sync_widget_labels(screen, &view);
+                self.sync_member_list(screen, &view);
+            }
+            return true;
+        }
+        false
+    }
+
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
+        let view = ctx.session.friend_view();
         if let Some(screen) = ctx
             .shell
             .screens_mut()
             .iter_mut()
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
-            self.sync_widget_labels(screen);
-            self.sync_member_list(screen);
+            self.sync_widget_labels(screen, &view);
+            self.sync_member_list(screen, &view);
         }
     }
 
     fn reset(&mut self) {
-        self.store.clear();
         self.active_tab = FriendTab::Friends;
         self.selected_index = 0;
         self.sync_requested = false;
@@ -734,13 +727,23 @@ impl ParityScreenModule for FriendsUiState {
 mod tests {
     use super::*;
     use crate::role_select::panel_clip_rect;
-    use jx2_protocol::{ClientPacket, S2cFriendRelationGroup, S2cFriendRelationMember};
+    use jx2_protocol::{
+        ClientPacket, ProtocolDispatcher, S2cFriendRelationGroup, S2cFriendRelationMember,
+        S2cFriendRelationSync, ServerPacket,
+    };
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::{DrawList, LayoutLoader, PointI};
     use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
     use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    fn feed_friend_sync(session: &mut GameSession, sync: S2cFriendRelationSync) {
+        let bytes = ProtocolDispatcher::new()
+            .encode_s2c(&ServerPacket::FriendRelationSync(Box::new(sync)))
+            .expect("encode S2C 0x3e");
+        assert!(session.feed_network_frame(&bytes));
+    }
 
     fn test_session() -> Option<GameSession> {
         let client_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
@@ -769,7 +772,7 @@ mod tests {
             eprintln!("Skipping friends host test: client data dir missing");
             return;
         };
-        let mut state = FriendsUiState::default();
+        let state = FriendsUiState::default();
         let mut docs = Vec::new();
         state.default_layouts(&mut docs);
         docs.push(crate::host::chat::chat_panel_layout());
@@ -788,6 +791,7 @@ mod tests {
             now_ms: 100,
         };
 
+        let mut state = FriendsUiState::default();
         assert!(state.handle_open_target(OpenTarget::Friends, "friend", &mut ctx));
         assert!(ctx
             .shell
@@ -804,8 +808,9 @@ mod tests {
             ))]
         );
 
-        state.store_mut().apply_friend_relation_sync(
-            &jx2_protocol::S2cFriendRelationSync::Snapshot {
+        feed_friend_sync(
+            ctx.session,
+            S2cFriendRelationSync::Snapshot {
                 header_byte: 0,
                 groups: vec![S2cFriendRelationGroup {
                     group: "Hảo hữu".to_owned(),
@@ -841,7 +846,12 @@ mod tests {
             &UiAction::RunScript(SCRIPT_FRIENDS_BLACKLIST_SELECTED.to_owned()),
             &mut ctx,
         ));
-        assert!(state.store().is_blacklisted("KiemKhach"));
+        assert!(ctx
+            .session
+            .friend_view()
+            .blacklist
+            .iter()
+            .any(|name| name == "KiemKhach"));
         assert!(ctx.session.drain_outbound_packets().is_empty());
     }
 
@@ -869,8 +879,9 @@ mod tests {
             now_ms: 100,
         };
 
-        state.store_mut().apply_friend_relation_sync(
-            &jx2_protocol::S2cFriendRelationSync::Snapshot {
+        feed_friend_sync(
+            ctx.session,
+            S2cFriendRelationSync::Snapshot {
                 header_byte: 0,
                 groups: vec![
                     S2cFriendRelationGroup {
@@ -971,7 +982,6 @@ mod tests {
             "load_layouts must load 0x701d_2957 from real PAKs"
         );
 
-        let mut state = FriendsUiState::default();
         let members: Vec<S2cFriendRelationMember> = (0..25)
             .map(|i| S2cFriendRelationMember {
                 online: i % 2 == 0,
@@ -979,8 +989,9 @@ mod tests {
                 friendliness: i as u32,
             })
             .collect();
-        state.store_mut().apply_friend_relation_sync(
-            &jx2_protocol::S2cFriendRelationSync::Snapshot {
+        feed_friend_sync(
+            &mut session,
+            S2cFriendRelationSync::Snapshot {
                 header_byte: 0,
                 groups: vec![S2cFriendRelationGroup {
                     group: "Hảo hữu".to_owned(),
@@ -1004,6 +1015,7 @@ mod tests {
             now_ms: 100,
         };
 
+        let mut state = FriendsUiState::default();
         assert!(state.handle_open_target(OpenTarget::Friends, "friend", &mut ctx));
         let screen = ctx
             .shell
@@ -1101,6 +1113,11 @@ mod tests {
             screen.tree.list_model_mut(list_id).unwrap().selected = Some(2);
         }
         state.tick(&mut ctx, &metrics);
-        assert_eq!(state.selected_member_name().as_deref(), Some("Friend02"));
+        assert_eq!(
+            state
+                .selected_member_name(&ctx.session.friend_view())
+                .as_deref(),
+            Some("Friend02")
+        );
     }
 }
