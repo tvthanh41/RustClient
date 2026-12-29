@@ -3,6 +3,7 @@
 //! ([`GuildStore`], [`GuildPanelView`]), friends/relations ([`FriendListStore`], [`FriendPanelView`]),
 //! and mailbox state ([`MailStore`], [`MailPanelView`]).
 
+mod emote;
 mod friends;
 mod grammar;
 mod guild;
@@ -11,6 +12,13 @@ mod party;
 mod player_menu;
 mod store;
 mod view;
+
+pub use emote::{
+    ChatActionEntry, EmoteCatalog, EmotionActionEntry, FaceEmoteEntry, GestureButtonEntry,
+    CHAT_ACTION_INI_HASH, CHAT_ACTION_INI_PATH, EMOTION_ACTION_TABLE_HASH,
+    EMOTION_ACTION_TABLE_PATH, FACE_CATALOG_INI_HASH, FACE_CATALOG_INI_PATH,
+    GESTURE_CATALOG_INI_HASH, GESTURE_CATALOG_INI_PATH,
+};
 
 pub use friends::{
     build_add_friend_relation_packet, build_friend_group_batch_packet,

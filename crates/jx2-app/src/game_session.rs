@@ -817,6 +817,7 @@ pub struct GameSession {
     news_marquee: NewsMarqueeState,
     friends: jx2_social::FriendListStore,
     mail: jx2_social::MailStore,
+    emote_catalog: jx2_social::EmoteCatalog,
     master_prentice: Option<MasterPrenticeState>,
     master_prentice_sync_requested: bool,
     master_prentice_epoch: u64,
@@ -936,6 +937,7 @@ impl GameSession {
             news_marquee: NewsMarqueeState::default(),
             friends: jx2_social::FriendListStore::new(),
             mail: jx2_social::MailStore::new(),
+            emote_catalog: jx2_social::EmoteCatalog::default(),
             master_prentice: None,
             master_prentice_sync_requested: false,
             master_prentice_epoch: 0,
@@ -4528,7 +4530,7 @@ impl GameSession {
         self.pet_templates = PetTemplateTable::from_vfs_optional(vfs);
     }
 
-    /// Loads optional chat filter, chat cost, and channel interval tables from VFS.
+    /// Loads optional chat filter, chat cost, channel interval, and emote tables from VFS.
     pub fn configure_social_tables_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
         if let Ok(bytes) = vfs.read_file(jx2_social::CHAT_SENT_FILTER_PATH) {
             self.chat.load_sent_filter(&bytes);
@@ -4539,6 +4541,33 @@ impl GameSession {
         if let Ok(bytes) = vfs.read_file_by_hash(jx2_social::CHAT_PANEL_LEFT_INI_HASH) {
             self.chat.load_channel_intervals(&bytes);
         }
+        let emotion = vfs
+            .read_file_by_hash(jx2_social::EMOTION_ACTION_TABLE_HASH)
+            .ok();
+        let faces = vfs
+            .read_file_by_hash(jx2_social::FACE_CATALOG_INI_HASH)
+            .ok();
+        let gestures = vfs
+            .read_file_by_hash(jx2_social::GESTURE_CATALOG_INI_HASH)
+            .ok();
+        let chat_actions = vfs.read_file_by_hash(jx2_social::CHAT_ACTION_INI_HASH).ok();
+        self.emote_catalog = jx2_social::EmoteCatalog::from_table_bytes(
+            emotion.as_deref(),
+            faces.as_deref(),
+            gestures.as_deref(),
+            chat_actions.as_deref(),
+        );
+    }
+
+    /// Returns the loaded emote, face, gesture, and chat-action catalog.
+    #[must_use]
+    pub fn emote_catalog(&self) -> &jx2_social::EmoteCatalog {
+        &self.emote_catalog
+    }
+
+    /// Installs or replaces the session's emote catalog (consumed by `TASK-15-42-02`).
+    pub fn set_emote_catalog(&mut self, catalog: jx2_social::EmoteCatalog) {
+        self.emote_catalog = catalog;
     }
 
     /// Returns `true` once any `S2C 0x3e` relation packet has been processed in this session.
