@@ -937,7 +937,7 @@ struct WorldItems {
     input_pos_modal: crate::world_map::InputPosModalState,
     world_map_search: crate::world_map::WorldMapSearchState,
     world_map_tooltips: jx2_ui::TooltipManager<u16>,
-    pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
+    pub(crate) player_menu: Option<player_interact::ExtendedPlayerSocialMenuState>,
     shortcuts: ShortcutRuntime,
     shortcuts_modified: bool,
     initial_shortcut_bytes: Option<Vec<u8>>,
@@ -6385,7 +6385,7 @@ impl ScreenHost {
         {
             let menu_click = self.world.as_mut().and_then(|world| {
                 world.player_menu.take().map(|menu| {
-                    player_interact::hit_player_social_menu(
+                    player_interact::hit_extended_player_social_menu(
                         &menu,
                         self.shell.viewport(),
                         self.last_cursor,
@@ -6397,8 +6397,9 @@ impl ScreenHost {
                     world.hovered_world_target = None;
                 }
                 if let Some(action) = maybe_action {
+                    use player_interact::ExtendedPlayerSocialAction as MenuAction;
                     match action {
-                        player_interact::PlayerSocialAction::Whisper(name) => {
+                        MenuAction::Whisper(name) => {
                             let _ = prefill_chat_input(
                                 &mut self.shell,
                                 self.pak_source.as_ref(),
@@ -6406,37 +6407,91 @@ impl ScreenHost {
                                 &format!("/{name} "),
                             );
                         }
-                        player_interact::PlayerSocialAction::Party(req) => {
+                        MenuAction::InviteParty(req) => {
                             if let Some(world) = self.world.as_mut() {
                                 if !self.game_transport.is_connected() {
                                     world.party_ui.status_banner = Some(party::format_party_error(
                                         jx2_social::PartyActionError::Disconnected,
                                     ));
                                 } else {
-                                    match world.session.request_party_action(req) {
-                                        Ok(_) => world.party_ui.status_banner = None,
-                                        Err(err) => {
-                                            world.party_ui.status_banner =
-                                                Some(party::format_party_error(err));
-                                        }
-                                    }
+                                    world.party_ui.status_banner = world
+                                        .session
+                                        .request_party_action(req)
+                                        .err()
+                                        .map(party::format_party_error);
                                 }
                             }
                         }
-                        player_interact::PlayerSocialAction::InviteTrade(target_dw_id) => {
+                        MenuAction::Trade(target_dw_id) => {
                             let trade_res = self.request_trade_with_target(target_dw_id);
                             if let Some(world) = self.world.as_mut() {
                                 world.party_ui.status_banner =
                                     trade_res.err().map(trade::format_trade_error);
                             }
                         }
-                        player_interact::PlayerSocialAction::InspectStall(seller_dw_id) => {
+                        MenuAction::InspectStall(seller_dw_id) => {
                             let inspect_res = self.inspect_stalling_entity(seller_dw_id);
                             if let Some(world) = self.world.as_mut() {
                                 world.party_ui.status_banner =
                                     inspect_res.err().map(stall::format_stall_error);
                             }
                         }
+                        MenuAction::Follow(target_dw_id) => {
+                            if let Some(world) = self.world.as_mut() {
+                                let _ =
+                                    world.session.sim.world.select_entity_by_dw_id(target_dw_id);
+                                world.party_ui.status_banner =
+                                    Some(format!("Following target {target_dw_id} (selected)."));
+                            }
+                        }
+                        MenuAction::AddFriend(_)
+                        | MenuAction::ViewEquip(_)
+                        | MenuAction::GuildInvite(_)
+                        | MenuAction::Duel(_) => {
+                            if let Some(world) = self.world.as_mut() {
+                                if !self.game_transport.is_connected() {
+                                    world.party_ui.status_banner = Some(party::format_party_error(
+                                        jx2_social::PartyActionError::Disconnected,
+                                    ));
+                                } else {
+                                    match player_interact::build_extended_player_social_packet(
+                                        &action,
+                                    ) {
+                                        Ok(Some(pkt)) => {
+                                            world.session.queue_client_packet(pkt);
+                                            world.party_ui.status_banner = None;
+                                        }
+                                        Ok(None) => world.party_ui.status_banner = None,
+                                        Err(err) => {
+                                            world.party_ui.status_banner =
+                                                Some(format!("Friend error: {err:?}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        MenuAction::Blacklist(name) => {
+                            if let Some(world) = self.world.as_mut() {
+                                match world.session.prepare_friend_action(
+                                    &jx2_social::FriendActionRequest::AddBlackList { name },
+                                ) {
+                                    Ok(_) => {
+                                        world.party_ui.status_banner =
+                                            world.session.friend_view().last_notice;
+                                    }
+                                    Err(err) => {
+                                        world.party_ui.status_banner =
+                                            Some(format!("Friend error: {err:?}"));
+                                    }
+                                }
+                            }
+                        }
+                        MenuAction::CopyName(name) => {
+                            if let Some(world) = self.world.as_mut() {
+                                world.party_ui.status_banner = Some(format!("Copied name: {name}"));
+                            }
+                        }
+                        MenuAction::Cancel => {}
                     }
                 }
                 return ShellResult {
@@ -8571,33 +8626,45 @@ impl ScreenHost {
                             ) {
                                 result.consumed = true;
                                 result.redraw = true;
-                            } else if !result.consumed
-                                && !had_modal
-                                && !self.shell.has_modal()
-                                && !is_pointer_blocked_by_synthetic_map(
+                            } else {
+                                let party_view = world.session.party_view();
+                                if party::handle_party_scroll(
                                     &self.shell,
-                                    world,
+                                    &party_view,
                                     self.last_cursor,
-                                )
-                                && world.player_menu.is_none()
-                                && !self.shell.is_input_consumed_at(self.last_cursor)
-                            {
-                                let prev_zoom = world.camera.zoom;
-                                if *delta_y > 0.0 {
-                                    world
-                                        .map_runtime
-                                        .camera_controller_mut()
-                                        .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                    *delta_y,
+                                    &mut world.party_ui,
+                                ) {
                                     result.consumed = true;
-                                } else if *delta_y < 0.0 {
-                                    world
-                                        .map_runtime
-                                        .camera_controller_mut()
-                                        .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
-                                    result.consumed = true;
-                                }
-                                if world.camera.zoom != prev_zoom {
                                     result.redraw = true;
+                                } else if !result.consumed
+                                    && !had_modal
+                                    && !self.shell.has_modal()
+                                    && !is_pointer_blocked_by_synthetic_map(
+                                        &self.shell,
+                                        world,
+                                        self.last_cursor,
+                                    )
+                                    && world.player_menu.is_none()
+                                    && !self.shell.is_input_consumed_at(self.last_cursor)
+                                {
+                                    let prev_zoom = world.camera.zoom;
+                                    if *delta_y > 0.0 {
+                                        world
+                                            .map_runtime
+                                            .camera_controller_mut()
+                                            .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                        result.consumed = true;
+                                    } else if *delta_y < 0.0 {
+                                        world
+                                            .map_runtime
+                                            .camera_controller_mut()
+                                            .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                        result.consumed = true;
+                                    }
+                                    if world.camera.zoom != prev_zoom {
+                                        result.redraw = true;
+                                    }
                                 }
                             }
                         }
@@ -11185,16 +11252,17 @@ impl ScreenHost {
                                 )
                             {
                                 let party_role = world.session.party_view().role;
-                                world.player_menu = Some(player_interact::PlayerSocialMenuState {
-                                    target_dw_id,
-                                    target_name,
-                                    anchor: self.last_cursor,
-                                    can_inspect_stall,
-                                    party_action: player_interact::party_action_for_target(
-                                        party_role,
+                                world.player_menu =
+                                    Some(player_interact::ExtendedPlayerSocialMenuState {
                                         target_dw_id,
-                                    ),
-                                });
+                                        target_name,
+                                        anchor: self.last_cursor,
+                                        can_inspect_stall,
+                                        party_action: player_interact::party_action_for_target(
+                                            party_role,
+                                            target_dw_id,
+                                        ),
+                                    });
                                 result.consumed = true;
                                 result.redraw = true;
                             } else if world.player_menu.take().is_some() {
@@ -16511,7 +16579,7 @@ impl ScreenHost {
             }
             if !self.shell.has_modal() {
                 if let Some(menu) = world.player_menu.as_ref() {
-                    player_interact::draw_player_social_menu(&mut list, viewport, menu);
+                    player_interact::draw_extended_player_social_menu(&mut list, viewport, menu);
                 }
                 if let Some(pending) = world.skill_ui.pending_drag {
                     skill_screen::draw_pending_skill_drag_cursor(

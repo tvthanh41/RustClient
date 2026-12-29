@@ -282,7 +282,7 @@ pub(crate) struct PartyUiState {
     pub selected_member_dw_id: Option<u32>,
     pub selected_nearby_dw_id: Option<u32>,
     pub status_banner: Option<String>,
-    // TODO(FEAT-23-STAGE2): wire KUiTeamOverview click-menu & handle_party_scroll into host.rs.
+    // TODO(FEAT-23-STAGE2): wire KUiTeamOverview click-menu into host.rs.
     pub nearby_scroll: usize,
     pub help_open: bool,
     #[allow(dead_code)]
@@ -2174,7 +2174,6 @@ pub(crate) fn handle_party_click(
 }
 
 /// Applies mouse-wheel scrollback on the nearby players list when the Party panel is topmost.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs scroll dispatch.
 pub(crate) fn handle_party_scroll(
     shell: &DawnUiShell,
     view: &PartyPanelView,
