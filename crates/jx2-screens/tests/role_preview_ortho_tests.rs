@@ -432,15 +432,16 @@ fn assert_preview_feet_and_head_bounds(
     let (state, _, viewport_rect) = host
         .role_preview_inputs()
         .unwrap_or_else(|| panic!("{label}: role_preview_inputs must be Some"));
-    match state.target {
+    match &state.target {
         Some(RolePreviewTarget::RoleSelect { body_type, .. })
         | Some(RolePreviewTarget::CreateRole { body_type }) => {
             assert_eq!(
-                body_type, expected_body_type,
+                *body_type, expected_body_type,
                 "{label}: unexpected body_type"
             );
         }
         None => panic!("{label}: preview target must be Some"),
+        other => panic!("{label}: unexpected preview target {other:?}"),
     }
 
     let expected_box_w = PREVIEW_ORTHO_WORLD_WIDTH * case.expected_scale;

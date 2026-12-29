@@ -14,8 +14,8 @@ use jx2_render::material::{
 use jx2_render::{
     build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text,
     decorate_trans_matrix, hash_gbk_path, read_vfs_gbk, AnimationSetFile, CharacterBodyType,
-    EntityRenderPipeline, EntityTextureCache, MaterialFile, MaterialSubset, MeshFile, Model3D,
-    NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
+    EntityRenderPipeline, EntityTextureCache, LogicalAction, MaterialFile, MaterialSubset,
+    MeshFile, Model3D, NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{decorate_effect_slot_key, mount_aura_decorate_key};
@@ -338,6 +338,9 @@ pub enum RolePreviewTarget {
     },
     CreateRole {
         body_type: u8,
+    },
+    NpcTemplate {
+        npc_display_type: String,
     },
 }
 
@@ -772,7 +775,7 @@ impl RolePreviewRenderer {
         vfs: &VirtualFileSystem,
         target: &RolePreviewTarget,
     ) -> (Vec<Model3D>, Vec<Option<&'static str>>) {
-        match *target {
+        match target {
             RolePreviewTarget::RoleSelect {
                 body_type,
                 head_res_id,
@@ -787,7 +790,7 @@ impl RolePreviewRenderer {
                 mount_res_id,
                 ..
             } => {
-                let normalized_body_type = if body_type < 4 { body_type } else { 0 };
+                let normalized_body_type = if *body_type < 4 { *body_type } else { 0 };
                 let body_cfg = self.config.body_type(normalized_body_type);
                 // TODO(FEAT-15-46-03): KUiIbPreview passes selected=true.
                 let anim = load_looping_animation(
@@ -797,14 +800,14 @@ impl RolePreviewRenderer {
                 );
 
                 let parts = [
-                    (PlayerPartKind::Leg, leg_res_id, coat_leg_res_id),
-                    (PlayerPartKind::Body, body_res_id, coat_body_res_id),
-                    (PlayerPartKind::Head, head_res_id, coat_head_res_id),
+                    (PlayerPartKind::Leg, *leg_res_id, *coat_leg_res_id),
+                    (PlayerPartKind::Body, *body_res_id, *coat_body_res_id),
+                    (PlayerPartKind::Head, *head_res_id, *coat_head_res_id),
                 ];
 
                 let mut models = Vec::with_capacity(3);
                 for (part_kind, base_id, coat_id) in parts {
-                    let chosen_id = if show_coat && coat_id != 0 && coat_id != u16::MAX {
+                    let chosen_id = if *show_coat && coat_id != 0 && coat_id != u16::MAX {
                         coat_id
                     } else {
                         base_id
@@ -828,8 +831,8 @@ impl RolePreviewRenderer {
                         .filter(|&row| row > 0)
                 };
                 for (id, hand_mode, socket) in [
-                    (main_weapon_res_id, 0, "S_HR"),
-                    (off_hand_res_id, 1, "S_HL"),
+                    (*main_weapon_res_id, 0, "S_HR"),
+                    (*off_hand_res_id, 1, "S_HL"),
                 ] {
                     if let Some(row) = positive_row(id) {
                         let weapon = self.npc_res.resolve_weapon_by_row(row, hand_mode);
@@ -853,7 +856,7 @@ impl RolePreviewRenderer {
                         }
                     }
                 }
-                if let Some(mount) = positive_row(mount_res_id).and_then(|row| {
+                if let Some(mount) = positive_row(*mount_res_id).and_then(|row| {
                     self.npc_res
                         .resolve_mount_by_row(character_body_type(normalized_body_type), row)
                 }) {
@@ -872,7 +875,7 @@ impl RolePreviewRenderer {
                 (models, sockets)
             }
             RolePreviewTarget::CreateRole { body_type } => {
-                let body_cfg = self.config.body_type(body_type).clone();
+                let body_cfg = self.config.body_type(*body_type).clone();
                 let action = if self.config.new_role_action_normal.is_empty() {
                     &body_cfg.action_normal
                 } else {
@@ -889,6 +892,35 @@ impl RolePreviewRenderer {
                     anim.as_ref(),
                 );
                 match model {
+                    Some(model) => (vec![model], vec![None]),
+                    None => (Vec::new(), Vec::new()),
+                }
+            }
+            RolePreviewTarget::NpcTemplate { npc_display_type } => {
+                let Ok(resolved) = self
+                    .npc_res
+                    .resolve_normal_npc(npc_display_type, LogicalAction::NormalStand)
+                else {
+                    return (Vec::new(), Vec::new());
+                };
+                let anim = read_vfs_gbk(vfs, &resolved.ani_path)
+                    .ok()
+                    .and_then(|bytes| AnimationSetFile::parse(&bytes).ok())
+                    .map(|set| {
+                        let clip = set
+                            .find_clip(&resolved.clip_name)
+                            .or_else(|| set.clips.first())
+                            .map_or_else(|| resolved.clip_name.clone(), |c| c.name.clone());
+                        (Arc::new(set), clip)
+                    });
+                match self.load_mesh_and_material(
+                    device,
+                    queue,
+                    vfs,
+                    &resolved.mesh_path,
+                    &resolved.mtl_path,
+                    anim.as_ref(),
+                ) {
                     Some(model) => (vec![model], vec![None]),
                     None => (Vec::new(), Vec::new()),
                 }

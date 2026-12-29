@@ -1,13 +1,14 @@
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
+use jx2_protocol::{ProtocolDispatcher, S2cSyncTaskValue, ServerPacket};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::role_preview::{RolePreviewRenderer, RolePreviewTarget, DEFAULT_PREVIEW_YAW_RAD};
 use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 use jx2_ui::widgets::FixedMetrics;
 use jx2_ui::{
-    f3_paperdoll_rect, DrawItem, DrawList, RectI, WidgetFlags, F3_PAPERDOLL_TEXTURE_ID,
-    LEGACY_F3_FRAME_HASH, LEGACY_F4_INVENTORY_HASH,
+    f3_paperdoll_rect, DrawItem, DrawList, RectI, WidgetFlags, WndClass, F3_PAPERDOLL_TEXTURE_ID,
+    F3_PET_VIEW_TEXTURE_ID, LEGACY_F3_FRAME_HASH, LEGACY_F4_INVENTORY_HASH,
 };
 
 #[path = "support/f3_paperdoll_fixture.rs"]
@@ -851,4 +852,185 @@ fn assert_paperdoll_no_head_or_foot_clipping(pixels: &[u8], width: u32, height: 
         max_y <= height - 5,
         "{label} 158x280 paperdoll feet clipped into bottom rows 276..279 (max_y={max_y})"
     );
+}
+
+#[test]
+fn f3_tab0_uses_wnd_npc_view_and_pet_view_tab2() {
+    let (mut host, _, _) = build_f3_paperdoll_host(false);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+
+    let (role_img_id, role_img_rect) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 open");
+        let role_img_id = f3.tree.find("RoleImg").expect("RoleImg");
+        let role_img = f3.tree.widget(role_img_id).unwrap();
+        assert_eq!(role_img.class, WndClass::WndNpcView);
+        assert!(!role_img.flags.contains(WidgetFlags::HIDDEN));
+        assert!(!role_img.flags.contains(WidgetFlags::INTERACTIVE));
+        assert_eq!(
+            (role_img.absolute.width, role_img.absolute.height),
+            (158, 280)
+        );
+        assert_eq!(
+            f3.tree
+                .model_view_state(role_img_id)
+                .and_then(|s| s.texture),
+            Some(F3_PAPERDOLL_TEXTURE_ID)
+        );
+        let pet_view = f3
+            .tree
+            .widget(f3.tree.find("PetView").expect("PetView"))
+            .unwrap();
+        assert!(pet_view.flags.contains(WidgetFlags::HIDDEN));
+        (role_img_id, role_img.absolute)
+    };
+
+    let draw_tab0 = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_tab0.items.iter().any(|item| matches!(
+            item,
+            DrawItem::ExternalQuad { widget, texture, dst, .. }
+                if *widget == role_img_id
+                    && *texture == F3_PAPERDOLL_TEXTURE_ID
+                    && *dst == role_img_rect
+        )),
+        "Tab 0 draw_list must emit ExternalQuad(F3_PAPERDOLL_TEXTURE_ID) at RoleImg (158x280)"
+    );
+
+    click_f3_widget(&mut host, "BtnInfoPad_2", &mut now_ms);
+    assert!(host.f3_paperdoll_inputs().is_none());
+    assert!(host.f3_pet_view_inputs().is_none());
+    let (pet_view_id, pet_view_rect) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let pet_view_id = f3
+            .tree
+            .find("TabPage_2_PetView")
+            .expect("TabPage_2_PetView");
+        let pw = f3.tree.widget(pet_view_id).unwrap();
+        assert_eq!(pw.class, WndClass::WndNpcView);
+        assert!(!pw.flags.contains(WidgetFlags::INTERACTIVE));
+        assert!(f3
+            .tree
+            .widget(f3.tree.find("TabPage_2_PetViewBg").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        (pet_view_id, pw.absolute)
+    };
+    let draw_tab2_empty = host.draw_list(now_ms, &metrics);
+    assert_eq!(
+        draw_tab2_empty
+            .items
+            .iter()
+            .filter(|item| matches!(item, DrawItem::ExternalQuad { .. }))
+            .count(),
+        0,
+        "Tab 2 without active pet must emit 0 ExternalQuad items"
+    );
+
+    let (pet_tpl_id, expected_res_type) = {
+        let session = host.world_session().expect("world session");
+        session
+            .sim
+            .world
+            .templates
+            .iter()
+            .into_iter()
+            .find_map(|tpl| {
+                let res = session
+                    .sim
+                    .world
+                    .templates
+                    .effective_res_type(tpl.template_id)?;
+                (!res.is_empty()).then(|| (tpl.template_id, res.to_string()))
+            })
+            .expect("at least one template with effective_res_type")
+    };
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    for (task_id, value) in [(2912u32, 0i32), (2907u32, i32::from(pet_tpl_id))] {
+        let bytes = dispatcher
+            .encode_s2c(&ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+                task_id,
+                value,
+            }))
+            .expect("encode SyncTaskValue");
+        assert!(host
+            .world_session_mut()
+            .expect("session")
+            .feed_network_frame(&bytes));
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+
+    assert!(host.f3_paperdoll_inputs().is_none());
+    let (state, _, size) = host
+        .f3_pet_view_inputs()
+        .expect("f3_pet_view_inputs must be Some with active pet");
+    assert_eq!(size, (130, 155));
+    assert_eq!(
+        state.target,
+        Some(RolePreviewTarget::NpcTemplate {
+            npc_display_type: expected_res_type,
+        })
+    );
+
+    let draw_tab2_pet = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_tab2_pet.items.iter().any(|item| matches!(
+            item,
+            DrawItem::ExternalQuad { widget, texture, dst, .. }
+                if *widget == pet_view_id
+                    && *texture == F3_PET_VIEW_TEXTURE_ID
+                    && *dst == pet_view_rect
+        )),
+        "Tab 2 draw_list must emit ExternalQuad(F3_PET_VIEW_TEXTURE_ID) at pet_view_rect"
+    );
+    let pet_view_bg_id = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .and_then(|s| s.tree.find("TabPage_2_PetViewBg"))
+        .unwrap();
+    assert_eq!(
+        draw_tab2_pet
+            .quads()
+            .filter(|q| q.widget == pet_view_bg_id)
+            .count(),
+        0,
+        "TabPage_2_PetViewBg must emit 0 quads"
+    );
+
+    click_f3_widget(&mut host, "BtnInfoPad_0", &mut now_ms);
+    assert!(host.f3_pet_view_inputs().is_none());
+    assert!(host.f3_paperdoll_inputs().is_some());
+    let draw_back_tab0 = host.draw_list(now_ms, &metrics);
+    assert!(draw_back_tab0.items.iter().any(|item| matches!(
+        item,
+        DrawItem::ExternalQuad { texture, .. } if *texture == F3_PAPERDOLL_TEXTURE_ID
+    )));
+    assert!(!draw_back_tab0.items.iter().any(|item| matches!(
+        item,
+        DrawItem::ExternalQuad { texture, .. } if *texture == F3_PET_VIEW_TEXTURE_ID
+    )));
 }

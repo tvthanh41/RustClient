@@ -13,7 +13,8 @@ pub use draw_list::{
     append_scroll_thumb, append_solid_box, append_tooltip, build_draw_list, build_draw_list_at,
     build_draw_list_with_inline_pics, collect_sprite_keys, cooldown_sweep_fan_points, DrawItem,
     DrawList, DrawStats, ExternalTextureId, SpriteKey, UiCooldownSweep, UiQuad, UiTextCmd,
-    F3_PAPERDOLL_TEXTURE_ID,
+    DYNAMIC_VIEW_TEXTURE_ID_BASE, F3_PAPERDOLL_TEXTURE_ID, F3_PET_VIEW_TEXTURE_ID,
+    IB_PREVIEW_TEXTURE_ID,
 };
 pub use inline_pics::{
     InlinePicAtlas, InlinePicEntry, InlinePicSizeTable, DYNAMIC_PIC_BASE_INDEX, INLINE_PIC_INI_HASH,

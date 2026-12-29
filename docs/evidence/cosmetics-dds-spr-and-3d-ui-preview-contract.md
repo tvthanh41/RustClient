@@ -158,3 +158,17 @@ All decoded fields (`WorldEntity::decoded_mantle`, `equipment.extra_slots`, `Wor
   2. Use an out-of-table opcode such as `0xFE` — rejected because `validate_s2c_frame` rejects opcodes outside `0x20..=0xac` as `error_count` rather than `unknown_s2c_opcodes` (`ServerPacket::RawUnknown`).
   3. Call `apply_decoded_server_packet(&ServerPacket::RawUnknown { .. })` directly — rejected because it bypasses `ProtocolDispatcher::decode_s2c` and therefore does not increment `unknown_s2c_opcodes`.
 - **Rationale:** `0xa6` (`MailOperation`) is the only remaining `0x20..=0xac` slot hitting `ServerPacket::RawUnknown` until `TASK-05-18-03`; updating the test fixture keeps the exact `feed_network_frame -> decode_s2c -> unknown_s2c_opcodes + 1 -> returns false` contract intact and unblocks `TASK-07-11-04` without touching production code.
+
+
+---
+
+## Decision — 2026-12-29 — `TASK-15-46-02`: Normal NPC animation loading, pet view rect gating, and RoleImg geometry assertions
+
+- **Decision:**
+  1. For `RolePreviewTarget::NpcTemplate` in `RolePreviewRenderer::load_target_models`, parse `resolved.ani_path` directly via `read_vfs_gbk` + `AnimationSetFile::parse` and bind `resolved.clip_name` (falling back to `set.clips.first()`), rather than calling `load_looping_animation`.
+  2. In `f3_pet_view_rect`, check `TabPage_2` `HIDDEN` (the container toggled by `set_f3_tab`) and `TabPage_2_PetView`'s own `HIDDEN` / size / scissor flags; do not unhide `TabPage_2_PetViewBg` or Tab 0 `PetView`.
+  3. In `f3_tab0_uses_wnd_npc_view_and_pet_view_tab2`, assert `RoleImg` `dst == role_img_rect` with `(dst.width, dst.height) == (158, 280)` (width/height 158x280, matching existing `f3_paperdoll_tests.rs` geometry) and assert `TabPage_2_PetView` class/visibility via its `Widget` and `f3_pet_view_inputs` `Some((_, _, (130, 155)))`.
+- **Alternatives:**
+  1. Call `load_looping_animation(vfs, &resolved.ani_path, &resolved.clip_name)` verbatim — rejected because `resolve_normal_npc` returns `ani_path` as a concrete `.Ani` file path (e.g. `\image\enemy\001\001a.Ani`, see `npcres_tests.rs:73`) and `clip_name` as a resolved GBK clip name (`站立01`), so `load_looping_animation` appends `\站立01.Ani` and fails to read.
+  2. Treat `(158, 280)` in the test brief as screen `(x, y)` coordinates — rejected because `RoleImg` has size `158x280` (`f3_paperdoll_tests.rs:211` asserts `(dst.width, dst.height) == (158, 280)`), and `dst == role_img_rect` already verifies exact position and size.
+- **Rationale:** Matches the live `NormalNpcResolvedRes` contract (`ani_path` is the full `.Ani` path; `clip_name` is resolved from `basic_actions` for `LogicalAction::NormalStand`), keeps `TabPage_2` container gating consistent with `f3_paperdoll_rect`'s `Main` gating, and asserts exact observable geometry without conflating width/height with `x`/`y`.

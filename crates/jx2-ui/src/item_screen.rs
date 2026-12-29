@@ -20,7 +20,7 @@ use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{ini::parse_layout, LayoutDoc, RawValue, WidgetDef, WndClass};
 use crate::render::draw_list::{
-    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd, F3_PAPERDOLL_TEXTURE_ID,
+    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd,
 };
 use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
@@ -874,9 +874,7 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     }
 
     for hidden in [
-        "RoleImg",
         "ChangeModelView",
-        "SelfImage",
         "RoleDetail",
         "PageBook",
         "ImgBook",
@@ -892,6 +890,16 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     ] {
         hide_widget_by_name(screen, hidden);
     }
+    let paperdoll_widget = if screen.tree.find("RoleImg").is_some() {
+        "RoleImg"
+    } else {
+        "SelfImage"
+    };
+    set_widget_class_and_script(screen, paperdoll_widget, WndClass::WndNpcView, None);
+    if paperdoll_widget == "RoleImg" {
+        hide_widget_by_name(screen, "SelfImage");
+    }
+    set_widget_class_and_script(screen, "TabPage_2_PetView", WndClass::WndNpcView, None);
     if let Some(id) = screen.tree.find("TextAttrs2") {
         if let Some(w) = screen.tree.widget_mut(id) {
             w.class = WndClass::WndText;
@@ -2329,7 +2337,6 @@ impl ItemScreenController {
             if self.active_f3_tab != 0 {
                 return;
             }
-            splice_f3_paperdoll_quad(screen, part);
             append_f3_exp_labels(screen, part, session);
             append_f3_elements(screen, part, session);
             self.append_f3_legacy_text_attrs(screen, part, session, metrics);
@@ -3312,38 +3319,23 @@ pub fn f3_paperdoll_rect(tree: &UiTree) -> Option<(WidgetId, RectI, RectI)> {
     None
 }
 
-fn splice_f3_paperdoll_quad(screen: &OpenScreen, part: &mut DrawList) {
-    let Some((widget, dst, scissor)) = f3_paperdoll_rect(&screen.tree) else {
-        return;
-    };
-    let insert_at = screen
-        .tree
-        .find("Main")
-        .and_then(|main_id| {
-            part.items
-                .iter()
-                .rposition(|item| item.widget() == main_id)
-                .map(|idx| idx + 1)
-        })
-        .or_else(|| {
-            part.items
-                .iter()
-                .rposition(|item| item.widget() == screen.root)
-                .map(|idx| idx + 1)
-        })
-        .unwrap_or(0);
-    part.items.insert(
-        insert_at,
-        DrawItem::ExternalQuad {
-            widget,
-            texture: F3_PAPERDOLL_TEXTURE_ID,
-            dst,
-            uv: [0.0, 0.0, 1.0, 1.0],
-            tint: [255, 255, 255, 255],
-            scissor,
-        },
-    );
-    part.stats.quads += 1;
+/// Returns `(widget_id, dst_rect, scissor_rect)` for F3 Tab 2 `TabPage_2_PetView` when visible.
+#[must_use]
+pub fn f3_pet_view_rect(tree: &UiTree) -> Option<(WidgetId, RectI, RectI)> {
+    if tree
+        .find("TabPage_2")
+        .and_then(|id| tree.widget(id))
+        .is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN))
+    {
+        return None;
+    }
+    let id = tree.find("TabPage_2_PetView")?;
+    let w = tree.widget(id)?;
+    if w.flags.contains(WidgetFlags::HIDDEN) || w.absolute.width <= 0 || w.absolute.height <= 0 {
+        return None;
+    }
+    let scissor = w.absolute.intersect(&w.clip);
+    (!scissor.is_empty()).then_some((id, w.absolute, scissor))
 }
 
 fn has_legacy_image(screen: &OpenScreen) -> bool {
