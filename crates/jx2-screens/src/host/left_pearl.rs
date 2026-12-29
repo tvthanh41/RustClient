@@ -1,11 +1,11 @@
 //! Left Pearl (`KUiLeftPearlMain` / `Bag` / `Filter`) UI state (`FEAT-23`).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_app::{GameSession, GameSessionParityExt};
 use jx2_item::{ROOM_BAG, ROOM_PEARL_BAG};
 use jx2_protocol::{C2sDisassembleLeftPearl, C2sIdentifyLeftPearl, C2sQuenchLeftPearl};
 use jx2_ui::item_screen::SCRIPT_F3_OPEN_LEFT_PEARL;
@@ -27,13 +27,6 @@ pub const LEGACY_LEFT_PEARL_FILTER_HASH: u32 = 0x17b7_46ac; // \ui\第三版\c�
 pub(crate) const LEFT_PEARL_PANEL_HASH: u32 = 0x4A58_3702;
 
 const LEFT_PEARL_TAB_PATH: &str = r"\settings\item\left_pearl.txt";
-const LEFT_PEARL_SUIT_PATH: &str = r"\settings\item\left_pearl\left_pearl_suit.txt";
-const LEFT_PEARL_ATTR_PATH: &str = r"\settings\item\left_pearl\left_pearl_attr.txt";
-const LEFT_PEARL_QUENCH_PATH: &str = r"\settings\item\left_pearl\left_pearl_quench.txt";
-const LEFT_PEARL_QUENCH_MAX_PATH: &str = r"\settings\item\left_pearl\left_pearl_quenchmaxnum.txt";
-const LEFT_PEARL_DISASM_PATH: &str = r"\settings\item\left_pearl\left_pearl_disassembly.txt";
-const LEFT_PEARL_WHITELIST_PATH: &str =
-    r"\settings\item\left_pearl\left_pearl_disassembly_whitelist.txt";
 
 const SCRIPT_LP_CLOSE: &str = "__jx2_lp_close()";
 const SCRIPT_LP_IDENTIFY: &str = "__jx2_lp_identify()";
@@ -57,12 +50,6 @@ const LEFT_PEARL_PANEL_INI: &[u8] = b"\
 #[derive(Debug, Clone)]
 pub(crate) struct LeftPearlCatalog {
     pub pearl_names: BTreeMap<(u8, u8, u16), String>,
-    pub suit_count: usize,
-    pub attr_count: usize,
-    pub quench_steps: usize,
-    pub max_quench_by_level: BTreeMap<u16, u16>,
-    pub disassembly_rows: usize,
-    pub whitelist: BTreeSet<(u8, u8, u16)>,
 }
 
 impl LeftPearlCatalog {
@@ -82,56 +69,7 @@ impl LeftPearlCatalog {
             pearl_names.insert((genre, detail, particular), name);
         }
 
-        let suit_count = load_tab_rows(vfs, LEFT_PEARL_SUIT_PATH)
-            .into_iter()
-            .filter(|r| r.first().and_then(|s| s.parse::<i32>().ok()).is_some())
-            .count();
-        let attr_count = load_tab_rows(vfs, LEFT_PEARL_ATTR_PATH)
-            .into_iter()
-            .filter(|r| r.first().and_then(|s| s.parse::<i32>().ok()).is_some())
-            .count();
-        let quench_steps = load_tab_rows(vfs, LEFT_PEARL_QUENCH_PATH)
-            .into_iter()
-            .filter(|r| r.first().and_then(|s| s.parse::<i32>().ok()).is_some())
-            .count();
-
-        let mut max_quench_by_level = BTreeMap::new();
-        for cols in load_tab_rows(vfs, LEFT_PEARL_QUENCH_MAX_PATH) {
-            let (Some(lv), Some(max_q)) = (
-                cols.first().and_then(|s| s.parse::<u16>().ok()),
-                cols.get(1).and_then(|s| s.parse::<u16>().ok()),
-            ) else {
-                continue;
-            };
-            max_quench_by_level.insert(lv, max_q);
-        }
-
-        let disassembly_rows = load_tab_rows(vfs, LEFT_PEARL_DISASM_PATH)
-            .into_iter()
-            .filter(|r| r.first().and_then(|s| s.parse::<i32>().ok()).is_some())
-            .count();
-
-        let mut whitelist = BTreeSet::new();
-        for cols in load_tab_rows(vfs, LEFT_PEARL_WHITELIST_PATH) {
-            let (Some(g), Some(d), Some(p)) = (
-                cols.first().and_then(|s| s.parse::<u8>().ok()),
-                cols.get(1).and_then(|s| s.parse::<u8>().ok()),
-                cols.get(2).and_then(|s| s.parse::<u16>().ok()),
-            ) else {
-                continue;
-            };
-            whitelist.insert((g, d, p));
-        }
-
-        Self {
-            pearl_names,
-            suit_count,
-            attr_count,
-            quench_steps,
-            max_quench_by_level,
-            disassembly_rows,
-            whitelist,
-        }
+        Self { pearl_names }
     }
 }
 
@@ -139,8 +77,6 @@ impl LeftPearlCatalog {
 pub(crate) struct LeftPearlUiState {
     catalog: Option<LeftPearlCatalog>,
     selected_item_id: Option<u32>,
-    save_blob_len: usize,
-    subsystem_entries: usize,
     filter_level: Option<u8>,
     filter_suit: Option<u8>,
     status_banner: Option<String>,
@@ -193,9 +129,15 @@ impl LeftPearlUiState {
                     placed.item.key.particular,
                 );
                 let is_pearl = placed.item.key.detail == 122
-                    || self.catalog.as_ref().is_some_and(|c| {
-                        c.pearl_names.contains_key(&key) || c.whitelist.contains(&key)
-                    })
+                    || self
+                        .catalog
+                        .as_ref()
+                        .is_some_and(|c| c.pearl_names.contains_key(&key))
+                    || session
+                        .sim
+                        .world
+                        .progression_tables()
+                        .left_pearl_disassembly_whitelisted(placed.item.key)
                     || room == ROOM_PEARL_BAG;
                 if is_pearl && !out.contains(&placed.item.id) {
                     out.push(placed.item.id);
@@ -267,35 +209,49 @@ impl LeftPearlUiState {
             }
             _ => {}
         }
-        self.sync_left_pearl_widgets_for_screen(screen);
     }
 
-    fn sync_left_pearl_widgets(&self, shell: &mut DawnUiShell) {
+    fn sync_left_pearl_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
         for screen in shell
             .screens_mut()
             .iter_mut()
             .filter(|s| Self::is_own_screen_hash(s.hash))
         {
-            self.sync_left_pearl_widgets_for_screen(screen);
+            self.sync_left_pearl_widgets_for_screen(screen, session);
         }
     }
 
-    fn sync_left_pearl_widgets_for_screen(&self, screen: &mut OpenScreen) {
+    fn sync_left_pearl_widgets_for_screen(&self, screen: &mut OpenScreen, session: &GameSession) {
         let cat = self.catalog.as_ref();
-        let max_q = cat
-            .and_then(|c| c.max_quench_by_level.get(&1).copied())
-            .unwrap_or(0);
+        let tables = session.sim.world.progression_tables();
+        let pearl_lv = i32::from(self.filter_level.unwrap_or(1));
+        let suit_lv = i32::from(self.filter_suit.unwrap_or(1));
+        let pearl_count = cat.map_or(0, |c| c.pearl_names.len());
+        let suit_name = tables.left_pearl_suit(suit_lv, 1).map_or("none", |r| {
+            if r.name.is_empty() {
+                "suit"
+            } else {
+                r.name.as_str()
+            }
+        });
+        let attr_name = tables
+            .left_pearl_attr(1)
+            .map_or("none", |r| r.attribute.as_str());
+        let quench_rate = tables
+            .left_pearl_quench(1)
+            .and_then(|r| r.tiers.iter().flatten().next())
+            .map_or(0, |t| t.success_rate);
+        let max_quench = tables.left_pearl_quench_max(pearl_lv).unwrap_or(0);
+        let disasm_num = tables
+            .left_pearl_disassembly(1, pearl_lv)
+            .map_or(0, |r| r.item_num);
+        let wl = tables.left_pearl_disassembly_whitelisted(jx2_item::ItemKey {
+            genre: 0,
+            detail: 122,
+            particular: 1,
+        });
         let table_line = format!(
-            "Tables: pearls={} suits={} attrs={} quench={} (cap {}) disasm={} whitelist={} | blob={}B sub={}",
-            cat.map_or(0, |c| c.pearl_names.len()),
-            cat.map_or(0, |c| c.suit_count),
-            cat.map_or(0, |c| c.attr_count),
-            cat.map_or(0, |c| c.quench_steps),
-            max_q,
-            cat.map_or(0, |c| c.disassembly_rows),
-            cat.map_or(0, |c| c.whitelist.len()),
-            self.save_blob_len,
-            self.subsystem_entries
+            "Tables: pearls={pearl_count} suit={suit_name} attr={attr_name} quench={quench_rate} (cap {max_quench}) disasm={disasm_num} wl={wl}"
         );
         let filter_line = format!(
             "Filter: level={} suit={}",
@@ -418,6 +374,11 @@ impl ParityScreenModule for LeftPearlUiState {
             ctx.shell.loader().by_hash(legacy_hash).is_none() && is_open(LEFT_PEARL_PANEL_HASH)
         };
         if target_is_open {
+            if legacy_hash == LEGACY_LEFT_PEARL_MAIN_HASH {
+                self.close_screens(ctx.shell);
+                self.sync_left_pearl_widgets(ctx.shell, ctx.session);
+                return true;
+            }
             let close_hash = if is_open(legacy_hash) {
                 legacy_hash
             } else {
@@ -433,7 +394,7 @@ impl ParityScreenModule for LeftPearlUiState {
             for id in ids {
                 let _ = ctx.shell.close(id);
             }
-            self.sync_left_pearl_widgets(ctx.shell);
+            self.sync_left_pearl_widgets(ctx.shell, ctx.session);
             return true;
         }
         if let Some(open_hash) = crate::host::open_preferred_world_screen(
@@ -453,7 +414,29 @@ impl ParityScreenModule for LeftPearlUiState {
                 self.bind_pearl_widgets(screen, ctx.pak_source);
             }
         }
-        self.sync_left_pearl_widgets(ctx.shell);
+        if legacy_hash == LEGACY_LEFT_PEARL_MAIN_HASH
+            && ctx
+                .shell
+                .loader()
+                .by_hash(LEGACY_LEFT_PEARL_BAG_HASH)
+                .is_some()
+            && !ctx
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH)
+            && ctx.shell.open(LEGACY_LEFT_PEARL_BAG_HASH)
+        {
+            if let Some(bag) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH)
+            {
+                self.bind_pearl_widgets(bag, ctx.pak_source);
+            }
+        }
+        self.sync_left_pearl_widgets(ctx.shell, ctx.session);
         true
     }
 
@@ -472,7 +455,7 @@ impl ParityScreenModule for LeftPearlUiState {
                     Some(lv) => format!("Filter level set to {lv}"),
                     None => "Filter level cleared".to_owned(),
                 });
-                self.sync_left_pearl_widgets(ctx.shell);
+                self.sync_left_pearl_widgets(ctx.shell, ctx.session);
                 return true;
             }
         }
@@ -487,7 +470,7 @@ impl ParityScreenModule for LeftPearlUiState {
                     Some(s) => format!("Filter suit set to {s}"),
                     None => "Filter suit cleared".to_owned(),
                 });
-                self.sync_left_pearl_widgets(ctx.shell);
+                self.sync_left_pearl_widgets(ctx.shell, ctx.session);
                 return true;
             }
         }
@@ -589,40 +572,17 @@ impl ParityScreenModule for LeftPearlUiState {
             _ => false,
         };
         if handled {
-            self.sync_left_pearl_widgets(ctx.shell);
-        }
-        handled
-    }
-
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        let handled = match event {
-            ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 2 => {
-                self.save_blob_len = pkt.active_slice().len();
-                true
-            }
-            ParityS2cEvent::SubsystemDataSync(pkt) if pkt.subsystem_id == 1 => {
-                self.subsystem_entries = pkt.entries.len();
-                true
-            }
-            _ => false,
-        };
-        if handled {
-            self.sync_left_pearl_widgets(ctx.shell);
+            self.sync_left_pearl_widgets(ctx.shell, ctx.session);
         }
         handled
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
-        if let Some(blob) = ctx.session.sim.world.local_save_blob(2) {
-            self.save_blob_len = blob.len();
-        }
-        self.sync_left_pearl_widgets(ctx.shell);
+        self.sync_left_pearl_widgets(ctx.shell, ctx.session);
     }
 
     fn reset(&mut self) {
         self.selected_item_id = None;
-        self.save_blob_len = 0;
-        self.subsystem_entries = 0;
         self.filter_level = None;
         self.filter_suit = None;
         self.status_banner = None;

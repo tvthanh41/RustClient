@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_app::{GameSession, GameSessionParityExt};
 use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
 use jx2_protocol::{C2sMasterPrentice, C2sNotify, C2sNotifyEnvelope, C2sOnNotifyString};
 use jx2_ui::item_screen::{
@@ -364,8 +364,6 @@ pub(crate) struct MeridianUiState {
     meridian_level: i32,
     zhen_qi: i32,
     qi_hai: i32,
-    save_blob_len: usize,
-    subsystem_entries: usize,
     node_levels: BTreeMap<i32, i32>,
     pet_rename_slot: Option<usize>,
     pet_rename_buffer: String,
@@ -399,24 +397,15 @@ impl MeridianUiState {
     }
 
     fn sync_from_session_state(&mut self, session: &GameSession) {
-        // Sync Meridian fields from KPlayerTask/PlayerSaveBlobSync when present.
-        if let Some(blob) = session.sim.world.local_save_blob(1) {
-            self.save_blob_len = blob.len();
-            if blob.len() >= 4 {
-                self.meridian_level = i32::from(blob[0]);
+        let view = session.meridian_view();
+        self.meridian_level = view.level;
+        self.zhen_qi = view.zhen_qi;
+        self.qi_hai = 0;
+        self.node_levels.clear();
+        for (idx, &lv) in view.node_levels.iter().enumerate() {
+            if lv > 0 {
+                self.node_levels.insert((idx + 1) as i32, lv);
             }
-        }
-        let quest_level = session.quest_store().task_value(2950);
-        if quest_level > 0 {
-            self.meridian_level = quest_level;
-        }
-        let quest_zq = session.quest_store().task_value(2951);
-        if quest_zq > 0 {
-            self.zhen_qi = quest_zq;
-        }
-        let quest_qh = session.quest_store().task_value(2952);
-        if quest_qh > 0 {
-            self.qi_hai = quest_qh;
         }
     }
 
@@ -488,13 +477,12 @@ impl MeridianUiState {
             None => "Node: (none loaded)".to_owned(),
         };
         let table_line = format!(
-            "Tables: levels={} types={} nodes={} conns={} | blob={}B sub={}",
+            "Tables: levels={} types={} nodes={} conns={} | active_nodes={}",
             cat.map_or(0, |c| c.levels.len()),
             cat.map_or(0, |c| c.types.len()),
             cat.map_or(0, |c| c.nodes.len()),
             cat.map_or(0, |c| c.connections.len()),
-            self.save_blob_len,
-            self.subsystem_entries
+            self.node_levels.len()
         );
         let max_zq = active_level.map_or(0, |level| level.max_zhen_qi);
         let status = self
@@ -698,23 +686,47 @@ impl ParityScreenModule for MeridianUiState {
             }
             SCRIPT_MERIDIAN_TYPE_NEXT => {
                 self.ensure_loaded(ctx.vfs);
-                if let Some(cat) = &self.catalog {
+                let type_id = if let Some(cat) = &self.catalog {
                     if !cat.types.is_empty() {
                         self.selected_type_idx = (self.selected_type_idx + 1) % cat.types.len();
                         self.selected_node_idx = 0;
                     }
-                }
+                    cat.types.get(self.selected_type_idx).map_or(1, |t| t.id)
+                } else {
+                    1
+                };
+                ctx.session
+                    .send_meridian_node_action(type_id.max(0) as u16, 0);
+                self.status_banner = Some(format!(
+                    "Meridian channel {type_id} selected (C2S 0x26/0x65)"
+                ));
+                self.sync_meridian_widgets(ctx.shell);
                 true
             }
             SCRIPT_MERIDIAN_NODE_NEXT => {
                 self.ensure_loaded(ctx.vfs);
-                if let Some(cat) = &self.catalog {
-                    let type_id = cat.types.get(self.selected_type_idx).map_or(1, |t| t.id);
-                    let count = cat.nodes.iter().filter(|n| n.type_id == type_id).count();
-                    if count > 0 {
-                        self.selected_node_idx = (self.selected_node_idx + 1) % count;
+                let (type_id, node_id) = if let Some(cat) = &self.catalog {
+                    let tid = cat.types.get(self.selected_type_idx).map_or(1, |t| t.id);
+                    let nodes: Vec<i32> = cat
+                        .nodes
+                        .iter()
+                        .filter(|n| n.type_id == tid)
+                        .map(|n| n.id)
+                        .collect();
+                    if !nodes.is_empty() {
+                        self.selected_node_idx = (self.selected_node_idx + 1) % nodes.len();
                     }
-                }
+                    let nid = nodes.get(self.selected_node_idx).copied().unwrap_or(1);
+                    (tid, nid)
+                } else {
+                    (1, 1)
+                };
+                ctx.session
+                    .send_meridian_node_action(type_id.max(0) as u16, node_id.max(0) as u16);
+                self.status_banner = Some(format!(
+                    "Meridian node #{node_id} (type {type_id}) (C2S 0x26/0x65)"
+                ));
+                self.sync_meridian_widgets(ctx.shell);
                 true
             }
             SCRIPT_F3_LEVEL_UP => {
@@ -848,40 +860,6 @@ impl ParityScreenModule for MeridianUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        let handled = match event {
-            ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 1 => {
-                let slice = pkt.active_slice();
-                self.save_blob_len = slice.len();
-                if let Some(&lv) = slice.first() {
-                    self.meridian_level = i32::from(lv);
-                }
-                for (idx, &val) in slice.iter().skip(1).take(16).enumerate() {
-                    if val > 0 {
-                        self.node_levels.insert((idx + 1) as i32, i32::from(val));
-                    }
-                }
-                true
-            }
-            ParityS2cEvent::SubsystemDataSync(pkt) if pkt.subsystem_id == 0 => {
-                self.subsystem_entries = pkt.entries.len();
-                for entry in &pkt.entries {
-                    let node_id = i32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
-                    let node_lv = i32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
-                    if node_id > 0 {
-                        self.node_levels.insert(node_id, node_lv);
-                    }
-                }
-                true
-            }
-            _ => false,
-        };
-        if handled {
-            self.sync_meridian_widgets(ctx.shell);
-        }
-        handled
-    }
-
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         self.sync_from_session_state(ctx.session);
         self.sync_meridian_widgets(ctx.shell);
@@ -911,8 +889,6 @@ impl ParityScreenModule for MeridianUiState {
         self.meridian_level = 0;
         self.zhen_qi = 0;
         self.qi_hai = 0;
-        self.save_blob_len = 0;
-        self.subsystem_entries = 0;
         self.node_levels.clear();
         self.pet_rename_slot = None;
         self.pet_rename_buffer.clear();

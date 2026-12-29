@@ -15,10 +15,10 @@ use jx2_app::GameSession;
 use jx2_item::{ItemKey, ROOM_BAG, ROOM_PEARL_BAG};
 use jx2_protocol::npc::S2cNpcNormalSync;
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync, S2cPlayerSaveBlobSync};
-use jx2_protocol::quest::S2cSubsystemDataSync;
 use jx2_protocol::{
-    C2sMasterPrentice, C2sNotify, ClientPacket, ItemGridCoord, MasterPrenticeNode,
-    ProtocolDispatcher, S2cItemSync, S2cMasterPrenticeSync, S2cSyncTaskValue, ServerPacket,
+    C2sCollectionOper, C2sMasterPrentice, C2sNotify, ClientPacket, ItemGridCoord,
+    MasterPrenticeNode, ProtocolDispatcher, S2cItemSync, S2cMasterPrenticeSync, S2cSyncTaskValue,
+    ServerPacket,
 };
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, compose_legacy_collection_layout, open_legacy_sprite_source,
@@ -897,28 +897,15 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
             ItemGridCoord::new(ROOM_PEARL_BAG, 0, 0),
         ))),
     );
-    let mut blob = [0u8; 1024];
-    blob[0] = 5;
-    blob[1] = 3;
-    feed_s2c(
-        &mut host,
-        &ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(1, 4, blob))),
-    );
+    for (task_id, value) in [(2933u32, 5i32), (2934, 250), (2947, 4)] {
+        feed_s2c(
+            &mut host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
     feed_s2c(
         &mut host,
         &ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(4, 2, [0x03; 1024]))),
-    );
-    let mut sub_entry = [0u8; 68];
-    sub_entry[0..4].copy_from_slice(&1i32.to_le_bytes());
-    sub_entry[4..8].copy_from_slice(&4i32.to_le_bytes());
-    feed_s2c(
-        &mut host,
-        &ServerPacket::SubsystemDataSync(Box::new(S2cSubsystemDataSync {
-            subsystem_id: 0,
-            entry_count: 1,
-            entries: vec![sub_entry],
-            tail: Vec::new(),
-        })),
     );
     host.tick(now_ms);
     let _ = host.world_session_mut().unwrap().drain_outbound_packets();
@@ -1007,7 +994,7 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .expect("Meridian PAK description renders the table summary");
     for fragment in [
         "Node #",
-        "blob=4B sub=1",
+        "active_nodes=1",
         "Select channel/node to inspect meridian progress",
     ] {
         assert!(
@@ -1084,22 +1071,23 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .find(|t| t.text.contains("Tables: pearls="))
         .expect("LeftPearl table summary rendered via PAK widgets");
     let lp_tables = lp_tables_cmd.text.to_string();
-    for zero_frag in [
-        "pearls=0",
-        "suits=0",
-        "attrs=0",
-        "quench=0",
-        "disasm=0",
-        "whitelist=0",
-    ] {
+    assert!(
+        lp_tables.contains("Tables: pearls=") && !lp_tables.contains("pearls=0"),
+        "LeftPearl summary must render non-zero pearls count, got: {lp_tables}"
+    );
+    for fragment in ["suit=", "attr=", "quench=", "cap ", "disasm=", "wl="] {
         assert!(
-            !lp_tables.contains(zero_frag),
-            "LeftPearl real-PAK tables must be non-zero, got: {lp_tables}"
+            lp_tables.contains(fragment),
+            "missing {fragment} in LeftPearl summary: {lp_tables}"
         );
     }
     assert!(
-        lp_tables.contains("blob=") && lp_tables.contains("C2S 0x6b"),
-        "peral_describe must render save_blob_len and status_banner, got: {lp_tables}"
+        !lp_tables.contains("suit=none ") && !lp_tables.contains("attr=none "),
+        "LeftPearl suit/attr rules must resolve from ProgressionCatalog, got: {lp_tables}"
+    );
+    assert!(
+        !lp_tables.contains("blob=") && lp_tables.contains("C2S 0x6b"),
+        "peral_describe must not render blob= and must keep status_banner, got: {lp_tables}"
     );
     let desc_cmd = draw_lp
         .texts()
@@ -1178,7 +1166,7 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .any(|t| t.text.as_ref() == "Left Pearl Bag"));
     assert!(draw_bag
         .texts()
-        .any(|t| t.text.contains("Tables: pearls=") && t.text.contains("blob=")));
+        .any(|t| t.text.contains("Tables: pearls=") && !t.text.contains("blob=")));
 
     // Clicking btnFilterWnd on LeftPearlBag opens 0x17b7_46ac alongside LeftPearlBag.
     click_widget(
@@ -1553,15 +1541,15 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         collect_pkts.iter().any(|p| matches!(
             p,
             ClientPacket::CollectionOper(op)
-                if op.mode == 3 && op.target_id == 2 && op.extra_flag == 1
+                if op.mode == 3 && op.target_id == 2 && op.sub_cmd == C2sCollectionOper::SUB_WITHDRAW
         )),
-        "Exhibit_btnConfirm on 0xb22321f7 must emit C2S 0x64 for scrolled Ornament #2 on Page 1, got {collect_pkts:?}"
+        "Exhibit_btnConfirm on 0xb22321f7 must emit C2S 0x64 withdraw for scrolled Ornament #2 on Page 1, got {collect_pkts:?}"
     );
     let draw_confirmed = host.draw_list(now_ms, &metrics);
     assert!(
-        draw_confirmed.texts().any(|t| {
-            t.text.contains("Tables: total=") && t.text.contains("Sent CollectionOper target=#2")
-        }),
+        draw_confirmed
+            .texts()
+            .any(|t| { t.text.contains("Tables: total=") && t.text.contains("target=#2") }),
         "Exhibit_txtTips must render table summary plus confirm status_banner"
     );
     // Click btnPage_3: CollectPanel becomes visible and ExhibitPanel hides.
@@ -1609,9 +1597,7 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         "Collect_txtEffectValue must render selected entry ID/category detail"
     );
     assert!(
-        draw_collect
-            .texts()
-            .any(|t| t.text.contains("Sent CollectionOper target=#2")),
+        draw_collect.texts().any(|t| t.text.contains("target=#2")),
         "Collect_txtTip must render status_banner synced text"
     );
     click_widget(
@@ -1625,9 +1611,9 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         collect_page3_pkts.iter().any(|p| matches!(
             p,
             ClientPacket::CollectionOper(op)
-                if op.mode == 3 && op.target_id == 2 && op.extra_flag == 3
+                if op.mode == 3 && op.target_id == 2 && op.sub_cmd == C2sCollectionOper::SUB_COLLECT
         )),
-        "Collect_btnConfirm must emit C2S 0x64 with page 3 extra_flag, got {collect_page3_pkts:?}"
+        "Collect_btnConfirm must emit C2S 0x64 collect subcommand on page 3, got {collect_page3_pkts:?}"
     );
     click_widget(
         &mut host,
