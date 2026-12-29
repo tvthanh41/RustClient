@@ -175,7 +175,10 @@ pub use charm::{
     prepare_charm_frame_pak_doc, prepare_charm_main_pak_doc, prepare_charm_rank_pak_doc,
     LEGACY_CHARM_FRAME_HASH, LEGACY_CHARM_MAIN_HASH, LEGACY_CHARM_RANK_HASH,
 };
-pub use chat::{apply_role_button_sprite, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH};
+pub use chat::{
+    apply_role_button_sprite, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH,
+    LEGACY_FACE_SELECTOR_HASH, LEGACY_PLAYER_INTERACT_HASH,
+};
 pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
     LEGACY_COLLECTION_EXHIBIT_HASH,
@@ -1655,6 +1658,16 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     ) {
         docs.push(chat::compose_legacy_chat_layout(&chat_pad, &player_bar));
     }
+    if let Some(mut face_sel) = load_optional_layout(archives, chat::LEGACY_FACE_SELECTOR_HASH) {
+        chat::prepare_legacy_face_selector_layout(&mut face_sel);
+        docs.push(face_sel);
+    }
+    if let Some(mut player_interact) =
+        load_optional_layout(archives, chat::LEGACY_PLAYER_INTERACT_HASH)
+    {
+        chat::prepare_legacy_player_interact_layout(&mut player_interact);
+        docs.push(player_interact);
+    }
     if let Some(party_manage) = load_optional_layout(archives, party::LEGACY_PARTY_PANEL_HASH) {
         docs.push(party::prepare_legacy_party_layout(&party_manage));
     }
@@ -1807,6 +1820,10 @@ fn bind_legacy_world_screen(
         sprite_exists_in_pak(pak_source, hash)
     });
     chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    chat::bind_legacy_face_selector_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    chat::bind_legacy_player_interact_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
     party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     role_status_hud::bind_legacy_role_status_widgets(screen);
     world_huds::bind_legacy_system_status_widgets(screen);
@@ -6142,16 +6159,19 @@ impl ScreenHost {
                 };
             }
             if let Some(world) = self.world.as_mut() {
-                if let Some(tab) = chat::hit_filter_tab(&self.shell, self.last_cursor, metrics) {
-                    world.hovered_world_target = None;
-                    world.chat_ui.active_item_link_tooltip = None;
-                    world.chat_ui.active_tab = tab;
-                    world.chat_ui.scroll_offset = 0;
-                    return ShellResult {
-                        consumed: true,
-                        redraw: true,
-                        ..ShellResult::default()
-                    };
+                if !world.chat_ui.action_menu_open {
+                    if let Some(tab) = chat::hit_filter_tab(&self.shell, self.last_cursor, metrics)
+                    {
+                        world.hovered_world_target = None;
+                        world.chat_ui.active_item_link_tooltip = None;
+                        world.chat_ui.active_tab = tab;
+                        world.chat_ui.scroll_offset = 0;
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
                 }
                 if modifiers.control {
                     let linked_placed = if let Some((bx, by)) = f4_bag_cell_at_for_page(
@@ -7851,6 +7871,7 @@ impl ScreenHost {
                     crate::world_map::LEGACY_REGIONAL_MAP_HASH
                         | crate::world_map::LEGACY_WORLD_MAP_HASH
                         | crate::world_map::LEGACY_INPUT_POS_HASH
+                        | chat::LEGACY_FACE_SELECTOR_HASH
                 ) || ib_shop::is_ib_frame_hash(*h)
                     || ib_shop::is_ib_child_pad_hash(*h)
             }) {
@@ -8622,7 +8643,29 @@ impl ScreenHost {
                                     || (modifiers.control
                                         && matches!(hit, chat::ChatLogHit::Sender(_)))
                             });
-                            if let Some(channel_id) = chat::hit_channel_tab(
+                            if let Some(action) = chat::handle_face_selector_click(
+                                &self.shell,
+                                self.last_cursor,
+                                world.session.emote_catalog(),
+                                &mut world.chat_ui,
+                            )
+                            .or_else(|| {
+                                chat::handle_gesture_popup_click(
+                                    &self.shell,
+                                    self.last_cursor,
+                                    world.session.emote_catalog(),
+                                    &mut world.chat_ui,
+                                )
+                            }) {
+                                apply_chat_button_action(
+                                    &mut self.shell,
+                                    self.pak_source.as_ref(),
+                                    world,
+                                    now_ms,
+                                    action,
+                                    &mut result,
+                                );
+                            } else if let Some(channel_id) = chat::hit_channel_tab(
                                 &self.shell,
                                 &chat_view,
                                 self.last_cursor,
@@ -11310,6 +11353,10 @@ impl ScreenHost {
         if world.player_menu.take().is_some() {
             return true;
         }
+        if world.chat_ui.action_menu_open {
+            world.chat_ui.action_menu_open = false;
+            return true;
+        }
         if clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui) {
             return true;
         }
@@ -11356,6 +11403,11 @@ impl ScreenHost {
     fn reconcile_closed_world_screen(&mut self, closed_hash: u32) {
         if self.world.is_none() {
             return;
+        }
+        if closed_hash == chat::LEGACY_FACE_SELECTOR_HASH {
+            if let Some(world) = self.world.as_mut() {
+                world.chat_ui.face_selector_open = false;
+            }
         }
         if closed_hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH
             || is_f4_primary_hash(closed_hash)
@@ -12731,6 +12783,22 @@ impl ScreenHost {
                     | chat::SCRIPT_CHAT_OPEN_SYSTEM_MENU
                     | chat::SCRIPT_CHAT_TOGGLE_FRIENDS
                     | chat::SCRIPT_CHAT_TOGGLE_MERIDIAN
+                    | chat::SCRIPT_CHAT_TOGGLE_SIZE
+                    | chat::SCRIPT_CHAT_SCROLL_THUMB
+                    | chat::SCRIPT_CHAT_TOGGLE_EMOTES
+                    | chat::SCRIPT_CHAT_TOGGLE_MOTIONS
+                    | chat::SCRIPT_CHAT_TOGGLE_FIGHT_MODE
+                    | chat::SCRIPT_CHAT_TOGGLE_MOTION_STATE
+                    | chat::SCRIPT_FACE_PREV_PAGE
+                    | chat::SCRIPT_FACE_NEXT_PAGE
+                    | chat::SCRIPT_INTERACT_CANCEL
+                    | chat::SCRIPT_CHAT_OPEN_BATTLEGROUND
+                    | chat::SCRIPT_CHAT_OPEN_COMBAT_BATTLE
+                    | chat::SCRIPT_CHAT_OPEN_COMBAT_GEST
+                    | chat::SCRIPT_CHAT_OPEN_COMBAT_PVP
+                    | chat::SCRIPT_CHAT_OPEN_3V3
+                    | chat::SCRIPT_CHAT_MOTION_WALK
+                    | chat::SCRIPT_CHAT_MOTION_SIT
                     | party::SCRIPT_PARTY_CLOSE
                     | guild::SCRIPT_GUILD_CLOSE
                     | guild::SCRIPT_GUILD_TAB_0
@@ -12760,6 +12828,7 @@ impl ScreenHost {
                 || skill_screen::SCRIPT_F5_TABS.contains(&s)
                 || s.starts_with(skill_screen::SCRIPT_BOOK_APPENDIX_SPEED_PREFIX)
                 || s.starts_with(skill_screen::SCRIPT_BOOK_APPENDIX_SELECT_PREFIX)
+                || s.starts_with(chat::SCRIPT_CHAT_FIGHT_MODE_PREFIX)
                 || skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS.contains(&s)
         };
         let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
@@ -13910,19 +13979,130 @@ impl ScreenHost {
                         world.skill_ui.hovered_skill = None;
                     }
                 }
-                chat::SCRIPT_CHAT_TOGGLE_FRIENDS | chat::SCRIPT_CHAT_TOGGLE_MERIDIAN => {
+                t if matches!(
+                    t,
+                    chat::SCRIPT_CHAT_TOGGLE_FRIENDS
+                        | chat::SCRIPT_CHAT_TOGGLE_MERIDIAN
+                        | chat::SCRIPT_CHAT_TOGGLE_SIZE
+                        | chat::SCRIPT_CHAT_SCROLL_THUMB
+                        | chat::SCRIPT_CHAT_TOGGLE_EMOTES
+                        | chat::SCRIPT_CHAT_TOGGLE_MOTIONS
+                        | chat::SCRIPT_CHAT_TOGGLE_FIGHT_MODE
+                        | chat::SCRIPT_CHAT_TOGGLE_MOTION_STATE
+                        | chat::SCRIPT_FACE_PREV_PAGE
+                        | chat::SCRIPT_FACE_NEXT_PAGE
+                        | chat::SCRIPT_INTERACT_CANCEL
+                        | chat::SCRIPT_CHAT_OPEN_BATTLEGROUND
+                        | chat::SCRIPT_CHAT_OPEN_COMBAT_BATTLE
+                        | chat::SCRIPT_CHAT_OPEN_COMBAT_GEST
+                        | chat::SCRIPT_CHAT_OPEN_COMBAT_PVP
+                        | chat::SCRIPT_CHAT_OPEN_3V3
+                        | chat::SCRIPT_CHAT_MOTION_WALK
+                        | chat::SCRIPT_CHAT_MOTION_SIT
+                ) || t.starts_with(chat::SCRIPT_CHAT_FIGHT_MODE_PREFIX) =>
+                {
                     let chat_view = world.session.chat_view();
-                    if let Some(chat::ChatButtonAction::OpenTarget(target)) =
-                        chat::handle_chat_script_action(
-                            token.as_str(),
-                            &mut world.chat_ui,
-                            &chat_view,
-                        )
-                    {
-                        pending_script_cmds.push(ScriptHostCommand::OpenWindow {
-                            target: target.to_owned(),
-                            args: Vec::new(),
-                        });
+                    let action = chat::handle_chat_script_action(
+                        token.as_str(),
+                        &mut world.chat_ui,
+                        &chat_view,
+                        world.session.emote_catalog(),
+                    );
+                    if let Some(action) = action {
+                        match action {
+                            chat::ChatButtonAction::OpenTarget(target) => {
+                                pending_script_cmds.push(ScriptHostCommand::OpenWindow {
+                                    target: target.to_owned(),
+                                    args: Vec::new(),
+                                });
+                            }
+                            chat::ChatButtonAction::ToggleFaceSelector(true) => {
+                                if self.shell.open(chat::LEGACY_FACE_SELECTOR_HASH) {
+                                    if let Some(screen) = self
+                                        .shell
+                                        .screens_mut()
+                                        .iter_mut()
+                                        .find(|s| s.hash == chat::LEGACY_FACE_SELECTOR_HASH)
+                                    {
+                                        chat::bind_legacy_face_selector_widgets(screen, |hash| {
+                                            sprite_exists_in_pak(self.pak_source.as_ref(), hash)
+                                        });
+                                    }
+                                    result.opened = Some(chat::LEGACY_FACE_SELECTOR_HASH);
+                                } else {
+                                    world.chat_ui.face_selector_open = false;
+                                }
+                            }
+                            chat::ChatButtonAction::ToggleFaceSelector(false) => {
+                                close_screen_by_hash(
+                                    &mut self.shell,
+                                    chat::LEGACY_FACE_SELECTOR_HASH,
+                                );
+                            }
+                            chat::ChatButtonAction::SetFightMode(mode) => {
+                                pending_script_cmds.push(ScriptHostCommand::SwitchToggle {
+                                    target: "pk".to_owned(),
+                                    mode,
+                                });
+                            }
+                            chat::ChatButtonAction::ToggleMotionRun => {
+                                pending_script_cmds.push(ScriptHostCommand::SwitchToggle {
+                                    target: "run".to_owned(),
+                                    mode: None,
+                                });
+                            }
+                            chat::ChatButtonAction::ToggleSit => {
+                                pending_script_cmds.push(ScriptHostCommand::SwitchToggle {
+                                    target: "sit".to_owned(),
+                                    mode: None,
+                                });
+                            }
+                            chat::ChatButtonAction::InteractiveCancel => {
+                                world
+                                    .session
+                                    .send_interactive_clean(jx2_protocol::C2sInteractiveClean);
+                                close_screen_by_hash(
+                                    &mut self.shell,
+                                    chat::LEGACY_PLAYER_INTERACT_HASH,
+                                );
+                            }
+                            chat::ChatButtonAction::Consumed => {
+                                if !world.chat_ui.face_selector_open {
+                                    close_screen_by_hash(
+                                        &mut self.shell,
+                                        chat::LEGACY_FACE_SELECTOR_HASH,
+                                    );
+                                }
+                            }
+                            chat::ChatButtonAction::InsertText(text) => {
+                                append_chat_input_link(
+                                    &mut self.shell,
+                                    self.pak_source.as_ref(),
+                                    now_ms,
+                                    &text,
+                                );
+                                if !world.chat_ui.face_selector_open {
+                                    close_screen_by_hash(
+                                        &mut self.shell,
+                                        chat::LEGACY_FACE_SELECTOR_HASH,
+                                    );
+                                }
+                            }
+                            chat::ChatButtonAction::InteractiveApply { kind } => {
+                                let mut overlay_result = ShellResult::default();
+                                apply_chat_button_action(
+                                    &mut self.shell,
+                                    self.pak_source.as_ref(),
+                                    world,
+                                    now_ms,
+                                    chat::ChatButtonAction::InteractiveApply { kind },
+                                    &mut overlay_result,
+                                );
+                                if overlay_result.opened.is_some() {
+                                    result.opened = overlay_result.opened;
+                                }
+                            }
+                        }
                     }
                 }
                 npc_dialog_panel::SCRIPT_GET_STRING_OK => {
@@ -15606,8 +15786,17 @@ impl ScreenHost {
                             part,
                             viewport,
                             &chat_view,
+                            world.session.emote_catalog(),
                             &world.chat_ui,
                             metrics,
+                        );
+                    } else if screen.hash == chat::LEGACY_FACE_SELECTOR_HASH {
+                        chat::draw_face_selector_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            world.session.emote_catalog(),
+                            &world.chat_ui,
                         );
                     } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
                         if !hide_party_hud {
@@ -16575,6 +16764,55 @@ pub fn startup_fonts() -> Result<FontSet, TextError> {
 
     let font = AsfFont::parse(&bytes, AsfAlphaMode::Binarize)?;
     Ok(FontSet::from_fonts(vec![font]))
+}
+
+fn apply_chat_button_action(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+    now_ms: u32,
+    action: chat::ChatButtonAction,
+    result: &mut ShellResult,
+) {
+    result.consumed = true;
+    result.redraw = true;
+    match action {
+        chat::ChatButtonAction::InsertText(text) => {
+            append_chat_input_link(shell, pak_source, now_ms, &text);
+            if !world.chat_ui.face_selector_open {
+                close_screen_by_hash(shell, chat::LEGACY_FACE_SELECTOR_HASH);
+            }
+        }
+        chat::ChatButtonAction::InteractiveApply { kind } => {
+            let target_id = selected_other_player(world).map(|ent| ent.dw_id);
+            if let Some(target_id) = target_id {
+                world
+                    .session
+                    .send_interactive_apply(jx2_protocol::C2sInteractiveApply { kind, target_id });
+                if shell.open(chat::LEGACY_PLAYER_INTERACT_HASH) {
+                    if let Some(screen) = shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == chat::LEGACY_PLAYER_INTERACT_HASH)
+                    {
+                        chat::bind_legacy_player_interact_widgets(screen, |hash| {
+                            sprite_exists_in_pak(pak_source, hash)
+                        });
+                    }
+                    result.opened = Some(chat::LEGACY_PLAYER_INTERACT_HASH);
+                }
+            } else {
+                world.chat_ui.status_banner = Some("Select a player target first.".to_owned());
+            }
+        }
+        chat::ChatButtonAction::Consumed => {}
+        chat::ChatButtonAction::OpenTarget(_)
+        | chat::ChatButtonAction::ToggleMotionRun
+        | chat::ChatButtonAction::ToggleSit
+        | chat::ChatButtonAction::SetFightMode(_)
+        | chat::ChatButtonAction::ToggleFaceSelector(_)
+        | chat::ChatButtonAction::InteractiveCancel => {}
+    }
 }
 
 fn close_screen_by_hash(shell: &mut DawnUiShell, hash: u32) -> bool {
@@ -17890,6 +18128,122 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn chat_fight_mode_prefix_script_dispatches_pk_packet() {
+        use jx2_protocol::C2sPkCommand;
+        use jx2_ui::widgets::FixedMetrics;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+        use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let archives = ["update_c.pak", "ui.pak"]
+            .into_iter()
+            .filter_map(|name| PakArchive::open(data_dir.join(name)).ok())
+            .collect::<Vec<_>>();
+        let (legacy_docs, _) = load_legacy_world_layouts(&archives);
+        let has_legacy_chat = legacy_docs
+            .iter()
+            .any(|d| d.hash == chat::LEGACY_CHAT_PANEL_HASH);
+        let mut docs = world_item_layouts();
+        docs.retain(|d| d.hash != chat::CHAT_PANEL_HASH);
+        docs.extend(legacy_docs);
+
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(chat::LEGACY_CHAT_PANEL_HASH));
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let mut host = ScreenHost::new((800, 600), shell);
+        host.attach_world_items(GameSession::new(sim), &vfs, None)
+            .expect("attach_world_items");
+        if let Some(screen) = host
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == chat::LEGACY_CHAT_PANEL_HASH)
+        {
+            bind_legacy_world_screen(screen, None);
+        }
+
+        let expected_script = format!("{}4", chat::SCRIPT_CHAT_FIGHT_MODE_PREFIX);
+        if has_legacy_chat {
+            let screen = host
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == chat::LEGACY_CHAT_PANEL_HASH)
+                .expect("legacy chat screen");
+            let id = screen
+                .tree
+                .find("BtnFightMode_Death")
+                .expect("BtnFightMode_Death widget");
+            let script = screen
+                .tree
+                .widget(id)
+                .and_then(|w| w.props.get_text("Script"))
+                .map(|s| s.to_string());
+            assert_eq!(script.as_deref(), Some(expected_script.as_str()));
+        }
+
+        let metrics = FixedMetrics { per_char: 8 };
+        for (token, mode) in [
+            (expected_script, 4u8),
+            (format!("{}5", chat::SCRIPT_CHAT_FIGHT_MODE_PREFIX), 5u8),
+        ] {
+            let mut result = ShellResult::default();
+            result.actions.push(UiAction::RunScript(token.clone()));
+            result.scripts.push(token.clone());
+            let mut pending_stall = false;
+            let mut pending_trade = None;
+            let mut pending_inspect = None;
+            host.handle_world_ui_scripts(
+                &mut result,
+                100,
+                &metrics,
+                &mut pending_stall,
+                &mut pending_trade,
+                &mut pending_inspect,
+            );
+
+            assert!(
+                result.actions.is_empty() && result.scripts.is_empty(),
+                "ChatFightMode script must be consumed by handle_world_ui_scripts: {:?}",
+                result
+            );
+            let pk_packets: Vec<ClientPacket> = host
+                .world_session_mut()
+                .expect("world session")
+                .drain_outbound_packets()
+                .into_iter()
+                .filter(|pkt| matches!(pkt, ClientPacket::Pk(_)))
+                .collect();
+            assert_eq!(
+                pk_packets,
+                vec![ClientPacket::Pk(C2sPkCommand::switch_mode(mode, 0))],
+                "{token} must emit C2S PK switch_mode({mode}, 0)"
+            );
+        }
     }
 
     #[test]

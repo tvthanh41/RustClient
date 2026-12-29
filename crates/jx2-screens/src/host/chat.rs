@@ -6,7 +6,7 @@ use crate::minimap::{
 };
 use jx2_social::{
     parse_chat_rich_spans, ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView,
-    ChatRichSpan, ChatSendError, ChatTabFilter, DeliveredChatMessage, GM_CHANNEL_ID,
+    ChatRichSpan, ChatSendError, ChatTabFilter, DeliveredChatMessage, EmoteCatalog, GM_CHANNEL_ID,
     TONG_CHANNEL_ID,
 };
 use jx2_ui::render::append_solid_box;
@@ -43,13 +43,20 @@ pub(crate) const SCRIPT_CHAT_TOGGLE_FIGHT_MODE: &str = "ChatToggleFightMode()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_MOTION_STATE: &str = "ChatToggleMotionState()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_FRIENDS: &str = "ChatToggleFriends()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_MERIDIAN: &str = "ChatToggleMeridian()";
-
-pub(crate) const CHAT_FACE_EMOTES: [&str; 12] = [
-    "/smile", "/laugh", "/cry", "/angry", "/shy", "/cool", "/sleep", "/love", "/wink", "/bye",
-    "/clap", "/ok",
-];
-pub(crate) const CHAT_ACTION_MOTIONS: [&str; 6] =
-    ["/bow", "/wave", "/sit", "/dance", "/cheer", "/salute"];
+pub const LEGACY_FACE_SELECTOR_HASH: u32 = 0xd210_026c; // \ui\第三版\主界面聊天表情框.ini (KUiFaceSelector)
+pub const LEGACY_PLAYER_INTERACT_HASH: u32 = 0xce71_3405; // \ui\第三版\玩家交互动作界面.ini (cancel 2P interact, C2S 0x3f)
+pub(crate) const FACE_CELLS_PER_PAGE: usize = 42; // 11x4 minus row 3 cols 9..10 occluded by btnJianTouShang/Xia
+pub(crate) const SCRIPT_FACE_PREV_PAGE: &str = "ChatFacePrevPage()";
+pub(crate) const SCRIPT_FACE_NEXT_PAGE: &str = "ChatFaceNextPage()";
+pub(crate) const SCRIPT_INTERACT_CANCEL: &str = "PlayerInteractCancel()";
+pub(crate) const SCRIPT_CHAT_OPEN_BATTLEGROUND: &str = "ChatOpenBattleGround()";
+pub(crate) const SCRIPT_CHAT_OPEN_COMBAT_BATTLE: &str = "ChatOpenCombatBattle()";
+pub(crate) const SCRIPT_CHAT_OPEN_COMBAT_GEST: &str = "ChatOpenCombatGest()";
+pub(crate) const SCRIPT_CHAT_OPEN_COMBAT_PVP: &str = "ChatOpenCombatPvp()";
+pub(crate) const SCRIPT_CHAT_OPEN_3V3: &str = "ChatOpen3V3()";
+pub(crate) const SCRIPT_CHAT_MOTION_WALK: &str = "ChatMotionWalk()";
+pub(crate) const SCRIPT_CHAT_MOTION_SIT: &str = "ChatMotionSit()";
+pub(crate) const SCRIPT_CHAT_FIGHT_MODE_PREFIX: &str = "ChatFightMode:";
 
 pub const ITEM_LINK_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 7);
 
@@ -196,6 +203,12 @@ pub(crate) fn bind_legacy_chat_widgets(
             w.flags.insert(WidgetFlags::PENETRABLE);
         }
     }
+    if let Some(id) = screen.tree.find("ChatRoom") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::PENETRABLE);
+        }
+    }
     if let Some(id) = screen.tree.find("ChatRoom_List") {
         if let Some(w) = screen.tree.widget_mut(id) {
             w.flags.insert(WidgetFlags::PENETRABLE);
@@ -235,6 +248,40 @@ pub(crate) fn bind_legacy_chat_widgets(
         ("BtnMeridian", SCRIPT_CHAT_TOGGLE_MERIDIAN),
     ] {
         set_widget_button(screen, btn, Some(script));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+            }
+        }
+    }
+    for (btn, script) in [
+        ("BtnBattleGround", SCRIPT_CHAT_OPEN_BATTLEGROUND),
+        ("BtnListCombatState_Battle", SCRIPT_CHAT_OPEN_COMBAT_BATTLE),
+        (
+            "BtnListCombatState_GestConvention",
+            SCRIPT_CHAT_OPEN_COMBAT_GEST,
+        ),
+        ("BtnListCombatState_pvp", SCRIPT_CHAT_OPEN_COMBAT_PVP),
+        ("BtnList3V3Info", SCRIPT_CHAT_OPEN_3V3),
+        ("BtnMotionState_Walk", SCRIPT_CHAT_MOTION_WALK),
+        ("BtnMotionState_Sit", SCRIPT_CHAT_MOTION_SIT),
+    ] {
+        set_widget_button(screen, btn, Some(script));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+            }
+        }
+    }
+    for (btn, mode) in [
+        ("BtnFightMode_Compare_1", 1),
+        ("BtnFightMode_Compare_2", 2),
+        ("BtnFightMode_Compare_3", 3),
+        ("BtnFightMode_Death", 4),
+        ("BtnFightMode_Tong", 5),
+    ] {
+        let script = format!("{SCRIPT_CHAT_FIGHT_MODE_PREFIX}{mode}");
+        set_widget_button(screen, btn, Some(&script));
         if let Some(id) = screen.tree.find(btn) {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.flags.remove(WidgetFlags::DISABLED);
@@ -299,16 +346,10 @@ pub(crate) struct ChatUiState {
     pub active_item_link_tooltip: Option<(PointI, Vec<TooltipLine>)>,
     pub(crate) cycle_whisper_index: Option<usize>,
     pub(crate) last_cycled_whisper_prefix: Option<String>,
-    // TODO(FEAT-15-42-02): hook remaining 6 PlayerBar buttons into host.rs.
     pub expanded_log: bool,
     pub face_selector_open: bool,
     pub action_menu_open: bool,
-    #[allow(dead_code)]
-    pub fight_mode_menu_open: bool,
-    #[allow(dead_code)]
-    pub motion_run: bool,
-    #[allow(dead_code)]
-    pub fight_mode_pk: bool,
+    pub face_page: usize,
     pub selected_emote: Option<String>,
     pub script_chat_font_size: Option<i32>,
     pub script_channel_colors: std::collections::BTreeMap<String, [u8; 3]>,
@@ -329,16 +370,17 @@ fn chat_row_height(ui: &ChatUiState) -> i32 {
     LINE_HEIGHT.max(ui.script_chat_font_size.unwrap_or(12) + 4)
 }
 
-/// Outcome produced by [`handle_chat_script_action`] or [`handle_chat_overlay_click`].
+/// Outcome produced by [`handle_chat_script_action`], [`handle_face_selector_click`], or [`handle_gesture_popup_click`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChatButtonAction {
     OpenTarget(&'static str),
-    #[allow(dead_code)] // TODO(FEAT-15-42-02)
     InsertText(String),
-    #[allow(dead_code)] // TODO(FEAT-15-42-02)
-    ToggleMotionRun(bool),
-    #[allow(dead_code)] // TODO(FEAT-15-42-02)
-    ToggleFightMode(bool),
+    ToggleMotionRun,
+    ToggleSit,
+    SetFightMode(Option<i32>),
+    ToggleFaceSelector(bool),
+    InteractiveApply { kind: i8 },
+    InteractiveCancel,
     Consumed,
 }
 
@@ -495,11 +537,11 @@ impl ChatUiState {
     }
 }
 
-/// Dispatches script tokens from the 8 PlayerBar / Chat toolbar buttons.
 pub(crate) fn handle_chat_script_action(
     token: &str,
     ui: &mut ChatUiState,
     view: &ChatPanelView,
+    catalog: &EmoteCatalog,
 ) -> Option<ChatButtonAction> {
     match token {
         SCRIPT_CHAT_TOGGLE_SIZE => {
@@ -521,30 +563,44 @@ pub(crate) fn handle_chat_script_action(
             ui.face_selector_open = !ui.face_selector_open;
             if ui.face_selector_open {
                 ui.action_menu_open = false;
-                ui.fight_mode_menu_open = false;
+                ui.face_page = 0;
             }
-            Some(ChatButtonAction::Consumed)
+            Some(ChatButtonAction::ToggleFaceSelector(ui.face_selector_open))
         }
         SCRIPT_CHAT_TOGGLE_MOTIONS => {
             ui.action_menu_open = !ui.action_menu_open;
             if ui.action_menu_open {
                 ui.face_selector_open = false;
-                ui.fight_mode_menu_open = false;
             }
             Some(ChatButtonAction::Consumed)
         }
-        SCRIPT_CHAT_TOGGLE_FIGHT_MODE => {
-            ui.fight_mode_pk = !ui.fight_mode_pk;
-            ui.fight_mode_menu_open = false;
-            Some(ChatButtonAction::ToggleFightMode(ui.fight_mode_pk))
+        SCRIPT_FACE_PREV_PAGE => {
+            let pages = catalog.faces.len().div_ceil(FACE_CELLS_PER_PAGE).max(1);
+            ui.face_page = (ui.face_page % pages + pages - 1) % pages;
+            Some(ChatButtonAction::Consumed)
         }
-        SCRIPT_CHAT_TOGGLE_MOTION_STATE => {
-            ui.motion_run = !ui.motion_run;
-            Some(ChatButtonAction::ToggleMotionRun(ui.motion_run))
+        SCRIPT_FACE_NEXT_PAGE => {
+            let pages = catalog.faces.len().div_ceil(FACE_CELLS_PER_PAGE).max(1);
+            ui.face_page = (ui.face_page + 1) % pages;
+            Some(ChatButtonAction::Consumed)
         }
+        SCRIPT_INTERACT_CANCEL => Some(ChatButtonAction::InteractiveCancel),
+        SCRIPT_CHAT_TOGGLE_FIGHT_MODE => Some(ChatButtonAction::SetFightMode(None)),
+        SCRIPT_CHAT_TOGGLE_MOTION_STATE | SCRIPT_CHAT_MOTION_WALK => {
+            Some(ChatButtonAction::ToggleMotionRun)
+        }
+        SCRIPT_CHAT_MOTION_SIT => Some(ChatButtonAction::ToggleSit),
         SCRIPT_CHAT_TOGGLE_FRIENDS => Some(ChatButtonAction::OpenTarget("friend")),
         SCRIPT_CHAT_TOGGLE_MERIDIAN => Some(ChatButtonAction::OpenTarget("meridian")),
-        _ => None,
+        SCRIPT_CHAT_OPEN_BATTLEGROUND => Some(ChatButtonAction::OpenTarget("battlefield")),
+        SCRIPT_CHAT_OPEN_COMBAT_BATTLE => Some(ChatButtonAction::OpenTarget("battle")),
+        SCRIPT_CHAT_OPEN_COMBAT_GEST => Some(ChatButtonAction::OpenTarget("gestconvention")),
+        SCRIPT_CHAT_OPEN_COMBAT_PVP => Some(ChatButtonAction::OpenTarget("pvp")),
+        SCRIPT_CHAT_OPEN_3V3 => Some(ChatButtonAction::OpenTarget("3v3")),
+        _ => token
+            .strip_prefix(SCRIPT_CHAT_FIGHT_MODE_PREFIX)
+            .and_then(|raw| raw.parse::<i32>().ok())
+            .map(|mode| ChatButtonAction::SetFightMode(Some(mode))),
     }
 }
 
@@ -919,6 +975,7 @@ pub(crate) fn draw_chat_overlay(
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &ChatPanelView,
+    catalog: &EmoteCatalog,
     ui: &ChatUiState,
     metrics: &dyn TextMetrics,
 ) {
@@ -1230,133 +1287,328 @@ pub(crate) fn draw_chat_overlay(
         }
     }
 
-    draw_chat_picker_overlay(screen, part, root.absolute, panel_clip, ui);
+    draw_gesture_popup_overlay(screen, part, root.absolute, panel_clip, catalog, ui);
 }
 
-fn chat_picker_items(ui: &ChatUiState) -> Option<(&'static str, &'static [&'static str])> {
-    if ui.face_selector_open {
-        Some(("KUiFaceSelector", &CHAT_FACE_EMOTES))
-    } else if ui.action_menu_open {
-        Some(("Motions", &CHAT_ACTION_MOTIONS))
-    } else {
-        None
+const FACE_GRID_COLS: usize = 11;
+const FACE_GRID_ROWS: usize = 4;
+const FACE_INDENT_H: i32 = 9;
+const FACE_INDENT_V: i32 = 7;
+const FACE_BTN_W: i32 = 20;
+const FACE_BTN_H: i32 = 20;
+const FACE_INTERVAL: i32 = 4;
+
+pub(crate) fn prepare_legacy_face_selector_layout(doc: &mut LayoutDoc) {
+    reparent_unlinked_to_root(doc, "wndMain");
+}
+
+pub(crate) fn prepare_legacy_player_interact_layout(doc: &mut LayoutDoc) {
+    reparent_unlinked_to_root(doc, "Main");
+}
+
+pub(crate) fn bind_legacy_face_selector_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_FACE_SELECTOR_HASH {
+        return;
+    }
+    if let Some(w) = screen.tree.widget_mut(screen.root) {
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.flags.remove(WidgetFlags::DISABLED);
+    }
+    hide_widget(screen, "Obj");
+    for (btn, script) in [
+        ("btnJianTouShang", SCRIPT_FACE_PREV_PAGE),
+        ("btnJianTouXia", SCRIPT_FACE_NEXT_PAGE),
+    ] {
+        set_widget_button(screen, btn, Some(script));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+                w.flags.remove(WidgetFlags::HIDDEN);
+            }
+        }
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+pub(crate) fn bind_legacy_player_interact_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_PLAYER_INTERACT_HASH {
+        return;
+    }
+    if let Some(w) = screen.tree.widget_mut(screen.root) {
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.flags.remove(WidgetFlags::DISABLED);
+    }
+    set_widget_button(screen, "btnClose", Some(SCRIPT_INTERACT_CANCEL));
+    if let Some(id) = screen.tree.find("btnClose") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::DISABLED);
+            w.flags.remove(WidgetFlags::HIDDEN);
+        }
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+fn face_selector_slot_rects(root: RectI) -> Vec<RectI> {
+    let mut rects = Vec::with_capacity(FACE_CELLS_PER_PAGE);
+    for row in 0..FACE_GRID_ROWS {
+        for col in 0..FACE_GRID_COLS {
+            if row == FACE_GRID_ROWS - 1 && col >= 9 {
+                continue;
+            }
+            rects.push(RectI::new(
+                root.x + FACE_INDENT_H + (col as i32) * (FACE_BTN_W + FACE_INTERVAL),
+                root.y + FACE_INDENT_V + (row as i32) * (FACE_BTN_H + FACE_INTERVAL),
+                FACE_BTN_W,
+                FACE_BTN_H,
+            ));
+        }
+    }
+    rects
+}
+
+pub(crate) fn draw_face_selector_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    catalog: &EmoteCatalog,
+    ui: &ChatUiState,
+) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if clip.is_empty() {
+        return;
+    }
+    let page_start = ui.face_page.saturating_mul(FACE_CELLS_PER_PAGE);
+    for (offset, cell_rect) in face_selector_slot_rects(root.absolute)
+        .into_iter()
+        .enumerate()
+    {
+        let Some(face) = catalog.faces.get(page_start + offset) else {
+            break;
+        };
+        let scissor = cell_rect.intersect(&clip);
+        if scissor.is_empty() {
+            continue;
+        }
+        let highlighted = ui.selected_emote.as_deref() == Some(face.text.as_str());
+        let (fill, border) = if highlighted {
+            ([72, 64, 30, 235], [255, 220, 96, 255])
+        } else {
+            ([28, 34, 46, 220], [96, 108, 128, 220])
+        };
+        append_solid_box(part, screen.root, cell_rect, fill, border, scissor);
+        if !face.spr_raw.is_empty() {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: screen.root,
+                key: SpriteKey::new(jx2_vfs::hash_bytes(&face.spr_raw), 0),
+                dst: cell_rect,
+                src: None,
+                stretch: true,
+                tint: [255, 255, 255, 255],
+                scissor,
+            }));
+            part.stats.quads += 1;
+        } else {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(face.text.as_str()),
+                [240, 244, 248],
+                cell_rect,
+                scissor,
+            );
+        }
     }
 }
 
-struct ChatPickerLayout {
-    box_rect: RectI,
-    box_clip: RectI,
-    cells: Vec<(usize, RectI, RectI)>,
-}
-
-fn chat_picker_cell_rects(
-    root: RectI,
-    panel_clip: RectI,
-    count: usize,
-) -> Option<ChatPickerLayout> {
-    if count == 0 {
+pub(crate) fn handle_face_selector_click(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    catalog: &EmoteCatalog,
+    ui: &mut ChatUiState,
+) -> Option<ChatButtonAction> {
+    let mut found = None;
+    for screen in shell.screens().iter().rev() {
+        if !shell.accepts_input(screen.id) {
+            return None;
+        }
+        if screen.hash == LEGACY_FACE_SELECTOR_HASH {
+            found = Some(screen);
+            break;
+        }
+        if screen.hash != LEGACY_CHAT_PANEL_HASH && screen.tree.hit_test(cursor).is_some() {
+            return None;
+        }
+    }
+    let screen = found?;
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) || !root.absolute.contains(cursor) {
         return None;
     }
-    let cols = 4usize;
-    let rows = count.div_ceil(cols);
-    let cell_w = 56;
-    let cell_h = 20;
-    let pad = 6;
-    let w = (cols as i32) * cell_w + pad * 2;
-    let h = 20 + (rows as i32) * cell_h + pad * 2;
-    let x = root.x + 18;
-    let y = (root.y + 8)
-        .min(root.y + root.height - h - 24)
-        .max(root.y + 4);
-    let box_rect = RectI::new(x, y, w, h);
+    for name in ["btnJianTouShang", "btnJianTouXia"] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget(id) {
+                if !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.contains(cursor) {
+                    return None;
+                }
+            }
+        }
+    }
+    let page_start = ui.face_page.saturating_mul(FACE_CELLS_PER_PAGE);
+    for (offset, cell_rect) in face_selector_slot_rects(root.absolute)
+        .into_iter()
+        .enumerate()
+    {
+        if !cell_rect.contains(cursor) {
+            continue;
+        }
+        if let Some(face) = catalog.faces.get(page_start + offset) {
+            ui.selected_emote = Some(face.text.clone());
+            ui.face_selector_open = false;
+            return Some(ChatButtonAction::InsertText(face.text.clone()));
+        }
+        return Some(ChatButtonAction::Consumed);
+    }
+    Some(ChatButtonAction::Consumed)
+}
+
+const GESTURE_POPUP_COLS: usize = 5;
+const GESTURE_CELL_W: i32 = 86;
+const GESTURE_CELL_H: i32 = 22;
+const GESTURE_POPUP_PAD: i32 = 6;
+
+fn gesture_label(entry: &jx2_social::GestureButtonEntry, catalog: &EmoteCatalog) -> String {
+    if !entry.tip.trim().is_empty() {
+        return entry.tip.clone();
+    }
+    if let Some(action) = catalog.emotion_action(entry.action_index) {
+        if !action.desc_name.trim().is_empty() {
+            return action.desc_name.clone();
+        }
+    }
+    format!("/emote {}", entry.action_index)
+}
+
+fn gesture_popup_cells(root: RectI, panel_clip: RectI, count: usize) -> Vec<(usize, RectI, RectI)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let rows = count.div_ceil(GESTURE_POPUP_COLS);
+    let w = (GESTURE_POPUP_COLS as i32) * GESTURE_CELL_W + GESTURE_POPUP_PAD * 2;
+    let h = 20 + (rows as i32) * GESTURE_CELL_H + GESTURE_POPUP_PAD * 2;
+    let max_x = (panel_clip.right() - w).max(panel_clip.x);
+    let max_y = (panel_clip.bottom() - h - 34).max(panel_clip.y);
+    let box_rect = RectI::new((root.x + 18).clamp(panel_clip.x, max_x), max_y, w, h);
     let box_clip = box_rect.intersect(&panel_clip);
     if box_clip.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut cells = Vec::with_capacity(count);
     for idx in 0..count {
-        let col = (idx % cols) as i32;
-        let row = (idx / cols) as i32;
+        let col = (idx % GESTURE_POPUP_COLS) as i32;
+        let row = (idx / GESTURE_POPUP_COLS) as i32;
         let rect = RectI::new(
-            box_rect.x + pad + col * cell_w,
-            box_rect.y + 20 + pad + row * cell_h,
-            cell_w - 4,
-            cell_h - 2,
+            box_rect.x + GESTURE_POPUP_PAD + col * GESTURE_CELL_W,
+            box_rect.y + 20 + GESTURE_POPUP_PAD + row * GESTURE_CELL_H,
+            GESTURE_CELL_W - 4,
+            GESTURE_CELL_H - 2,
         );
         let scissor = rect.intersect(&box_clip);
         if !scissor.is_empty() {
             cells.push((idx, rect, scissor));
         }
     }
-    Some(ChatPickerLayout {
-        box_rect,
-        box_clip,
-        cells,
-    })
+    cells
 }
 
-fn draw_chat_picker_overlay(
+fn draw_gesture_popup_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     root: RectI,
     panel_clip: RectI,
+    catalog: &EmoteCatalog,
     ui: &ChatUiState,
 ) {
-    let Some((title, items)) = chat_picker_items(ui) else {
+    if !ui.action_menu_open || catalog.gestures.is_empty() {
         return;
-    };
-    let Some(layout) = chat_picker_cell_rects(root, panel_clip, items.len()) else {
+    }
+    let cells = gesture_popup_cells(root, panel_clip, catalog.gestures.len());
+    if cells.is_empty() {
         return;
-    };
-    let (box_rect, box_clip, cells) = (layout.box_rect, layout.box_clip, layout.cells);
+    }
+    let box_rect = RectI::new(
+        cells[0].1.x - GESTURE_POPUP_PAD,
+        cells[0].1.y - 20 - GESTURE_POPUP_PAD,
+        (GESTURE_POPUP_COLS as i32) * GESTURE_CELL_W + GESTURE_POPUP_PAD * 2,
+        20 + (catalog.gestures.len().div_ceil(GESTURE_POPUP_COLS) as i32) * GESTURE_CELL_H
+            + GESTURE_POPUP_PAD * 2,
+    );
+    let box_clip = box_rect.intersect(&panel_clip);
     append_solid_box(
         part,
         screen.root,
         box_rect,
-        [20, 26, 38, 240],
+        [20, 26, 38, 245],
         [180, 160, 88, 255],
         box_clip,
     );
-    let title_rect = RectI::new(box_rect.x + 6, box_rect.y + 2, box_rect.width - 12, 16);
-    let title_clip = title_rect.intersect(&box_clip);
-    if !title_clip.is_empty() {
-        push_text(
-            part,
-            screen.root,
-            Arc::from(title),
-            [255, 224, 128],
-            title_rect,
-            title_clip,
-        );
-    }
-    for (idx, rect, scissor) in cells {
-        let label = items[idx];
-        let highlighted = ui.selected_emote.as_deref() == Some(label);
-        let (fill, border) = if highlighted {
-            ([56, 72, 98, 240], [200, 186, 96, 255])
-        } else {
-            ([32, 40, 56, 230], [92, 108, 134, 255])
+    for (idx, cell_rect, scissor) in cells {
+        let Some(entry) = catalog.gestures.get(idx) else {
+            continue;
         };
-        append_solid_box(part, screen.root, rect, fill, border, scissor);
+        let label = gesture_label(entry, catalog);
+        if !entry.spr_raw.is_empty() {
+            let icon_size = 16;
+            let icon_rect = RectI::new(cell_rect.x + 1, cell_rect.y + 2, icon_size, icon_size)
+                .intersect(&scissor);
+            if !icon_rect.is_empty() {
+                part.items.push(DrawItem::Quad(UiQuad {
+                    widget: screen.root,
+                    key: SpriteKey::new(jx2_vfs::hash_bytes(&entry.spr_raw), 0),
+                    dst: icon_rect,
+                    src: None,
+                    stretch: true,
+                    tint: [255, 255, 255, 255],
+                    scissor: icon_rect,
+                }));
+                part.stats.quads += 1;
+            }
+        }
         push_text(
             part,
             screen.root,
             Arc::from(label),
-            [240, 244, 248],
-            rect,
+            [235, 240, 248],
+            cell_rect,
             scissor,
         );
     }
 }
 
-/// Handles clicks inside the `KUiFaceSelector` / motion picker overlay on the chat panel.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs click dispatch.
-pub(crate) fn handle_chat_overlay_click(
+pub(crate) fn handle_gesture_popup_click(
     shell: &DawnUiShell,
     cursor: PointI,
+    catalog: &EmoteCatalog,
     ui: &mut ChatUiState,
 ) -> Option<ChatButtonAction> {
-    let (_, items) = chat_picker_items(ui)?;
+    if !ui.action_menu_open || catalog.gestures.is_empty() {
+        return None;
+    }
     let screen = unblocked_chat_screen(shell, cursor)?;
     let root = screen.tree.widget(screen.root)?;
     let viewport = shell.viewport();
@@ -1365,20 +1617,22 @@ pub(crate) fn handle_chat_overlay_click(
         .absolute
         .intersect(&root.clip)
         .intersect(&viewport_rect);
-    let layout = chat_picker_cell_rects(root.absolute, panel_clip, items.len())?;
-    if !layout.box_clip.contains(cursor) {
-        return None;
-    }
-    for (idx, _, scissor) in layout.cells {
+    for (idx, _, scissor) in gesture_popup_cells(root.absolute, panel_clip, catalog.gestures.len())
+    {
         if scissor.contains(cursor) {
-            let chosen = items[idx].to_owned();
-            ui.selected_emote = Some(chosen.clone());
-            ui.face_selector_open = false;
+            let entry = &catalog.gestures[idx];
+            let label = gesture_label(entry, catalog);
             ui.action_menu_open = false;
-            return Some(ChatButtonAction::InsertText(chosen));
+            if entry.need_other {
+                return Some(ChatButtonAction::InteractiveApply {
+                    kind: entry.action_index as i8,
+                });
+            }
+            ui.selected_emote = Some(label.clone());
+            return Some(ChatButtonAction::InsertText(label));
         }
     }
-    Some(ChatButtonAction::Consumed)
+    None
 }
 
 fn guild_toggle_chip_rect(
@@ -1673,6 +1927,7 @@ mod tests {
             &mut draw,
             (800, 600),
             &view,
+            &EmoteCatalog::default(),
             &ui,
             &jx2_ui::widgets::FixedMetrics { per_char: 8 },
         );
@@ -1794,6 +2049,39 @@ mod tests {
 
     #[test]
     fn eight_playerbar_buttons_and_face_selector_overlay_work() {
+        use jx2_social::{FaceEmoteEntry, GestureButtonEntry};
+
+        let catalog = EmoteCatalog {
+            faces: (1..=45)
+                .map(|idx| FaceEmoteEntry {
+                    index: idx,
+                    tip: format!("face-{idx}"),
+                    text: format!("/face{idx}"),
+                    spr: String::new(),
+                    spr_raw: Vec::new(),
+                })
+                .collect(),
+            gestures: vec![
+                GestureButtonEntry {
+                    button_index: 0,
+                    action_index: 3,
+                    tip: "Cùng cưỡi ngựa".to_string(),
+                    spr: String::new(),
+                    spr_raw: Vec::new(),
+                    need_other: true,
+                },
+                GestureButtonEntry {
+                    button_index: 1,
+                    action_index: 6,
+                    tip: "Vái".to_string(),
+                    spr: String::new(),
+                    spr_raw: Vec::new(),
+                    need_other: false,
+                },
+            ],
+            emotion_actions: Vec::new(),
+            ..EmoteCatalog::default()
+        };
         let view = ChatPanelView {
             channels: Vec::new(),
             messages: (0..12)
@@ -1808,103 +2096,264 @@ mod tests {
         let mut ui = ChatUiState::default();
 
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_SIZE, &mut ui, &view),
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_SIZE, &mut ui, &view, &catalog),
             Some(ChatButtonAction::Consumed)
         );
         assert!(ui.expanded_log);
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_SCROLL_THUMB, &mut ui, &view),
+            handle_chat_script_action(SCRIPT_CHAT_SCROLL_THUMB, &mut ui, &view, &catalog),
             Some(ChatButtonAction::Consumed)
         );
         assert_eq!(ui.scroll_offset, 1);
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTIONS, &mut ui, &view),
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTIONS, &mut ui, &view, &catalog),
             Some(ChatButtonAction::Consumed)
         );
         assert!(ui.action_menu_open);
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_EMOTES, &mut ui, &view),
-            Some(ChatButtonAction::Consumed)
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_EMOTES, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::ToggleFaceSelector(true))
         );
         assert!(ui.face_selector_open);
         assert!(!ui.action_menu_open);
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FIGHT_MODE, &mut ui, &view),
-            Some(ChatButtonAction::ToggleFightMode(true))
+            handle_chat_script_action(SCRIPT_FACE_NEXT_PAGE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert_eq!(ui.face_page, 1);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_FACE_NEXT_PAGE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert_eq!(ui.face_page, 0);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_FACE_PREV_PAGE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert_eq!(ui.face_page, 1);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_FACE_PREV_PAGE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert_eq!(ui.face_page, 0);
+
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FIGHT_MODE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::SetFightMode(None))
         );
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTION_STATE, &mut ui, &view),
-            Some(ChatButtonAction::ToggleMotionRun(true))
+            handle_chat_script_action("ChatFightMode:4", &mut ui, &view, &catalog),
+            Some(ChatButtonAction::SetFightMode(Some(4)))
         );
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FRIENDS, &mut ui, &view),
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTION_STATE, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::ToggleMotionRun)
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_MOTION_WALK, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::ToggleMotionRun)
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_MOTION_SIT, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::ToggleSit)
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_INTERACT_CANCEL, &mut ui, &view, &catalog),
+            Some(ChatButtonAction::InteractiveCancel)
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FRIENDS, &mut ui, &view, &catalog),
             Some(ChatButtonAction::OpenTarget("friend"))
         );
         assert_eq!(
-            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MERIDIAN, &mut ui, &view),
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MERIDIAN, &mut ui, &view, &catalog),
             Some(ChatButtonAction::OpenTarget("meridian"))
         );
+        for (token, target) in [
+            (SCRIPT_CHAT_OPEN_BATTLEGROUND, "battlefield"),
+            (SCRIPT_CHAT_OPEN_COMBAT_BATTLE, "battle"),
+            (SCRIPT_CHAT_OPEN_COMBAT_GEST, "gestconvention"),
+            (SCRIPT_CHAT_OPEN_COMBAT_PVP, "pvp"),
+            (SCRIPT_CHAT_OPEN_3V3, "3v3"),
+        ] {
+            assert_eq!(
+                handle_chat_script_action(token, &mut ui, &view, &catalog),
+                Some(ChatButtonAction::OpenTarget(target))
+            );
+        }
+
+        let mut face_doc = parse_layout(
+            b"[wndMain]\nLeft=290\nTop=432\nWidth=277\nHeight=106\n[btnJianTouShang]\n._Parent=wndMain\nLeft=223\nTop=76\nWidth=26\nHeight=26\n[btnJianTouXia]\n._Parent=wndMain\nLeft=245\nTop=76\nWidth=26\nHeight=26\n",
+            LEGACY_FACE_SELECTOR_HASH,
+        );
+        prepare_legacy_face_selector_layout(&mut face_doc);
 
         let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(vec![chat_panel_layout()]),
+            LayoutLoader::from_docs(vec![chat_panel_layout(), face_doc]),
             (800, 600),
             Box::new(MemoryClipboard::default()),
         );
-        assert!(shell.open(CHAT_PANEL_HASH));
-        let screen = shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == CHAT_PANEL_HASH)
-            .expect("chat screen");
-        let mut draw = DrawList::default();
-        draw_chat_overlay(
-            screen,
-            &mut draw,
-            (800, 600),
-            &view,
-            &ui,
-            &jx2_ui::widgets::FixedMetrics { per_char: 8 },
-        );
-        let emote_cmd = draw
-            .texts()
-            .find(|t| t.text.as_ref() == CHAT_FACE_EMOTES[0])
-            .expect("KUiFaceSelector must render first emote");
-        let click_pos = emote_cmd.rect.center();
-        assert_eq!(
-            handle_chat_overlay_click(&shell, click_pos, &mut ui),
-            Some(ChatButtonAction::InsertText(CHAT_FACE_EMOTES[0].to_owned()))
-        );
-        assert!(!ui.face_selector_open);
-        assert_eq!(ui.selected_emote.as_deref(), Some(CHAT_FACE_EMOTES[0]));
-
-        // Clicking inside box_clip outside cells consumes click without closing or falling through.
+        assert!(shell.open(LEGACY_FACE_SELECTOR_HASH));
+        if let Some(fs) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_FACE_SELECTOR_HASH)
+        {
+            bind_legacy_face_selector_widgets(fs, |_| true);
+        }
         ui.face_selector_open = true;
-        let screen = shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == CHAT_PANEL_HASH)
-            .expect("chat screen");
-        let root = screen.tree.widget(screen.root).unwrap().absolute;
-        let layout = chat_picker_cell_rects(root, root, CHAT_FACE_EMOTES.len()).unwrap();
-        let header_pos = PointI::new(layout.box_clip.x + 10, layout.box_clip.y + 4);
-        assert_eq!(
-            handle_chat_overlay_click(&shell, header_pos, &mut ui),
-            Some(ChatButtonAction::Consumed)
-        );
-        assert!(ui.face_selector_open);
+        ui.face_page = 1;
+        {
+            let fs = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_FACE_SELECTOR_HASH)
+                .expect("face selector screen");
+            let mut fs_draw = DrawList::default();
+            draw_face_selector_overlay(&fs, &mut fs_draw, (800, 600), &catalog, &ui);
+            assert!(fs_draw
+                .texts()
+                .any(|t| t.text.as_ref() == catalog.faces[42].text.as_str()));
+            let root = fs.tree.widget(fs.root).unwrap().absolute;
+            assert_eq!(
+                handle_face_selector_click(
+                    &shell,
+                    PointI::new(root.x + 258, root.y + 89),
+                    &catalog,
+                    &mut ui,
+                ),
+                None
+            );
+        }
+        ui.face_page = 0;
+        {
+            let fs = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_FACE_SELECTOR_HASH)
+                .expect("face selector screen");
+            let root = fs.tree.widget(fs.root).unwrap().absolute;
+            assert_eq!(
+                handle_face_selector_click(
+                    &shell,
+                    PointI::new(root.x + 10, root.y + 9),
+                    &catalog,
+                    &mut ui,
+                ),
+                Some(ChatButtonAction::InsertText(catalog.faces[0].text.clone()))
+            );
+            assert!(!ui.face_selector_open);
+            assert_eq!(
+                ui.selected_emote.as_deref(),
+                Some(catalog.faces[0].text.as_str())
+            );
 
-        // When earlier cells are clipped out, surviving cell retains its original item index.
-        let clipped_panel = RectI::new(
-            layout.box_rect.x + 6 + 56 * 2,
-            layout.box_rect.y + 20 + 6 + 20,
-            layout.box_rect.width,
-            layout.box_rect.height,
+            ui.face_selector_open = true;
+            assert_eq!(
+                handle_face_selector_click(
+                    &shell,
+                    PointI::new(root.x + 5, root.y + 104),
+                    &catalog,
+                    &mut ui,
+                ),
+                Some(ChatButtonAction::Consumed)
+            );
+            assert!(ui.face_selector_open);
+        }
+
+        assert!(shell.open(CHAT_PANEL_HASH));
+        if let Some(cs) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == CHAT_PANEL_HASH)
+        {
+            cs.tree
+                .widget_mut(cs.root)
+                .unwrap()
+                .flags
+                .remove(WidgetFlags::DUMMY);
+        }
+        ui.face_selector_open = false;
+        ui.action_menu_open = true;
+        let (_label0, label1, cell0, empty_click) = {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == CHAT_PANEL_HASH)
+                .expect("chat screen");
+            let mut draw = DrawList::default();
+            draw_chat_overlay(
+                screen,
+                &mut draw,
+                (800, 600),
+                &view,
+                &catalog,
+                &ui,
+                &jx2_ui::widgets::FixedMetrics { per_char: 8 },
+            );
+            let l0 = catalog.gestures[0].tip.as_str();
+            let l1 = catalog.gestures[1].tip.as_str();
+            let t0 = draw
+                .texts()
+                .find(|t| t.text.as_ref() == l0)
+                .expect("gesture cell 0 rendered")
+                .rect
+                .center();
+            let t1 = draw
+                .texts()
+                .find(|t| t.text.as_ref() == l1)
+                .expect("gesture cell 1 rendered");
+            assert_eq!(t1.text.as_ref(), l1);
+            let root = screen.tree.widget(screen.root).unwrap().absolute;
+            (
+                l0.to_string(),
+                l1.to_string(),
+                t0,
+                PointI::new(root.x + 2, root.y + 2),
+            )
+        };
+        assert_eq!(
+            handle_gesture_popup_click(&shell, cell0, &catalog, &mut ui),
+            Some(ChatButtonAction::InteractiveApply { kind: 3 })
         );
-        let clipped_layout =
-            chat_picker_cell_rects(root, clipped_panel, CHAT_FACE_EMOTES.len()).unwrap();
-        assert!(!clipped_layout.cells.is_empty());
-        let (first_visible_idx, _, _) = clipped_layout.cells[0];
-        assert!(first_visible_idx > 0);
-        assert_eq!(first_visible_idx, 6);
+        assert!(!ui.action_menu_open);
+
+        ui.action_menu_open = true;
+        let cell1 = {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == CHAT_PANEL_HASH)
+                .unwrap();
+            let mut draw = DrawList::default();
+            draw_chat_overlay(
+                screen,
+                &mut draw,
+                (800, 600),
+                &view,
+                &catalog,
+                &ui,
+                &jx2_ui::widgets::FixedMetrics { per_char: 8 },
+            );
+            let found_cell1 = draw
+                .texts()
+                .find(|t| t.text.as_ref() == label1)
+                .expect("gesture cell 1 rendered")
+                .rect
+                .center();
+            found_cell1
+        };
+        assert_eq!(
+            handle_gesture_popup_click(&shell, cell1, &catalog, &mut ui),
+            Some(ChatButtonAction::InsertText(label1.clone()))
+        );
+        assert!(!ui.action_menu_open);
+        assert_eq!(ui.selected_emote.as_deref(), Some(label1.as_str()));
+
+        ui.action_menu_open = true;
+        assert_eq!(
+            handle_gesture_popup_click(&shell, empty_click, &catalog, &mut ui),
+            None
+        );
     }
 }
