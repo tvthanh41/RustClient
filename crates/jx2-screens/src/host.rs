@@ -188,7 +188,11 @@ pub use collection::{
 pub use fair::{
     prepare_fair_help_pak_doc, prepare_fair_pak_doc, LEGACY_FAIR_HASH, LEGACY_FAIR_HELP_HASH,
 };
-pub use guild::LEGACY_GUILD_PANEL_HASH;
+pub use guild::{
+    LEGACY_GUILD_PANEL_HASH, LEGACY_TONG_ATTRIBUTES_HASH, LEGACY_TONG_CREATE_CONFIRM_HASH,
+    LEGACY_TONG_CREATE_SHEET_HASH, LEGACY_TONG_GET_STRING_HASH, LEGACY_TONG_MELEE_HASH,
+    LEGACY_TONG_UPDATE_TITLE_NAME_HASH,
+};
 pub use ib_shop::{
     extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini,
     prepare_ib_preview_doc, IbLastPayEntry, IbShopTab, LEGACY_IB_FRAME_HASH,
@@ -1770,6 +1774,11 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
             [&gt0, &gt1, &gt2, &gt3],
         ));
     }
+    for hash in guild::LEGACY_TONG_SUBSCREEN_HASHES {
+        if let Some(doc) = load_optional_layout(archives, hash) {
+            docs.push(doc);
+        }
+    }
 
     let skill_tree_popup =
         load_optional_layout(archives, skill_screen::LEGACY_SKILL_TREE_POPUP_HASH);
@@ -1857,6 +1866,7 @@ fn bind_legacy_world_screen(
     world_huds::bind_legacy_news_message_widgets(screen);
     bind_legacy_sys_msg_centre_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    guild::bind_legacy_tong_subscreen_widgets(screen);
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     storage::bind_legacy_storage_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -2603,6 +2613,16 @@ fn toggle_guild_panel_inner(
         return true;
     }
     false
+}
+
+fn open_tong_subscreen_inner(shell: &mut DawnUiShell, hash: u32) -> bool {
+    if !guild::is_tong_subscreen_hash(hash) || !shell.open(hash) {
+        return false;
+    }
+    if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
+        guild::bind_legacy_tong_subscreen_widgets(screen);
+    }
+    true
 }
 
 pub const LEGACY_CLIENT_PAKS: [&str; 9] = [
@@ -5159,6 +5179,10 @@ impl ScreenHost {
         guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
         self.sync_legacy_party_hud_visibility();
         true
+    }
+
+    pub fn open_tong_subscreen(&mut self, hash: u32) -> bool {
+        open_tong_subscreen_inner(&mut self.shell, hash)
     }
 
     #[must_use]
@@ -10331,14 +10355,40 @@ impl ScreenHost {
                                         result.consumed = true;
                                         result.redraw = true;
                                     } else {
-                                        let guild_view = world.session.guild_view();
-                                        if let Some(outcome) = guild::handle_guild_click(
-                                            &self.shell,
-                                            &guild_view,
-                                            self.last_cursor,
-                                            &mut world.guild_ui,
-                                        ) {
+                                        if let Some((sub_id, outcome)) =
+                                            guild::handle_tong_subscreen_click(
+                                                &self.shell,
+                                                self.last_cursor,
+                                                &mut world.guild_ui,
+                                            )
+                                        {
+                                            self.shell.close(sub_id);
                                             match outcome {
+                                                guild::GuildClickOutcome::Consumed => {}
+                                                guild::GuildClickOutcome::Action(req) => {
+                                                    if let Err(err) =
+                                                        world.session.request_guild_action_at(
+                                                            req,
+                                                            u64::from(now_ms),
+                                                        )
+                                                    {
+                                                        world.guild_ui.status_banner =
+                                                            Some(guild::format_guild_error(err));
+                                                    }
+                                                }
+                                                guild::GuildClickOutcome::WhisperMember(_) => {}
+                                            }
+                                            result.consumed = true;
+                                            result.redraw = true;
+                                        } else {
+                                            let guild_view = world.session.guild_view();
+                                            if let Some(outcome) = guild::handle_guild_click(
+                                                &self.shell,
+                                                &guild_view,
+                                                self.last_cursor,
+                                                &mut world.guild_ui,
+                                            ) {
+                                                match outcome {
                                                 guild::GuildClickOutcome::Consumed => {
                                                     let in_guild = matches!(
                                                         guild_view,
@@ -10446,8 +10496,9 @@ impl ScreenHost {
                                                     }
                                                 }
                                             }
-                                            result.consumed = true;
-                                            result.redraw = true;
+                                                result.consumed = true;
+                                                result.redraw = true;
+                                            }
                                         }
                                     }
                                 }
@@ -11440,6 +11491,22 @@ impl ScreenHost {
                 world.hovered_world_target = None;
             }
             guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
+            let prev_overlay = world.guild_ui.active_overlay;
+            if matches!(
+                prev_overlay,
+                guild::GuildSubOverlay::Create
+                    | guild::GuildSubOverlay::Title
+                    | guild::GuildSubOverlay::Operation
+            ) {
+                let sub_hash = match prev_overlay {
+                    guild::GuildSubOverlay::Create => guild::LEGACY_TONG_CREATE_SHEET_HASH,
+                    guild::GuildSubOverlay::Title => guild::LEGACY_TONG_UPDATE_TITLE_NAME_HASH,
+                    _ => guild::LEGACY_TONG_ATTRIBUTES_HASH,
+                };
+                if open_tong_subscreen_inner(&mut self.shell, sub_hash) {
+                    world.guild_ui.active_overlay = guild::GuildSubOverlay::None;
+                }
+            }
             if let Some(screen) = self
                 .shell
                 .screens_mut()
@@ -15216,6 +15283,11 @@ impl ScreenHost {
         let trade_connected = self.game_transport.is_connected();
         let active_vfs = self.active_world_vfs().cloned();
         if let Some(world) = self.world.as_mut() {
+            let refresh_epoch = world.session.guild_base_refresh_epoch();
+            if refresh_epoch != world.guild_ui.last_base_refresh_epoch {
+                world.guild_ui.last_base_refresh_epoch = refresh_epoch;
+                world.guild_ui.status_banner = None;
+            }
             let dt_ms = world
                 .last_tick_ms
                 .map_or(0, |prev| now_ms.saturating_sub(prev));
@@ -15819,8 +15891,13 @@ impl ScreenHost {
                 .shell
                 .screens()
                 .iter()
-                .any(|s| guild::is_guild_panel_hash(s.hash))
+                .any(|s| {
+                    guild::is_guild_panel_hash(s.hash) || guild::is_tong_subscreen_hash(s.hash)
+                })
                 .then(|| world.session.guild_view());
+            let totem_view = guild_view
+                .is_some()
+                .then(|| world.session.guild_totem_view());
             let trade_view = self
                 .shell
                 .screens()
@@ -16105,12 +16182,28 @@ impl ScreenHost {
                             );
                         }
                     } else if guild::is_guild_panel_hash(screen.hash) {
-                        if let Some(guild_view) = guild_view.as_ref() {
+                        if let (Some(guild_view), Some(totem_view)) =
+                            (guild_view.as_ref(), totem_view.as_ref())
+                        {
                             guild::draw_guild_overlay(
                                 screen,
                                 part,
                                 viewport,
                                 guild_view,
+                                totem_view,
+                                &world.guild_ui,
+                            );
+                        }
+                    } else if guild::is_tong_subscreen_hash(screen.hash) {
+                        if let (Some(guild_view), Some(totem_view)) =
+                            (guild_view.as_ref(), totem_view.as_ref())
+                        {
+                            guild::draw_tong_subscreen_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                guild_view,
+                                totem_view,
                                 &world.guild_ui,
                             );
                         }
