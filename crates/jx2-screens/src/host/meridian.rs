@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{GameSession, GameSessionParityExt};
+use jx2_app::{GameSession, GameSessionParityExt, MasterPrenticeAction};
 use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
-use jx2_protocol::{C2sMasterPrentice, C2sNotify, C2sNotifyEnvelope, C2sOnNotifyString};
+use jx2_protocol::{C2sNotify, C2sNotifyEnvelope, C2sOnNotifyString};
 use jx2_ui::item_screen::{
     LEGACY_F3_FRAME_HASH, SCRIPT_F3_LEVEL_UP, SCRIPT_F3_MP_CHANGE_WORDS, SCRIPT_F3_MP_CREATE_TASK,
     SCRIPT_F3_PET_ACTION_PREFIX,
@@ -368,7 +368,9 @@ pub(crate) struct MeridianUiState {
     pet_rename_slot: Option<usize>,
     pet_rename_buffer: String,
     last_mp_epoch: u64,
+    last_mp_control_epoch: u64,
     status_banner: Option<String>,
+    f3_status_banner: Option<String>,
 }
 
 impl MeridianUiState {
@@ -776,7 +778,7 @@ impl ParityScreenModule for MeridianUiState {
                     edited
                 };
                 ctx.session
-                    .send_master_prentice(C2sMasterPrentice::change_words(words));
+                    .request_master_prentice_action(MasterPrenticeAction::ChangeWords { words });
                 self.status_banner = Some("Master words update sent (C2S 0x57/0x06)".to_owned());
                 true
             }
@@ -864,8 +866,17 @@ impl ParityScreenModule for MeridianUiState {
         self.sync_from_session_state(ctx.session);
         self.sync_meridian_widgets(ctx.shell);
         let mp_epoch = ctx.session.master_prentice_epoch();
-        if mp_epoch != self.last_mp_epoch {
+        let mp_ctrl_epoch = ctx.session.master_prentice_control_epoch();
+        if mp_epoch != self.last_mp_epoch || mp_ctrl_epoch != self.last_mp_control_epoch {
+            let ctrl_changed = mp_ctrl_epoch != self.last_mp_control_epoch;
             self.last_mp_epoch = mp_epoch;
+            self.last_mp_control_epoch = mp_ctrl_epoch;
+            if ctrl_changed {
+                if let Some((kind, _)) = ctx.session.master_prentice_last_control_event() {
+                    self.f3_status_banner =
+                        Some(format!("Master-Prentice refreshed (control 0x{kind:02x})"));
+                }
+            }
             if let Some(f3) = ctx
                 .shell
                 .screens_mut()
@@ -874,13 +885,51 @@ impl ParityScreenModule for MeridianUiState {
             {
                 if let Some(words_id) = f3.tree.find("TabPage_3_EditMasterWords") {
                     if f3.edits().focused() != Some(words_id) {
-                        if let Some(w) = f3.tree.widget_mut(words_id) {
-                            w.props.insert("$Text", RawValue::text(""));
-                        }
+                        f3.clear_edit(words_id);
                     }
                 }
             }
         }
+    }
+
+    fn draw_screen_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        _viewport: (i32, i32),
+        _session: &GameSession,
+        _last_cursor: jx2_ui::PointI,
+        _metrics: &dyn TextMetrics,
+    ) {
+        if screen.hash != LEGACY_F3_FRAME_HASH {
+            return;
+        }
+        let Some(banner) = self.f3_status_banner.as_deref() else {
+            return;
+        };
+        let Some(page_id) = screen.tree.find("TabPage_3") else {
+            return;
+        };
+        let Some(page) = screen.tree.widget(page_id) else {
+            return;
+        };
+        if page.flags.contains(WidgetFlags::HIDDEN) {
+            return;
+        }
+        let clip = page.absolute.intersect(&page.clip);
+        push_overlay_text(
+            part,
+            screen,
+            clip,
+            RectI::new(
+                page.absolute.x + 8,
+                page.absolute.bottom() - 24,
+                page.absolute.width - 16,
+                20,
+            ),
+            banner,
+            [255, 224, 128],
+        );
     }
 
     fn reset(&mut self) {
@@ -893,6 +942,8 @@ impl ParityScreenModule for MeridianUiState {
         self.pet_rename_slot = None;
         self.pet_rename_buffer.clear();
         self.last_mp_epoch = 0;
+        self.last_mp_control_epoch = 0;
         self.status_banner = None;
+        self.f3_status_banner = None;
     }
 }
