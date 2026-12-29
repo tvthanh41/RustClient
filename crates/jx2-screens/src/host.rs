@@ -30,6 +30,7 @@ mod skill_screen;
 mod stall;
 mod storage;
 pub(crate) mod trade;
+pub(crate) mod ui_helpers;
 mod world_huds;
 
 use std::cell::RefCell;

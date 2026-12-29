@@ -14,15 +14,15 @@ use jx2_protocol::{
 };
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    build_item_tooltip_lines, list_spec, parse_layout, DawnUiShell, DrawItem, DrawList,
-    ItemTooltipInput, LayoutDoc, ListModel, OpenScreen, PointI, RawValue, RectI, ShellResult,
-    TooltipLine, UiAction, UiTextCmd, WidgetFlags, WndClass,
+    build_item_tooltip_lines, list_spec, parse_layout, DawnUiShell, ItemTooltipInput, LayoutDoc,
+    ListModel, OpenScreen, PointI, RawValue, ShellResult, TooltipLine, UiAction, WidgetFlags,
+    WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
 use crate::host::trade::{set_text_prop, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
-use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
+use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::{GameSession, GameSessionParityExt};
@@ -1137,47 +1137,10 @@ pub(crate) fn collect_bagua_compose_item_ids(
     ids
 }
 
-pub(crate) fn prepare_legacy_parity_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
-    let mut doc = archive_doc.clone();
-    doc.hash = hash;
-    let root_name = doc
-        .sections
-        .first()
-        .map(|s| s.name.to_string())
-        .unwrap_or_else(|| "Main".to_owned());
-    reparent_unlinked_to_root(&mut doc, &root_name);
-    doc
-}
-
-// Retained intact for legacy overlay callers (docs/evidence/legacy-pak-ui-replacement-and-hash-recovery.md).
-#[allow(dead_code)]
-pub(crate) fn push_overlay_text(
-    part: &mut DrawList,
-    screen: &OpenScreen,
-    clip: RectI,
-    rect: RectI,
-    text: &str,
-    color: [u8; 3],
-) {
-    let scissor = rect.intersect(&clip);
-    if scissor.is_empty() {
-        return;
-    }
-    part.items.push(DrawItem::Text(UiTextCmd {
-        widget: screen.root,
-        text: Arc::from(text),
-        font: 12,
-        color,
-        border: Some([0, 0, 0]),
-        rect,
-        h_align: 0,
-        v_align: 1,
-        multiline: false,
-        row_space: 2,
-        scissor,
-    }));
-    part.stats.texts += 1;
-}
+// Temporary compatibility shim; removed in TASK-24-05.
+pub(crate) use super::ui_helpers::{
+    hide_section, prepare_legacy_parity_doc, push_overlay_text, reparent_section, set_section_class,
+};
 
 fn bind_widget_script(screen: &mut OpenScreen, name: &str, script: &str) {
     let Some(id) = screen.tree.find(name) else {
@@ -1189,48 +1152,6 @@ fn bind_widget_script(screen: &mut OpenScreen, name: &str, script: &str) {
     w.props.insert("Script", RawValue::text(script));
     w.flags.insert(WidgetFlags::INTERACTIVE);
     w.flags.remove(WidgetFlags::DUMMY);
-}
-
-fn set_section_class(doc: &mut LayoutDoc, name: &str, class: WndClass) {
-    if let Some(sec) = doc
-        .sections
-        .iter_mut()
-        .find(|s| s.name.eq_ignore_ascii_case(name))
-    {
-        sec.class = class;
-    }
-}
-
-fn hide_section(doc: &mut LayoutDoc, name: &str) {
-    if let Some(sec) = doc
-        .sections
-        .iter_mut()
-        .find(|s| s.name.eq_ignore_ascii_case(name))
-    {
-        sec.explicit.insert("Hide", RawValue::text("1"));
-        if let Some(resolved) = sec.resolved.as_mut() {
-            resolved.insert("Hide", RawValue::text("1"));
-        }
-    }
-}
-
-fn reparent_section(doc: &mut LayoutDoc, child: &str, parent: &str) {
-    if let (Some(c_idx), Some(p_idx)) = (
-        doc.sections
-            .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(child)),
-        doc.sections
-            .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(parent)),
-    ) {
-        let p_name = doc.sections[p_idx].name.clone();
-        let sec = &mut doc.sections[c_idx];
-        sec.parent = Some(p_name.clone());
-        sec.parent_index = Some(p_idx);
-        sec.implicit_parent = false;
-        sec.explicit
-            .insert("._Parent", RawValue::text(p_name.as_ref()));
-    }
 }
 
 type EnhanceWidgetGroups<'a> = (
@@ -1888,7 +1809,7 @@ mod tests {
         ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
     };
     use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-    use jx2_ui::LayoutLoader;
+    use jx2_ui::{DrawList, LayoutLoader};
     use jx2_vfs::FindFileMode;
     use jx2_world::WorldSimulation;
     use std::path::PathBuf;

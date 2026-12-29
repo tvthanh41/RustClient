@@ -4,11 +4,11 @@ use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
 use jx2_app::{TradeError, TradePanelView, TradeStage, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH};
-use jx2_item::{split_copper, ItemCatalog, ItemKey, ItemTemplate, MAX_SILVER_COPPER};
+use jx2_item::{split_copper, ItemCatalog};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
-    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
+    SpriteKey, UiQuad, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const TRADE_PANEL_HASH: u32 = 0x4A58_350F;
@@ -37,230 +37,13 @@ const LEGACY_TRADE_HIDDEN_YINPIAO: [&str; 6] = [
     "TextSelfHighYinPiao",
 ];
 
-/// Resolves an item's `.spr` icon `SpriteKey` from `ItemCatalog`, falling back to `SpriteKey::SOLID`
-/// when unmapped or missing from the mounted PAK archives.
-pub(crate) fn resolve_item_icon_sprite(
-    catalog: Option<&ItemCatalog>,
-    key: ItemKey,
-    mut sprite_exists: impl FnMut(u32) -> bool,
-) -> SpriteKey {
-    let Some(path) = catalog
-        .and_then(|cat| cat.get(key))
-        .and_then(ItemTemplate::resource_path)
-        .filter(|path| !path.is_empty())
-    else {
-        return SpriteKey::SOLID;
-    };
-    let sprite = SpriteKey::from_path_bytes(path, 0);
-    if !sprite_exists(sprite.hash) {
-        return SpriteKey::SOLID;
-    }
-    sprite
-}
-
-/// Computes a grid cell rect inside a legacy `KWndObjectMatrix` bounding rect.
-pub(crate) fn legacy_grid_cell_rect(
-    grid_rect: RectI,
-    panel_clip: RectI,
-    cols: u8,
-    rows: u8,
-    gx: u8,
-    gy: u8,
-) -> (RectI, RectI) {
-    let cols_i = i32::from(cols.max(1));
-    let rows_i = i32::from(rows.max(1));
-    let x0 = grid_rect.x + i32::from(gx) * grid_rect.width / cols_i;
-    let x1 = grid_rect.x + (i32::from(gx) + 1) * grid_rect.width / cols_i;
-    let y0 = grid_rect.y + i32::from(gy) * grid_rect.height / rows_i;
-    let y1 = grid_rect.y + (i32::from(gy) + 1) * grid_rect.height / rows_i;
-    let rect = RectI::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1));
-    let scissor = rect.intersect(&panel_clip);
-    (rect, scissor)
-}
-
-pub(crate) fn legacy_grid_cell_at(
-    grid_rect: RectI,
-    cols: u8,
-    rows: u8,
-    cursor: PointI,
-) -> Option<(u8, u8)> {
-    if !grid_rect.contains(cursor) || grid_rect.width <= 0 || grid_rect.height <= 0 {
-        return None;
-    }
-    let gx = ((cursor.x - grid_rect.x) * i32::from(cols) / grid_rect.width)
-        .clamp(0, i32::from(cols) - 1) as u8;
-    let gy = ((cursor.y - grid_rect.y) * i32::from(rows) / grid_rect.height)
-        .clamp(0, i32::from(rows) - 1) as u8;
-    Some((gx, gy))
-}
-
-pub(crate) fn parse_gold_silver_coin_edits(
-    screen: &OpenScreen,
-    gold_name: &str,
-    silver_name: &str,
-    coin_name: &str,
-) -> i32 {
-    let parse_u64 = |name: &str| -> u64 {
-        screen
-            .tree
-            .find(name)
-            .map(|id| screen.edit_value(id))
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    let g = parse_u64(gold_name);
-    let s = parse_u64(silver_name);
-    let c = parse_u64(coin_name);
-    let total = g
-        .saturating_mul(10_000)
-        .saturating_add(s.saturating_mul(100))
-        .saturating_add(c);
-    total.min(MAX_SILVER_COPPER as u64) as i32
-}
-
-pub(crate) fn set_edit_text(screen: &mut OpenScreen, name: &str, value: &str) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    if screen.edit_value(id) == value {
-        return;
-    }
-    screen.set_edit_text(id, value);
-}
-
-pub(crate) fn set_text_prop(screen: &mut OpenScreen, name: &str, value: &str) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    if let Some(w) = screen.tree.widget_mut(id) {
-        w.props.insert("$Text", RawValue::text(value));
-    }
-}
-
-pub(crate) fn set_widget_visible(screen: &mut OpenScreen, name: &str, visible: bool) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    if let Some(w) = screen.tree.widget_mut(id) {
-        if visible {
-            w.flags.remove(WidgetFlags::HIDDEN);
-        } else {
-            w.flags.insert(WidgetFlags::HIDDEN);
-        }
-    }
-}
-
-pub(crate) fn set_widget_enabled(screen: &mut OpenScreen, name: &str, enabled: bool) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    if let Some(w) = screen.tree.widget_mut(id) {
-        if enabled {
-            w.flags.remove(WidgetFlags::DISABLED);
-            w.flags.insert(WidgetFlags::INTERACTIVE);
-        } else {
-            w.flags.insert(WidgetFlags::DISABLED);
-            w.flags.remove(WidgetFlags::INTERACTIVE);
-        }
-    }
-}
-
-pub(crate) fn ensure_button_idle_frame(screen: &mut OpenScreen, name: &str) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    if let Some(w) = screen.tree.widget_mut(id) {
-        if w.props.get_i32("Up").is_none() {
-            w.props.insert("Up", RawValue::text("0"));
-        }
-    }
-}
-
-pub(crate) fn set_widget_edit(
-    screen: &mut OpenScreen,
-    name: &str,
-    max_len: &str,
-    password: bool,
-    min_height: Option<i32>,
-) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    let mut needs_reflow = false;
-    if let Some(w) = screen.tree.widget_mut(id) {
-        w.class = WndClass::WndEdit;
-        w.flags.insert(WidgetFlags::INTERACTIVE);
-        w.flags.remove(WidgetFlags::DUMMY);
-        w.flags.remove(WidgetFlags::HIDDEN);
-        w.props.insert("Font", RawValue::text("12"));
-        w.props.insert("Color", RawValue::text("255,255,255"));
-        w.props.insert("MaxLen", RawValue::text(max_len));
-        if password {
-            w.props.insert("Password", RawValue::text("1"));
-        }
-        if let Some(h) = min_height {
-            if w.local.height < h || w.absolute.height < h {
-                w.local.height = w.local.height.max(h);
-                w.props
-                    .insert("Height", RawValue::text(w.local.height.to_string()));
-                needs_reflow = true;
-            }
-        }
-    }
-    if needs_reflow {
-        screen.tree.reflow();
-    }
-    screen.clear_edit(id);
-}
-
-pub(crate) fn ensure_text_height(screen: &mut OpenScreen, name: &str, min_height: i32) {
-    let Some(id) = screen.tree.find(name) else {
-        return;
-    };
-    let mut needs_reflow = false;
-    if let Some(w) = screen.tree.widget_mut(id) {
-        if w.local.height < min_height || w.absolute.height < min_height {
-            w.local.height = w.local.height.max(min_height);
-            w.props
-                .insert("Height", RawValue::text(w.local.height.to_string()));
-            needs_reflow = true;
-        }
-    }
-    if needs_reflow {
-        screen.tree.reflow();
-    }
-}
-
-pub(crate) fn widget_hit(screen: &OpenScreen, name: &str, cursor: PointI) -> bool {
-    let Some(id) = screen.tree.find(name) else {
-        return false;
-    };
-    let Some(w) = screen.tree.widget(id) else {
-        return false;
-    };
-    if w.flags.contains(WidgetFlags::HIDDEN)
-        || w.flags.contains(WidgetFlags::DISABLED)
-        || !w.absolute.contains(cursor)
-    {
-        return false;
-    }
-    let mut parent = w.parent;
-    let mut guard = 0;
-    while let Some(pid) = parent {
-        let Some(ancestor) = screen.tree.widget(pid) else {
-            return false;
-        };
-        if ancestor.flags.contains(WidgetFlags::HIDDEN) {
-            return false;
-        }
-        parent = ancestor.parent;
-        guard += 1;
-        if guard > 4096 {
-            return false;
-        }
-    }
-    true
-}
+// Temporary compatibility shim; removed in TASK-24-05.
+pub(crate) use super::ui_helpers::{
+    clipped_rect, ensure_button_idle_frame, ensure_text_height, format_copper, legacy_grid_cell_at,
+    legacy_grid_cell_rect, parse_gold_silver_coin_edits, push_text, resolve_item_icon_sprite,
+    set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled, set_widget_visible,
+    widget_hit,
+};
 
 const CELL_W: i32 = 48;
 const CELL_H: i32 = 28;
@@ -715,12 +498,6 @@ struct TradeButton {
     scissor: RectI,
 }
 
-/// Formats copper-denominated silver into `Xg Ys Zc` via `split_copper`.
-pub(crate) fn format_copper(amount: i32) -> String {
-    let denom = split_copper(amount);
-    format!("{}g {}s {}c", denom.gold, denom.silver, denom.copper)
-}
-
 /// Formats a client-side trade error into a user-visible status banner.
 pub(crate) fn format_trade_error(err: TradeError) -> String {
     match err {
@@ -743,36 +520,6 @@ pub(crate) fn format_trade_error(err: TradeError) -> String {
         TradeError::SlotOccupied => "No free trade slot available".to_owned(),
         TradeError::InvalidSilverAmount => "Invalid silver offer amount".to_owned(),
     }
-}
-
-fn clipped_rect(root: RectI, panel_clip: RectI, x: i32, y: i32, w: i32, h: i32) -> (RectI, RectI) {
-    let rect = RectI::new(root.x + x, root.y + y, w, h);
-    let scissor = rect.intersect(&panel_clip);
-    (rect, scissor)
-}
-
-fn push_text(
-    part: &mut DrawList,
-    widget: WidgetId,
-    text: Arc<str>,
-    color: [u8; 3],
-    rect: RectI,
-    scissor: RectI,
-) {
-    part.items.push(DrawItem::Text(UiTextCmd {
-        widget,
-        text,
-        font: 12,
-        color,
-        border: None,
-        rect,
-        h_align: 0,
-        v_align: 1,
-        multiline: false,
-        row_space: 0,
-        scissor,
-    }));
-    part.stats.texts += 1;
 }
 
 fn grid_cell_rect(root: RectI, panel_clip: RectI, base_x: i32, gx: u8, gy: u8) -> (RectI, RectI) {
