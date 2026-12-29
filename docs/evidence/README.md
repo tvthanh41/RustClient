@@ -50,6 +50,7 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
+| [f5-input-dead-zone.md](f5-input-dead-zone.md) | F5 `MainHead` 460×391 hit rectangle versus native artwork; real-PAK shell/host reproduction of empty right-hand click blocking across all four tabs and the world-movement admission seam | User-requested evidence review |
 | [workspace-refactoring-inventory.md](workspace-refactoring-inventory.md) | `FEAT-24` workspace-wide Rust source inventory (`769` `.rs` files in `crates/`, `228,179` prod lines, `1` generated excluded), `18`-file refactoring priority matrix (`81,491` prod lines = `35.7%`), size targets, exclusions/deferrals, and `U-24-1..5` cross-reference | TASK-24-01..TASK-24-29 |
 | [screen-host-decomposition.md](screen-host-decomposition.md) | `crates/jx2-screens/src/host.rs` (`18,566` prod / `1,472` cfg-test, `899,814 B`): `ScreenHost` (22 fields), `WorldItems` (62 fields), 33 existing `host/*.rs` modules, 11 fns `>= 150L`, `handle_input_inner` (`5,851L`) dissection, drop-order/input/tick/draw/borrow invariants, Phase A/B maps | TASK-24-06..TASK-24-11 |
 | [host-submodules-and-ui-helpers.md](host-submodules-and-ui-helpers.md) | `crates/jx2-screens/src/host/*.rs` 11-module triage, cross-file duplication census (9x `push_text`, 7x `clipped_rect`, 6x `find_section_ci`, 27+ `trade.rs` & 16+ `enhance.rs` fan-in), `host/ui_helpers.rs`, folder-module maps for `skill_screen`, `guild`, `party`, and `U-24-1` orphan audit | TASK-24-01..TASK-24-05 |
