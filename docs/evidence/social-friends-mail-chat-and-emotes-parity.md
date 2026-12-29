@@ -138,3 +138,16 @@ Non-critical implementation decisions recorded during `TASK-17-12-02`:
 4. **`cargo fmt --all -- --check` environment limit (Windows `os error 206`):** On this Windows workspace, `cargo fmt --all -- --check` fails to invoke `rustfmt` with `The filename or extension is too long. (os error 206)` due to workspace-wide crate argument length. Scoped `cargo fmt -p jx2-social -p jx2-app -- --check` passes cleanly with exit code 0.
 
 
+
+## Addendum 2026-12-29 — TASK-15-42-02 Non-Critical Implementation Decisions
+
+Non-critical implementation choices made during `TASK-15-42-02`:
+
+1. **Face/gesture cell activation on left `MouseDown` vs paging/`btnClose` on widget script (`MouseUp`):**
+   - *Choice:* `handle_face_selector_click` (on face cells) and `handle_gesture_popup_click` run once per left `MouseDown` in the `MouseDown { button: MouseButton::Left, .. }` `if / else if` chain immediately before `hit_channel_tab` in `handle_input_inner`, without early `return` so pre-chain cleanup (`clear_pending_skill_drag`, `active_item_link_tooltip.take()`), F5/F11 hit-tests (while `0xd210_026c` is still open), the post-`match` tail, and `handle_world_ui_scripts` still run, while the `else if` chain from `hit_channel_tab` onward is skipped on a handled overlay click; `apply_chat_button_action` sets `result.consumed = true; result.redraw = true;` so the click does not fall through to world left-click. `handle_face_selector_click` returns `None` over `btnJianTouShang`/`btnJianTouXia` so `DawnUiShell` dispatches their bound scripts on `MouseUp`, and `btnClose` on `0xce71_3405` sits over a `36×36` interior point so `ButtonInteraction` dispatches `SCRIPT_INTERACT_CANCEL`.
+   - *Alternatives considered:* Deferring all face-cell handling to post-`handle_with` `MouseUp` (breaks when `InputEdit` holds focus: `EditInteraction` blurs on `MouseDown` with an empty `TextCommitted` and `DawnUiShell` press capture diverges between down and up targets, preventing activation on `MouseUp`), or handling it in a separate pre-`match` block with early `return result;` (skips cleanup, post-`match` tail, and chat script dispatch).
+   - *Rationale:* Avoids split `MouseDown`/`MouseUp` capture between `InputEdit` focus blur and `PENETRABLE` root interior, while preserving native DawnUiShell button script flow for paging and cancel controls.
+2. **Face cell sprite rendering & gesture popup label visibility:**
+   - *Choice:* `draw_face_selector_overlay` draws each cell's highlight quad + `SpriteKey::new(jx2_vfs::hash_bytes(&face.spr_raw), 0)` when `spr_raw` is non-empty and falls back to `push_text` of `face.text` otherwise. `draw_gesture_popup_overlay` uses a 5-column grid (`86×22` cells) above the toolbar inside `panel_clip`, drawing `hash_bytes(&entry.spr_raw)` (16×16 icon, when non-empty) and always emitting the resolved label (`entry.tip` -> `emotion_action(action_index).desc_name` -> `format!("/emote {}", entry.action_index)`) via `push_text`.
+   - *Alternatives considered:* Sprite-only gesture cells without text labels (untestable via `draw_list.texts()` lookup named in Step 4 and invisible when gesture `.spr` entries are missing, as in `Button0`).
+   - *Rationale:* Satisfies both sprite-backed rendering and text-label observability, and tolerates empty `EmoteCatalog::emotion_actions` when only `package.ini` PAKs are mounted.
