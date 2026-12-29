@@ -115,10 +115,10 @@ use jx2_app::{
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
-    ItemAttributeTables, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
+    ItemAttributeTables, ItemKey, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
 };
-use jx2_protocol::bishop::BishopDynamicPasswordChallenge;
 use jx2_protocol::bishop::BishopEnterGameInfo;
+use jx2_protocol::bishop::{BishopDynamicPasswordChallenge, BishopRoleEntry};
 use jx2_protocol::{C2sIdentifyItem, ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, NpcResRegistry, ScreenCoord, WorldMpsCoord};
 use jx2_script::{MouseBindingKind, ScriptError, ScriptHostCommand, ShortcutRuntime};
@@ -136,24 +136,25 @@ use jx2_ui::tree::WidgetState;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
-    bind_legacy_f4_widgets, compose_legacy_f3_layout, ext_bag_visible_rows, f3_equip_slot_at,
-    f3_paperdoll_rect, f3_pet_view_rect, f4_bag_cell_at_for_page, is_f3_screen_hash,
-    is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
-    prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, ModelViewState, OpenScreen, PointI, RectI,
-    ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
-    WidgetFlags, WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F3_PAPERDOLL_TEXTURE_ID,
-    F3_PET_VIEW_TEXTURE_ID, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH,
-    LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH,
-    LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH,
-    LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F3_FORCE_UNLOCK,
-    SCRIPT_F3_ITEM_UNLOCKING, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
-    SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT,
-    SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE,
-    SCRIPT_F4_EXT_PREV_PAGE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE,
-    SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3,
-    SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL,
-    SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    bind_legacy_f4_widgets, compose_legacy_f3_layout, effect_view_spec, ext_bag_visible_rows,
+    f3_equip_slot_at, f3_paperdoll_rect, f3_pet_view_rect, f4_bag_cell_at_for_page,
+    is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
+    load_layout_from_pak, model_view_spec, parse_layout, prepare_legacy_f4_layout, DawnUiShell,
+    DrawItem, DrawList, EffectViewState, ExternalTextureId, ItemScreenController, ItemScreenInput,
+    LayoutDoc, LayoutLoader, ModelViewState, OpenScreen, PointI, RectI, ScreenLayer, ShellResult,
+    StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, WidgetId,
+    DRAG_THRESHOLD, DYNAMIC_VIEW_TEXTURE_ID_BASE, F3_EQUIPMENT_HASH, F3_PAPERDOLL_TEXTURE_ID,
+    F3_PET_VIEW_TEXTURE_ID, F4_INVENTORY_HASH, IB_PREVIEW_TEXTURE_ID, LEGACY_F3_EQUIP_HASH,
+    LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH,
+    LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH,
+    LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE,
+    SCRIPT_F3_FORCE_UNLOCK, SCRIPT_F3_ITEM_UNLOCKING, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1,
+    SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3, SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN,
+    SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE,
+    SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE, SCRIPT_F4_EX_BAG,
+    SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK,
+    SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM,
+    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -189,10 +190,10 @@ pub use fair::{
 };
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use ib_shop::{
-    extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini, IbLastPayEntry,
-    IbShopTab, LEGACY_IB_FRAME_HASH, LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH,
-    LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
-    LEGACY_IB_SILVER_HASH,
+    extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini,
+    prepare_ib_preview_doc, IbLastPayEntry, IbShopTab, LEGACY_IB_FRAME_HASH,
+    LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH, LEGACY_IB_OTHER_TYPE_HASH,
+    LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH, LEGACY_IB_SILVER_HASH,
 };
 pub use meridian::prepare_meridian_pak_doc;
 pub use momentum::{prepare_momentum_pak_doc, LEGACY_MOMENTUM_HASH};
@@ -887,6 +888,15 @@ struct AntiPlugState {
     selected_index: Option<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DynamicPreviewEntry {
+    pub screen_hash: u32,
+    pub widget_id: WidgetId,
+    pub texture_id: ExternalTextureId,
+    pub size: (u32, u32),
+    pub state: RolePreviewState,
+}
+
 struct WorldItems {
     sys_msg_centre: SysMsgCentreState,
     anti_plug: Option<AntiPlugState>,
@@ -938,6 +948,8 @@ struct WorldItems {
     compose_progress: Option<(i32, i32, String)>,
     f3_preview: RolePreviewState,
     f3_pet_preview: RolePreviewState,
+    ib_preview: RolePreviewState,
+    dynamic_views: Vec<DynamicPreviewEntry>,
     role_resource: crate::role_preview::RoleResourceConfig,
     last_role_button_body_type: Option<u8>,
     show_coat: bool,
@@ -2994,6 +3006,119 @@ fn is_screen_root_hidden(screen: &OpenScreen) -> bool {
         .is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN))
 }
 
+fn build_local_role_preview_target(
+    world: &WorldItems,
+    cached_role: Option<&BishopRoleEntry>,
+) -> RolePreviewTarget {
+    let local_key = world.session.sim.world.local_player;
+    let local_entity = local_key.and_then(|key| world.session.sim.world.get(key));
+    let body_type = if let Some(ent) = local_entity {
+        if ent.figure <= 3 {
+            ent.figure
+        } else if ent.sex == 2 {
+            2
+        } else {
+            0
+        }
+    } else if let Some(role) = cached_role {
+        role.body_type()
+    } else {
+        0
+    };
+    let id_u16 = |value: i16| u16::try_from(value).unwrap_or(0);
+    let positive_id = |value: i16| u16::try_from(value).ok().filter(|&id| id > 0);
+    let (
+        head_res_id,
+        body_res_id,
+        leg_res_id,
+        coat_head_res_id,
+        coat_body_res_id,
+        coat_leg_res_id,
+        main_weapon_res_id,
+        off_hand_res_id,
+        mount_res_id,
+        cap_effect_id,
+        cloth_effect_id,
+        foot_effect_id,
+        horse_effect_id,
+    ) = if let Some(entity) = local_entity {
+        let equipment = &entity.equipment;
+        let ids = equipment.ids;
+        let weapon = positive_id(ids.weapon);
+        let (main, off_hand) = match ids.weapon_hand_mode {
+            0 => (weapon, None),
+            1 => (None, weapon),
+            2 => (weapon, weapon),
+            _ => (None, None),
+        };
+        let (mount, aura) = if equipment.is_riding {
+            let aura = local_key
+                .and_then(|key| world.session.sim.world.mount_aura(key))
+                .and_then(|(_, active, id)| (active && id != 0).then_some(id));
+            (positive_id(ids.horse), aura)
+        } else {
+            (None, None)
+        };
+        let effect = |range: std::ops::Range<usize>| {
+            equipment.extra_slots[range]
+                .iter()
+                .copied()
+                .find(|&id| id != 0)
+        };
+        (
+            id_u16(ids.head),
+            id_u16(ids.body),
+            id_u16(ids.leg),
+            id_u16(ids.coat_head),
+            id_u16(ids.coat_body),
+            id_u16(ids.coat_leg),
+            main,
+            off_hand,
+            mount,
+            effect(0..2),
+            effect(2..4),
+            effect(4..6),
+            aura,
+        )
+    } else if let Some(role) = cached_role {
+        (
+            role.head_res_id(),
+            role.body_res_id(),
+            role.leg_res_id(),
+            role.coat_head_res_id(),
+            role.coat_body_res_id(),
+            role.coat_leg_res_id(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    } else {
+        (0, 0, 0, 0, 0, 0, None, None, None, None, None, None, None)
+    };
+
+    RolePreviewTarget::RoleSelect {
+        body_type,
+        head_res_id,
+        body_res_id,
+        leg_res_id,
+        coat_head_res_id,
+        coat_body_res_id,
+        coat_leg_res_id,
+        show_coat: world.show_coat,
+        main_weapon_res_id,
+        off_hand_res_id,
+        mount_res_id,
+        cap_effect_id,
+        cloth_effect_id,
+        foot_effect_id,
+        horse_effect_id,
+    }
+}
+
 fn is_widget_pressed(screen: &OpenScreen, name: &str) -> bool {
     screen
         .tree
@@ -4200,6 +4325,36 @@ impl ScreenHost {
             .add_to_cart(&world.session, sort, page, pos, buy_count)
     }
 
+    pub fn ib_shop_try_on_item(&mut self, item: Option<ItemKey>) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        {
+            let vfs = Self::resolve_world_vfs(
+                self.world_vfs_override.as_ref(),
+                self.world_bootstrap.as_ref(),
+            );
+            let mut ctx = ParityModuleCtx {
+                shell: &mut self.shell,
+                session: &mut world.session,
+                pak_source: self.pak_source.as_ref(),
+                vfs,
+                audio: self.audio.as_ref(),
+                last_cursor: self.last_cursor,
+                now_ms: 0,
+            };
+            world.parity.ib_shop.set_preview_try_on(item, &mut ctx);
+        }
+        self.sync_ib_preview_and_generic_3d_views();
+        true
+    }
+
+    #[must_use]
+    pub fn ib_shop_preview_action_selected(&self) -> Option<bool> {
+        self.world
+            .as_ref()
+            .map(|w| w.parity.ib_shop.preview_action_selected())
+    }
     pub fn export_ib_last_pay_ini(&self) -> Option<String> {
         self.world
             .as_ref()
@@ -4732,6 +4887,8 @@ impl ScreenHost {
             compose_progress: None,
             f3_preview: RolePreviewState::new(),
             f3_pet_preview: RolePreviewState::new(),
+            ib_preview: RolePreviewState::new(),
+            dynamic_views: Vec::new(),
             role_resource,
             last_role_button_body_type: None,
             show_coat: true,
@@ -5206,6 +5363,7 @@ impl ScreenHost {
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
         self.sync_f3_preview_state();
+        self.sync_ib_preview_and_generic_3d_views();
         if result.opened.is_some() {
             if let Some(audio) = self.audio.as_ref() {
                 audio.play_ui_sfx(1);
@@ -5225,6 +5383,7 @@ impl ScreenHost {
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
         self.sync_f3_preview_state();
+        self.sync_ib_preview_and_generic_3d_views();
         if result.opened.is_some() {
             if let Some(audio) = self.audio.as_ref() {
                 audio.play_ui_sfx(1);
@@ -5462,113 +5621,7 @@ impl ScreenHost {
             .login
             .as_ref()
             .and_then(|login| login.role_select.selected_role());
-        let local_key = world.session.sim.world.local_player;
-        let local_entity = local_key.and_then(|key| world.session.sim.world.get(key));
-        let body_type = if let Some(ent) = local_entity {
-            if ent.figure <= 3 {
-                ent.figure
-            } else if ent.sex == 2 {
-                2
-            } else {
-                0
-            }
-        } else if let Some(role) = cached_role {
-            role.body_type()
-        } else {
-            0
-        };
-        let id_u16 = |value: i16| u16::try_from(value).unwrap_or(0);
-        let positive_id = |value: i16| u16::try_from(value).ok().filter(|&id| id > 0);
-        let (
-            head_res_id,
-            body_res_id,
-            leg_res_id,
-            coat_head_res_id,
-            coat_body_res_id,
-            coat_leg_res_id,
-            main_weapon_res_id,
-            off_hand_res_id,
-            mount_res_id,
-            cap_effect_id,
-            cloth_effect_id,
-            foot_effect_id,
-            horse_effect_id,
-        ) = if let Some(entity) = local_entity {
-            let equipment = &entity.equipment;
-            let ids = equipment.ids;
-            let weapon = positive_id(ids.weapon);
-            let (main, off_hand) = match ids.weapon_hand_mode {
-                0 => (weapon, None),
-                1 => (None, weapon),
-                2 => (weapon, weapon),
-                _ => (None, None),
-            };
-            let (mount, aura) = if equipment.is_riding {
-                let aura = local_key
-                    .and_then(|key| world.session.sim.world.mount_aura(key))
-                    .and_then(|(_, active, id)| (active && id != 0).then_some(id));
-                (positive_id(ids.horse), aura)
-            } else {
-                (None, None)
-            };
-            let effect = |range: std::ops::Range<usize>| {
-                equipment.extra_slots[range]
-                    .iter()
-                    .copied()
-                    .find(|&id| id != 0)
-            };
-            (
-                id_u16(ids.head),
-                id_u16(ids.body),
-                id_u16(ids.leg),
-                id_u16(ids.coat_head),
-                id_u16(ids.coat_body),
-                id_u16(ids.coat_leg),
-                main,
-                off_hand,
-                mount,
-                effect(0..2),
-                effect(2..4),
-                effect(4..6),
-                aura,
-            )
-        } else if let Some(role) = cached_role {
-            (
-                role.head_res_id(),
-                role.body_res_id(),
-                role.leg_res_id(),
-                role.coat_head_res_id(),
-                role.coat_body_res_id(),
-                role.coat_leg_res_id(),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-        } else {
-            (0, 0, 0, 0, 0, 0, None, None, None, None, None, None, None)
-        };
-
-        let next_target = RolePreviewTarget::RoleSelect {
-            body_type,
-            head_res_id,
-            body_res_id,
-            leg_res_id,
-            coat_head_res_id,
-            coat_body_res_id,
-            coat_leg_res_id,
-            show_coat,
-            main_weapon_res_id,
-            off_hand_res_id,
-            mount_res_id,
-            cap_effect_id,
-            cloth_effect_id,
-            foot_effect_id,
-            horse_effect_id,
-        };
+        let next_target = build_local_role_preview_target(world, cached_role);
         let was_inactive = world.f3_preview.target.is_none();
         if world.f3_preview.target.as_ref() != Some(&next_target) {
             world.f3_preview.target = Some(next_target);
@@ -5577,6 +5630,208 @@ impl ScreenHost {
                 world.f3_preview.anim_time_s = 0.0;
             }
         }
+    }
+
+    fn sync_ib_preview_and_generic_3d_views(&mut self) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let cached_role = self
+            .login
+            .as_ref()
+            .and_then(|login| login.role_select.selected_role());
+
+        let ib_screen = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == ib_shop::LEGACY_IB_PREVIEW_HASH && !is_screen_root_hidden(s));
+        let mut bound_ib = false;
+        if let Some(screen) = ib_screen {
+            if let Some(preview_id) = screen.tree.find("PreviewView") {
+                let rect = screen
+                    .tree
+                    .widget(preview_id)
+                    .map(|w| w.absolute)
+                    .unwrap_or_default();
+                if screen.tree.is_visible(preview_id) && rect.width > 0 && rect.height > 0 {
+                    let mut target = build_local_role_preview_target(world, cached_role);
+                    if let (
+                        RolePreviewTarget::RoleSelect {
+                            head_res_id,
+                            body_res_id,
+                            leg_res_id,
+                            coat_head_res_id,
+                            coat_body_res_id,
+                            coat_leg_res_id,
+                            show_coat,
+                            main_weapon_res_id,
+                            mount_res_id,
+                            ..
+                        },
+                        Some(ItemKey {
+                            genre: 0,
+                            detail,
+                            particular,
+                        }),
+                    ) = (&mut target, world.parity.ib_shop.preview_try_on())
+                    {
+                        if particular > 0 {
+                            match detail {
+                                103 => *head_res_id = particular,
+                                100 => *body_res_id = particular,
+                                101 => *leg_res_id = particular,
+                                108 => {
+                                    *coat_head_res_id = particular;
+                                    *show_coat = true;
+                                }
+                                109 => {
+                                    *coat_body_res_id = particular;
+                                    *show_coat = true;
+                                }
+                                110 => {
+                                    *coat_leg_res_id = particular;
+                                    *show_coat = true;
+                                }
+                                105 => *mount_res_id = Some(particular),
+                                0..=14 => *main_weapon_res_id = Some(particular),
+                                _ => {}
+                            }
+                        }
+                    }
+                    world.ib_preview.yaw_rad = (DEFAULT_PREVIEW_YAW_RAD
+                        - (world.parity.ib_shop.preview_yaw_step() as f32)
+                            * DEFAULT_PREVIEW_TURN_STEP_RAD)
+                        .rem_euclid(std::f32::consts::TAU);
+                    world.ib_preview.action_selected =
+                        world.parity.ib_shop.preview_action_selected();
+                    if world.ib_preview.target.as_ref() != Some(&target) {
+                        world.ib_preview.anim_time_s = 0.0;
+                        world.ib_preview.target = Some(target);
+                    }
+                    screen.set_model_view(
+                        preview_id,
+                        ModelViewState::new().with_texture(IB_PREVIEW_TEXTURE_ID),
+                    );
+                    bound_ib = true;
+                }
+            }
+        }
+        if !bound_ib {
+            world.ib_preview.target = None;
+        }
+
+        let prior_anim: HashMap<(u32, WidgetId), f32> = world
+            .dynamic_views
+            .iter()
+            .map(|e| ((e.screen_hash, e.widget_id), e.state.anim_time_s))
+            .collect();
+        let mut next_dynamic_views = Vec::new();
+        let mut next_slot: u32 = 0;
+        for screen in self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .filter(|s| !is_screen_root_hidden(s))
+        {
+            let candidates: Vec<(WidgetId, WndClass)> = screen
+                .tree
+                .arena()
+                .iter()
+                .filter(|w| {
+                    matches!(
+                        w.class,
+                        WndClass::WndModel | WndClass::WndModelDice | WndClass::WndEffect
+                    ) && screen.tree.is_visible(w.id)
+                        && w.absolute.width > 0
+                        && w.absolute.height > 0
+                })
+                .map(|w| (w.id, w.class.clone()))
+                .collect();
+            for (id, class) in candidates {
+                let is_dice = matches!(class, WndClass::WndModelDice);
+                let Some(rect) = screen.tree.widget(id).map(|w| w.absolute) else {
+                    continue;
+                };
+                match class {
+                    WndClass::WndModel | WndClass::WndModelDice => {
+                        let Some(spec) = screen.tree.widget(id).and_then(model_view_spec) else {
+                            continue;
+                        };
+                        if let Some(mesh_path) = spec.mesh_file {
+                            let clip_name = if is_dice {
+                                let roll_idx = screen
+                                    .tree
+                                    .model_view_state(id)
+                                    .and_then(|s| s.roll_ani_index)
+                                    .unwrap_or(0);
+                                spec.roll_ani
+                                    .get(roll_idx)
+                                    .cloned()
+                                    .or_else(|| spec.default_ani.clone())
+                            } else {
+                                spec.default_ani.clone()
+                            };
+                            let tex_id =
+                                ExternalTextureId(DYNAMIC_VIEW_TEXTURE_ID_BASE + next_slot);
+                            next_slot += 1;
+                            let mv_state = screen
+                                .tree
+                                .model_view_state(id)
+                                .cloned()
+                                .unwrap_or_else(ModelViewState::new)
+                                .with_texture(tex_id);
+                            screen.set_model_view(id, mv_state);
+                            let mut state = RolePreviewState::new();
+                            state.anim_time_s =
+                                prior_anim.get(&(screen.hash, id)).copied().unwrap_or(0.0);
+                            state.target = Some(RolePreviewTarget::StaticModel {
+                                mesh_path,
+                                mtl_path: spec.mtl_file.unwrap_or_default(),
+                                ani_path: spec.ani_file,
+                                clip_name,
+                            });
+                            next_dynamic_views.push(DynamicPreviewEntry {
+                                screen_hash: screen.hash,
+                                widget_id: id,
+                                texture_id: tex_id,
+                                size: (rect.width as u32, rect.height as u32),
+                                state,
+                            });
+                        }
+                    }
+                    WndClass::WndEffect => {
+                        let Some(spec) = screen.tree.widget(id).and_then(effect_view_spec) else {
+                            continue;
+                        };
+                        if let Some(ani_path) = spec.ani_path {
+                            let ani_speed_milli =
+                                (spec.ani_speed * 1000.0).round().clamp(1.0, 1_000_000.0) as u32;
+                            let tex_id =
+                                ExternalTextureId(DYNAMIC_VIEW_TEXTURE_ID_BASE + next_slot);
+                            next_slot += 1;
+                            screen.set_effect_view(id, EffectViewState::new().with_texture(tex_id));
+                            let mut state = RolePreviewState::new();
+                            state.anim_time_s =
+                                prior_anim.get(&(screen.hash, id)).copied().unwrap_or(0.0);
+                            state.target = Some(RolePreviewTarget::EffectPreview {
+                                ani_path,
+                                ani_speed_milli,
+                            });
+                            next_dynamic_views.push(DynamicPreviewEntry {
+                                screen_hash: screen.hash,
+                                widget_id: id,
+                                texture_id: tex_id,
+                                size: (rect.width as u32, rect.height as u32),
+                                state,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        world.dynamic_views = next_dynamic_views;
     }
 
     fn sync_legacy_party_hud_visibility(&mut self) {
@@ -15392,10 +15647,17 @@ impl ScreenHost {
             if world.f3_pet_preview.target.is_some() {
                 world.f3_pet_preview.advance((dt_ms as f32) / 1000.0);
             }
+            if world.ib_preview.target.is_some() {
+                world.ib_preview.advance((dt_ms as f32) / 1000.0);
+            }
+            for entry in &mut world.dynamic_views {
+                entry.state.advance((dt_ms as f32) / 1000.0);
+            }
             let _ = world.chat_view_arc();
             self.drain_and_apply_do_script_actions(now_ms);
             self.sync_legacy_party_hud_visibility();
             self.sync_f3_preview_state();
+            self.sync_ib_preview_and_generic_3d_views();
             self.sync_sys_msg_centre(now_ms);
             self.apply_compose_progress_update(compose_progress_update);
 
@@ -16279,6 +16541,43 @@ impl ScreenHost {
             &world.f3_pet_preview,
             vfs,
             (dst.width as u32, dst.height as u32),
+        ))
+    }
+
+    #[must_use]
+    pub fn active_model_and_effect_views(
+        &self,
+    ) -> Option<(&[DynamicPreviewEntry], &VirtualFileSystem)> {
+        let world = self.world.as_ref()?;
+        if world.dynamic_views.is_empty() {
+            return None;
+        }
+        Some((&world.dynamic_views, self.active_world_vfs()?.as_ref()))
+    }
+
+    #[must_use]
+    pub fn ib_preview_inputs(&self) -> Option<(&RolePreviewState, &VirtualFileSystem, (u32, u32))> {
+        let world = self.world.as_ref()?;
+        let vfs = self.active_world_vfs()?.as_ref();
+        let screen = self
+            .shell
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| s.hash == ib_shop::LEGACY_IB_PREVIEW_HASH && !is_screen_root_hidden(s))?;
+        let preview_id = screen.tree.find("PreviewView")?;
+        if !screen.tree.is_visible(preview_id) {
+            return None;
+        }
+        let w = screen.tree.widget(preview_id)?;
+        if w.absolute.width <= 0 || w.absolute.height <= 0 {
+            return None;
+        }
+        world.ib_preview.target.as_ref()?;
+        Some((
+            &world.ib_preview,
+            vfs,
+            (w.absolute.width as u32, w.absolute.height as u32),
         ))
     }
 

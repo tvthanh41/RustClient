@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,7 +32,10 @@ use jx2_ui::render::{
     collect_sprite_keys, DrawItem, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer,
     UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
-use jx2_ui::{DrawList, RectI, UiError, F3_PAPERDOLL_TEXTURE_ID, F3_PET_VIEW_TEXTURE_ID};
+use jx2_ui::{
+    DrawList, ExternalTextureId, RectI, UiError, F3_PAPERDOLL_TEXTURE_ID, F3_PET_VIEW_TEXTURE_ID,
+    IB_PREVIEW_TEXTURE_ID,
+};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -66,6 +69,8 @@ struct ActiveWindow {
     f3_paperdoll_renderer: Option<RolePreviewRenderer>,
     f3_paperdoll_target: Option<F3PaperdollTarget>,
     f3_pet_view_target: Option<F3PaperdollTarget>,
+    ib_preview_target: Option<F3PaperdollTarget>,
+    dynamic_view_targets: HashMap<ExternalTextureId, F3PaperdollTarget>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
     synced_tree_revision: Option<u64>,
@@ -283,6 +288,8 @@ impl ScreenApp {
             f3_paperdoll_renderer: None,
             f3_paperdoll_target: None,
             f3_pet_view_target: None,
+            ib_preview_target: None,
+            dynamic_view_targets: HashMap::new(),
             host,
             sprite_source,
             synced_tree_revision: None,
@@ -563,6 +570,151 @@ impl ActiveWindow {
         }
     }
 
+    fn update_ib_preview(&mut self) {
+        if let Some((preview_state, vfs, (w, h))) = self.host.ib_preview_inputs() {
+            let size = (w.max(1), h.max(1));
+            let recreate = self.ib_preview_target.as_ref().is_none_or(|t| {
+                let extent = t.texture.size();
+                extent.width != size.0 || extent.height != size.1
+            });
+            if recreate {
+                let texture = self
+                    .context
+                    .device()
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("jx2_ib_preview_offscreen"),
+                        size: wgpu::Extent3d {
+                            width: size.0,
+                            height: size.1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                self.renderer.set_external_texture(
+                    self.context.device(),
+                    IB_PREVIEW_TEXTURE_ID,
+                    &view,
+                );
+                self.ib_preview_target = Some(F3PaperdollTarget { texture, view });
+            }
+            let target = self
+                .ib_preview_target
+                .as_ref()
+                .expect("ib preview target initialized");
+            let preview_renderer = self.f3_paperdoll_renderer.get_or_insert_with(|| {
+                RolePreviewRenderer::with_shared_registry(
+                    self.context.device(),
+                    self.context.queue(),
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    size,
+                    vfs,
+                    self.host.shared_npc_res(vfs),
+                )
+            });
+            preview_renderer.render_to_view(
+                self.context.device(),
+                self.context.queue(),
+                &target.view,
+                size,
+                [0.0, 0.0, size.0 as f32, size.1 as f32],
+                Some(wgpu::Color::TRANSPARENT),
+                vfs,
+                preview_state,
+            );
+        } else if self.ib_preview_target.take().is_some() {
+            self.renderer.remove_external_texture(IB_PREVIEW_TEXTURE_ID);
+        }
+    }
+
+    fn update_dynamic_3d_views(&mut self) {
+        if let Some((entries, vfs)) = self.host.active_model_and_effect_views() {
+            let mut live = HashSet::with_capacity(entries.len());
+            for entry in entries {
+                live.insert(entry.texture_id);
+                let size = (entry.size.0.max(1), entry.size.1.max(1));
+                let recreate = self
+                    .dynamic_view_targets
+                    .get(&entry.texture_id)
+                    .is_none_or(|t| {
+                        let extent = t.texture.size();
+                        extent.width != size.0 || extent.height != size.1
+                    });
+                if recreate {
+                    let texture = self
+                        .context
+                        .device()
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("jx2_dynamic_3d_view_offscreen"),
+                            size: wgpu::Extent3d {
+                                width: size.0,
+                                height: size.1,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        });
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    self.renderer.set_external_texture(
+                        self.context.device(),
+                        entry.texture_id,
+                        &view,
+                    );
+                    self.dynamic_view_targets
+                        .insert(entry.texture_id, F3PaperdollTarget { texture, view });
+                }
+                let Some(target) = self.dynamic_view_targets.get(&entry.texture_id) else {
+                    continue;
+                };
+                let preview_renderer = self.f3_paperdoll_renderer.get_or_insert_with(|| {
+                    RolePreviewRenderer::with_shared_registry(
+                        self.context.device(),
+                        self.context.queue(),
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        size,
+                        vfs,
+                        self.host.shared_npc_res(vfs),
+                    )
+                });
+                preview_renderer.render_to_view(
+                    self.context.device(),
+                    self.context.queue(),
+                    &target.view,
+                    size,
+                    [0.0, 0.0, size.0 as f32, size.1 as f32],
+                    Some(wgpu::Color::TRANSPARENT),
+                    vfs,
+                    &entry.state,
+                );
+            }
+            let stale: Vec<ExternalTextureId> = self
+                .dynamic_view_targets
+                .keys()
+                .filter(|k| !live.contains(k))
+                .copied()
+                .collect();
+            for tex_id in stale {
+                self.dynamic_view_targets.remove(&tex_id);
+                self.renderer.remove_external_texture(tex_id);
+            }
+        } else {
+            for tex_id in self.dynamic_view_targets.drain().map(|(k, _)| k) {
+                self.renderer.remove_external_texture(tex_id);
+            }
+        }
+    }
+
     /// Syncs winit IME activation, purpose, and cursor area with the focused UI edit.
     /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
     fn sync_ime(&mut self) {
@@ -775,6 +927,8 @@ impl ApplicationHandler for ScreenApp {
                         let t_paperdoll = Instant::now();
                         active.update_f3_paperdoll();
                         active.update_f3_pet_view();
+                        active.update_ib_preview();
+                        active.update_dynamic_3d_views();
                         let paperdoll = t_paperdoll.elapsed();
                         let (frame_kind, world_record, ui_record, preview_render, submit) =
                             match frame_lists {

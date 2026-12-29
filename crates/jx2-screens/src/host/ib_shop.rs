@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_item::ItemKey;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -54,6 +55,7 @@ const SCRIPT_IB_PREVIEW_OPEN: &str = "__jx2_ib_preview_open()";
 const SCRIPT_IB_PREVIEW_CLOSE: &str = "__jx2_ib_preview_close()";
 const SCRIPT_IB_PREVIEW_LEFT: &str = "__jx2_ib_preview_left()";
 const SCRIPT_IB_PREVIEW_RIGHT: &str = "__jx2_ib_preview_right()";
+const SCRIPT_IB_PREVIEW_TOGGLE_ACTION: &str = "__jx2_ib_preview_toggle_action()";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IbShopTab {
@@ -162,6 +164,37 @@ pub(crate) fn prepare_ib_result_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
             sec.parent_index = doc.root;
             sec.implicit_parent = false;
             doc.sections.push(sec);
+        }
+    }
+    doc
+}
+
+/// Synthesizes `[PreviewView]` (`WndNpcView`, `35,30,160,320`) behind `[BtnVirtual]` in `0xe497f5d8`.
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §6.
+pub fn prepare_ib_preview_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_PREVIEW_HASH);
+    if doc.index_of("PreviewView").is_none() {
+        let extra = parse_layout(
+            b"[PreviewView]\n._WndType=WndNpcView\nLeft=35\nTop=30\nWidth=160\nHeight=320\n",
+            0,
+        );
+        if let Some(mut sec) = extra.sections.into_iter().next() {
+            let insert_idx = doc.index_of("BtnVirtual").unwrap_or(doc.sections.len());
+            if let Some(r) = doc.root.as_mut() {
+                if *r >= insert_idx {
+                    *r += 1;
+                }
+            }
+            for s in &mut doc.sections {
+                if let Some(p) = s.parent_index.as_mut() {
+                    if *p >= insert_idx {
+                        *p += 1;
+                    }
+                }
+            }
+            sec.parent_index = doc.root;
+            sec.implicit_parent = false;
+            doc.sections.insert(insert_idx, sec);
         }
     }
     doc
@@ -375,8 +408,9 @@ pub(crate) struct IbShopUiState {
     last_pay: Vec<IbLastPayEntry>,
     last_result_text: String,
     vip_thresholds: Vec<(u8, i32)>,
-    // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
     preview_yaw_step: i32,
+    preview_try_on: Option<ItemKey>,
+    preview_action_selected: bool,
 }
 
 impl Default for IbShopUiState {
@@ -394,6 +428,8 @@ impl Default for IbShopUiState {
             last_result_text: String::new(),
             vip_thresholds: Vec::new(),
             preview_yaw_step: 0,
+            preview_try_on: None,
+            preview_action_selected: false,
         }
     }
 }
@@ -442,8 +478,26 @@ impl IbShopUiState {
     }
 
     pub(crate) const fn preview_yaw_step(&self) -> i32 {
-        // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
         self.preview_yaw_step
+    }
+
+    pub(crate) const fn preview_try_on(&self) -> Option<ItemKey> {
+        self.preview_try_on
+    }
+
+    pub(crate) const fn preview_action_selected(&self) -> bool {
+        self.preview_action_selected
+    }
+
+    pub(crate) fn set_preview_try_on(
+        &mut self,
+        item: Option<ItemKey>,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) {
+        self.preview_try_on = item;
+        if item.is_some() {
+            self.open_preview_shell(ctx);
+        }
     }
 
     fn project_active_view(&self, session: &GameSession) -> jx2_app::IbShopView {
@@ -554,6 +608,8 @@ impl IbShopUiState {
         self.is_open = false;
         self.active_tab = IbShopTab::default();
         self.preview_yaw_step = 0;
+        self.preview_try_on = None;
+        self.preview_action_selected = false;
     }
 
     pub(crate) fn switch_tab(&mut self, tab: IbShopTab, ctx: &mut ParityModuleCtx<'_>) {
@@ -610,6 +666,7 @@ impl IbShopUiState {
 
     fn open_preview_shell(&mut self, ctx: &mut ParityModuleCtx<'_>) {
         self.preview_yaw_step = 0;
+        self.preview_action_selected = false;
         if ctx.shell.open(LEGACY_IB_PREVIEW_HASH) {
             if let Some(screen) = ctx
                 .shell
@@ -633,6 +690,8 @@ impl IbShopUiState {
             let _ = shell.close(id);
         }
         self.preview_yaw_step = 0;
+        self.preview_try_on = None;
+        self.preview_action_selected = false;
     }
 
     fn open_ib_frame(&mut self, ctx: &mut ParityModuleCtx<'_>) {
@@ -839,6 +898,7 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
         if screen.tree.find("BtnTurnRight").is_some() {
             set_widget_button(screen, "BtnTurnRight", Some(SCRIPT_IB_PREVIEW_RIGHT));
         }
+        set_widget_button(screen, "BtnVirtual", Some(SCRIPT_IB_PREVIEW_TOGGLE_ACTION));
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
         });
@@ -936,6 +996,7 @@ impl ParityScreenModule for IbShopUiState {
                         LEGACY_IB_OTHER_TYPE_HASH => prepare_ib_other_type_doc(&doc),
                         LEGACY_IB_SILVER_HASH => prepare_ib_silver_doc(&doc),
                         LEGACY_IB_RESULT_HASH => prepare_ib_result_doc(&doc),
+                        LEGACY_IB_PREVIEW_HASH => prepare_ib_preview_doc(&doc),
                         _ => prepare_legacy_parity_doc(&doc, hash),
                     };
                     docs.push(prepared);
@@ -1035,7 +1096,18 @@ impl ParityScreenModule for IbShopUiState {
                 true
             }
             SCRIPT_IB_PREVIEW_OPEN => {
+                let view = self.project_active_view(ctx.session);
+                self.preview_try_on = view
+                    .page_items
+                    .iter()
+                    .find(|i| i.pos == self.selected_pos)
+                    .or_else(|| view.page_items.first())
+                    .map(|i| i.give_item);
                 self.open_preview_shell(ctx);
+                true
+            }
+            SCRIPT_IB_PREVIEW_TOGGLE_ACTION => {
+                self.preview_action_selected = !self.preview_action_selected;
                 true
             }
             SCRIPT_IB_PREVIEW_CLOSE => {
@@ -1336,6 +1408,8 @@ impl ParityScreenModule for IbShopUiState {
         self.last_result_text.clear();
         self.vip_thresholds.clear();
         self.preview_yaw_step = 0;
+        self.preview_try_on = None;
+        self.preview_action_selected = false;
     }
 }
 

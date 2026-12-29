@@ -342,6 +342,16 @@ pub enum RolePreviewTarget {
     NpcTemplate {
         npc_display_type: String,
     },
+    StaticModel {
+        mesh_path: String,
+        mtl_path: String,
+        ani_path: Option<String>,
+        clip_name: Option<String>,
+    },
+    EffectPreview {
+        ani_path: String,
+        ani_speed_milli: u32,
+    },
 }
 
 /// Resolved `.3e` effect from `DecorateEffectInfo.ini` or `[3DEffect]`.
@@ -360,6 +370,7 @@ pub struct RolePreviewState {
     pub yaw_rad: f32,
     pub anim_time_s: f32,
     pub target: Option<RolePreviewTarget>,
+    pub action_selected: bool,
 }
 
 impl Default for RolePreviewState {
@@ -374,6 +385,7 @@ impl RolePreviewState {
             yaw_rad: DEFAULT_PREVIEW_YAW_RAD,
             anim_time_s: 0.0,
             target: None,
+            action_selected: false,
         }
     }
 
@@ -436,8 +448,8 @@ pub struct RolePreviewRenderer {
     depth_view: wgpu::TextureView,
     config: RoleResourceConfig,
     npc_res: Arc<NpcResRegistry>,
-    cached_models: HashMap<RolePreviewTarget, Vec<Model3D>>,
-    cached_model_sockets: HashMap<RolePreviewTarget, Vec<Option<&'static str>>>,
+    cached_models: HashMap<(RolePreviewTarget, bool), Vec<Model3D>>,
+    cached_model_sockets: HashMap<(RolePreviewTarget, bool), Vec<Option<&'static str>>>,
     cached_effects: HashMap<RolePreviewTarget, Vec<PreviewEffectDescriptor>>,
     missing_textures: HashSet<u32>,
 }
@@ -537,7 +549,9 @@ impl RolePreviewRenderer {
     #[doc(hidden)]
     #[must_use]
     pub fn cached_models(&self, target: &RolePreviewTarget) -> Option<&[Model3D]> {
-        self.cached_models.get(target).map(Vec::as_slice)
+        self.cached_models
+            .get(&(target.clone(), false))
+            .map(Vec::as_slice)
     }
 
     #[must_use]
@@ -551,6 +565,21 @@ impl RolePreviewRenderer {
         target: &RolePreviewTarget,
     ) -> Vec<PreviewEffectDescriptor> {
         let mut effects = Vec::new();
+        if let RolePreviewTarget::EffectPreview {
+            ani_path,
+            ani_speed_milli,
+        } = target
+        {
+            return vec![PreviewEffectDescriptor {
+                key: format!("WndEffect:{ani_speed_milli}"),
+                effect_path: ani_path.clone(),
+                slot_name: String::new(),
+                local_transform: decorate_trans_matrix([1.0; 3], [0.0; 3], [0.0; 3]),
+            }];
+        }
+        if matches!(target, RolePreviewTarget::StaticModel { .. }) {
+            return Vec::new();
+        }
         if let RolePreviewTarget::RoleSelect {
             cap_effect_id,
             cloth_effect_id,
@@ -671,10 +700,12 @@ impl RolePreviewRenderer {
             return;
         };
 
-        if !self.cached_models.contains_key(target) {
-            let (models, sockets) = self.load_target_models(device, queue, vfs, target);
-            self.cached_models.insert(target.clone(), models);
-            self.cached_model_sockets.insert(target.clone(), sockets);
+        let cache_key = (target.clone(), state.action_selected);
+        if !self.cached_models.contains_key(&cache_key) {
+            let (models, sockets) =
+                self.load_target_models(device, queue, vfs, target, state.action_selected);
+            self.cached_models.insert(cache_key.clone(), models);
+            self.cached_model_sockets.insert(cache_key.clone(), sockets);
             // TODO(FEAT-15-46-03): Render cached effects in a .3e pass.
             self.cached_effects
                 .insert(target.clone(), self.resolve_target_effects(target));
@@ -711,9 +742,9 @@ impl RolePreviewRenderer {
 
         let models = self
             .cached_models
-            .get_mut(target)
+            .get_mut(&cache_key)
             .expect("target inserted into cache");
-        let sockets = &self.cached_model_sockets[target];
+        let sockets = &self.cached_model_sockets[&cache_key];
         for (model, socket) in models.iter_mut().zip(sockets) {
             if socket.is_none() {
                 model.world_transform = world_transform;
@@ -774,6 +805,7 @@ impl RolePreviewRenderer {
         queue: &wgpu::Queue,
         vfs: &VirtualFileSystem,
         target: &RolePreviewTarget,
+        action_selected: bool,
     ) -> (Vec<Model3D>, Vec<Option<&'static str>>) {
         match target {
             RolePreviewTarget::RoleSelect {
@@ -792,11 +824,11 @@ impl RolePreviewRenderer {
             } => {
                 let normalized_body_type = if *body_type < 4 { *body_type } else { 0 };
                 let body_cfg = self.config.body_type(normalized_body_type);
-                // TODO(FEAT-15-46-03): KUiIbPreview passes selected=true.
                 let anim = load_looping_animation(
                     vfs,
                     &body_cfg.ani_path,
-                    self.config.role_action_for(normalized_body_type, false),
+                    self.config
+                        .role_action_for(normalized_body_type, action_selected),
                 );
 
                 let parts = [
@@ -925,6 +957,29 @@ impl RolePreviewRenderer {
                     None => (Vec::new(), Vec::new()),
                 }
             }
+            RolePreviewTarget::StaticModel {
+                mesh_path,
+                mtl_path,
+                ani_path,
+                clip_name,
+            } => {
+                let anim = ani_path
+                    .as_deref()
+                    .zip(clip_name.as_deref())
+                    .and_then(|(p, c)| load_looping_animation(vfs, p, c));
+                match self.load_mesh_and_material(
+                    device,
+                    queue,
+                    vfs,
+                    mesh_path,
+                    mtl_path,
+                    anim.as_ref(),
+                ) {
+                    Some(model) => (vec![model], vec![None]),
+                    None => (Vec::new(), Vec::new()),
+                }
+            }
+            RolePreviewTarget::EffectPreview { .. } => (Vec::new(), Vec::new()),
         }
     }
 
