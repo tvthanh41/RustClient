@@ -1048,12 +1048,11 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
             .iter()
             .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
             .unwrap();
-        assert_eq!(
-            role_screen.tree.roots().len(),
-            1,
-            "0xfb1b47c4 must have SelRole as single root"
-        );
+        let roots = role_screen.tree.roots();
         let sel_role = role_screen.tree.find("SelRole").unwrap();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains(&role_screen.tree.find("ImgBg").unwrap()));
+        assert!(roots.contains(&sel_role));
         assert_eq!(role_screen.tree.widget(sel_role).unwrap().absolute.y, 166);
         let ok_btn = role_screen.tree.find("Ok").unwrap();
         assert_eq!(
@@ -1313,7 +1312,11 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         let trust_id = sys_screen.tree.find("Trusteeship").unwrap();
         let trust_w = sys_screen.tree.widget(trust_id).unwrap();
         assert_eq!(trust_w.class, WndClass::WndLabeledBtn);
-        assert!(trust_w.flags.contains(WidgetFlags::DISABLED));
+        assert!(!trust_w.flags.contains(WidgetFlags::DISABLED));
+        assert_eq!(
+            trust_w.props.get_text("Script").as_deref(),
+            Some("Open([[trusteeship]])")
+        );
     }
     if let Some(context) = &gpu {
         let (_loaded, missing) = render_host_to_png(
@@ -1370,27 +1373,14 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
             .unwrap()
             .flags
             .contains(WidgetFlags::CHECKED));
-        for disabled_name in [
-            "BtnHideNearPlayer",
-            "BtnAllowExchange",
-            "BtnLightSwitch",
-            "BtnShowOutfits",
-            "BtnShowEnhance",
-            "BtnGameHelp",
-            "BtnHelp",
-        ] {
-            let id = opt_screen.tree.find(disabled_name).expect(disabled_name);
-            assert!(
-                opt_screen
-                    .tree
-                    .widget(id)
-                    .unwrap()
-                    .flags
-                    .contains(WidgetFlags::DISABLED),
-                "U-10 toggle {disabled_name} must be disabled"
-            );
-        }
         for (name, expected_script) in [
+            ("BtnHideNearPlayer", "OptToggleHideNear()"),
+            ("BtnAllowExchange", "OptToggleExchange()"),
+            ("BtnLightSwitch", "OptToggleLight()"),
+            ("BtnShowOutfits", "OptToggleOutfits()"),
+            ("BtnShowEnhance", "OptToggleEnhance()"),
+            ("BtnGameHelp", "OptToggleGameHelp()"),
+            ("BtnHelp", "Open([[help]])"),
             ("BtnResolution", "OptPopMenu()"),
             ("BtnPopMenu", "OptPopMenu()"),
             ("BtnDefaultMode", "OptDefault()"),
@@ -4903,13 +4893,13 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         );
         let agent_id = guild_screen.tree.find("Tab0/BtnTongAgent").unwrap();
         assert!(
-            guild_screen
+            !guild_screen
                 .tree
                 .widget(agent_id)
                 .unwrap()
                 .flags
                 .contains(WidgetFlags::DISABLED),
-            "Unsupported Tab0/BtnTongAgent must have WidgetFlags::DISABLED"
+            "Tab0/BtnTongAgent must be enabled"
         );
         let main_title_id = guild_screen.tree.find("MainTitle").expect("MainTitle");
         assert!(
@@ -5031,7 +5021,6 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         }
     }
     while c2s_rx.try_recv().is_ok() {}
-    // Unsupported button shows banner with 0 packets.
     click_widget(
         &mut host,
         LEGACY_GUILD_PANEL_HASH,
@@ -5039,12 +5028,17 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         &mut now_ms,
         &metrics,
     );
-    assert!(
-        host.draw_list(now_ms, &metrics)
-            .texts()
-            .any(|t| t.text.as_ref() == "Unsupported action: Appoint"),
-        "Unsupported Tab0/BtnTongAgent must show Unsupported banner"
-    );
+    let appoint_title = "KUiTongAssignBox — Appoint Duty";
+    assert!(host
+        .draw_list(now_ms, &metrics)
+        .texts()
+        .any(|t| t.text.as_ref() == appoint_title));
+    assert!(c2s_rx.try_recv().is_err());
+    click_draw_text(&mut host, "Close", &mut now_ms, &metrics);
+    assert!(!host
+        .draw_list(now_ms, &metrics)
+        .texts()
+        .any(|t| t.text.as_ref() == appoint_title));
     assert!(c2s_rx.try_recv().is_err());
 
     // Tab 0 Kick submit
