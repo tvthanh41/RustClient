@@ -930,43 +930,6 @@ impl ScreenHost {
             .and_then(|login| login.pending_enter_info.take())
     }
 
-    pub fn disconnect_active_sessions(&mut self) {
-        let active_path = self
-            .role_ui_config_path
-            .as_deref()
-            .or(self.shortcut_ini_path.as_deref());
-        if let (Some(path), Some(world)) = (active_path, self.world.as_ref()) {
-            let changed = world.shortcuts_modified
-                || world.initial_shortcut_bytes.as_deref().is_some_and(|init| {
-                    world.shortcuts.export_script_auto_ini_bytes().as_slice() != init
-                });
-            if changed || path.exists() {
-                if let Err(err) = self.save_shortcut_ini() {
-                    tracing::warn!(
-                        error = %err,
-                        path = %path.display(),
-                        "failed to save shortcut INI on disconnect"
-                    );
-                }
-            }
-        }
-        self.game_transport.disconnect();
-        if self.world_entry_loading || self.loading.active {
-            self.close_loading_overlay();
-        }
-        if let Some(world) = self.world.as_mut() {
-            let f3_screen = self
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
-            reset_world_on_disconnect(world, f3_screen);
-        }
-        if let Some(login) = self.login.as_mut() {
-            login.bishop.disconnect();
-        }
-    }
-
     pub(super) fn on_game_transport_disconnected(&mut self, reason: &str) {
         tracing::warn!(%reason, "GameServer disconnected");
         if let Some(world) = self.world.as_mut() {
