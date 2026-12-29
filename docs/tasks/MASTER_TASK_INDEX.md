@@ -5,7 +5,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 - Open the feature's `INDEX.md` to find a task, then read its `Task-XX-YY[-ZZ].md` directly.
 - Requirements, bug evidence, review verdicts, and validation results belong in task documents or linked source reviews.
 - When tasks are created or their statuses change, update the affected feature counts and project totals only. Do not append task results, review summaries, or count-change histories. Leave this file unchanged when counts/statuses do not change.
-- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`25` completed, `0` planned, excluded from the 23-feature implementation totals below).
+- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`25` completed, `0` planned, excluded from the 24-feature implementation totals below).
 
 | Feature ID | Subsystem Name | Total Tasks | Completed | In Progress | Planned | Specification Directory |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -32,4 +32,5 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 26 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **870** | **870** | **0** | **0** |  |
+| **FEAT-24** | Workspace Structural Refactoring & Decomposition | 29 | 0 | 0 | 29 | [`docs/tasks/FEAT-24/INDEX.md`](FEAT-24/INDEX.md) |
+| **TOTAL** | **24 Major Subsystems** | **899** | **870** | **0** | **29** |  |
