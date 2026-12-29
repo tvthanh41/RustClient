@@ -4,7 +4,7 @@
 - **Date:** 2026-12-29
 - **Confidence:** **Observed** for PAK properties, decoded sprite dimensions, headless shell/host click results, and existing test results; **derived** for the production movement suppression from the input call chain; **inferred** for exact correspondence between the cropped screenshot and absolute client coordinates. No new live game or network capture was performed.
 - **Reproduce:** Run the retained diagnostic described in §5 against the workspace and original-client archives; inspect the public-API reproduction in §6.
-- **Used by:** User-requested issue investigation and evidence review. No implementation task has been allocated.
+- **Used by:** [TASK-22-100](../tasks/FEAT-22/Task-22-100.md).
 
 ## 1. Finding and reported symptom
 
@@ -180,3 +180,17 @@ A later task needs to validate the boundary through `ScreenHost`, including a re
 - **U-F5-HIT-2 — Legacy runtime policy:** Original-client runtime hit behavior and any `KUiSkill` post-load root resizing were not newly investigated. The evidence proves the current Rust defect against the requested interaction, not that the legacy executable uses the unmodified 460-pixel INI rectangle at runtime.
 
 These are review/acceptance boundaries for subsequent planning. No remediation task, production patch, task status, or task-index count was created by this investigation.
+
+## Addendum (2026-12-29) — Width persistence and sprite-provider ownership
+
+- **Artifacts / confidence:** Current Rust source at `25e8c12c12305f64e52b0c4dfe01dff51ea78096`; observed source behavior. The intervening commit changes evidence documents/assets only; the production source investigated above is unchanged.
+- **Reproduce:** Inspect `DawnUiShell::resize`, `ScreenHost::with_archived_layout`, `bind_legacy_world_screen`, `sync_legacy_f5_route_layout`, and the three callers of `bind_legacy_f5_widgets` using CodeGraph or source search.
+- **Used by:** [TASK-22-100](../tasks/FEAT-22/Task-22-100.md).
+
+1. [DawnUiShell::resize](../../crates/jx2-ui/src/shell/mod.rs#L630) reads a positive `root.props["Width"]` when rebuilding root geometry. A correction to `root.local.width` alone is therefore temporary: resize can restore the authored 460-pixel width. `UiTree::set_local_rect` reflows the subtree but does not update properties.
+2. [sync_legacy_f5_route_layout](../../crates/jx2-screens/src/host.rs#L2237) recomposes/upserts the layout, reloads an open F5, and immediately calls `bind_legacy_world_screen`. `DawnUiShell::reload_open_screen` preserves root position, not a prior runtime width correction. Rebinding is a required lifecycle boundary.
+3. [ScreenHost::with_archived_layout](../../crates/jx2-screens/src/host.rs#L4114) installs both `shell.sprite_dimensions` and `host.pak_source`. Calling only `shell.set_sprite_dimensions` does not set the host's source field. The original headless probe did the latter, which sufficed to reproduce the unfixed defect but is insufficient to verify a future correction that queries the host's source. A production-provider regression must construct the host with the source as well.
+4. [bind_legacy_world_screen](../../crates/jx2-screens/src/host.rs#L1818) has access to the optional source and calls the F5 binder. The other two direct F5-binder callers are unit fixtures `f5_bg_btn_and_live_skill_recipe_helpers_resolve_real_widgets` and `real_pak_f5_bg_btn_10_11_resolve_from_real_f5_layout` in the skill-screen module. Existing F5 bindings do not change root width.
+5. [UiTree::hit_subtree](../../crates/jx2-ui/src/tree/mod.rs#L1094) traverses children before testing the parent and only prunes children outside the parent's rectangle when `CLIPS_CHILDREN` is set. The observed F5 root has no such flag, so narrowing its own rectangle need not remove the route pad's independent input area. Header/background hits still reach the `MOVEABLE` root through [drag_candidate](../../crates/jx2-ui/src/event/window_drag.rs#L31).
+
+No behavior of the original executable was newly inferred from these lifecycle facts. The absent-provider case remains a degraded rendering/input configuration; retaining authored geometry there is a distinct fallback policy, not proof that the blocker has been corrected without sprite metadata.

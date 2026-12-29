@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 202 | 202 | 0 | 0 |
+| 203 | 202 | 0 | 1 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -210,3 +210,4 @@
 | [TASK-22-99A](Task-22-99A.md) | `CRITICAL` | Parse `FollowingSkill*` columns, fix `BurstSpeed` scaling, and preserve `TargetType == 1` hostile chase & wire target | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-98B](Task-22-98B.md) |
 | [TASK-22-99B](Task-22-99B.md) | `CRITICAL` | Implement `Type == 20` (`KSkill::OnRush`) per-tick dash movement, early-stop release & entry cooldown parity | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-99A](Task-22-99A.md) |
 | [TASK-22-99C](Task-22-99C.md) | `CRITICAL` | Implement `FollowingSkillID` automatic cast chaining (`KNpc::OnAttack` `0x004a691d`) for animation, `.3e` VFX & missiles | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-99B](Task-22-99B.md) |
+| [TASK-22-100](Task-22-100.md) | `HIGH` | Restore world clicks beside F5 while preserving panel input, dragging, resize, and route reload | `[Complexity: High]` | `[ ]` Planned | — |
