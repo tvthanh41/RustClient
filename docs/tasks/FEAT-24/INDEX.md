@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `6` | In Progress: `0` | Planned: `23`
+- **Aggregate Counts:** Total: `29` | Completed: `7` | In Progress: `0` | Planned: `22`
 
 ## Execution Queue & Task Status
 
@@ -14,7 +14,7 @@
 | [TASK-24-04](Task-24-04.md) | `WS-A` | `P1` | Decompose `host/party.rs` into `host/party/` folder-module and isolate `hud_menu` | `Medium` | `[x]` Completed | [TASK-24-01](Task-24-01.md) |
 | [TASK-24-05](Task-24-05.md) | `WS-A` | `P2` | Sweep `jx2-screens` callers to `host::ui_helpers` and remove duplicate helpers and shims | `Medium` | `[x]` Completed | [TASK-24-02](Task-24-02.md), [TASK-24-03](Task-24-03.md), [TASK-24-04](Task-24-04.md) |
 | [TASK-24-06](Task-24-06.md) | `WS-B` | `P0` | Pivot `host.rs` to `host/mod.rs`, add characterization tests, and extract foundation submodules | `High` | `[x]` Completed | [TASK-24-05](Task-24-05.md) |
-| [TASK-24-07](Task-24-07.md) | `WS-B` | `P0` | Extract `login_flow`, `login_input`, `options_menu`, and `draw` from `host/mod.rs` | `High` | `[ ]` Planned | [TASK-24-06](Task-24-06.md) |
+| [TASK-24-07](Task-24-07.md) | `WS-B` | `P0` | Extract `login_flow`, `login_input`, `options_menu`, and `draw` from `host/mod.rs` | `High` | `[x]` Completed | [TASK-24-06](Task-24-06.md) |
 | [TASK-24-08](Task-24-08.md) | `WS-B` | `P0` | Extract `world_lifecycle` and `world_panel_sync` from `host/mod.rs` | `High` | `[ ]` Planned | [TASK-24-07](Task-24-07.md) |
 | [TASK-24-09](Task-24-09.md) | `WS-B` | `P0` | Extract `script_commands`, `world_panel_openers`, `world_ui_scripts`, and `world_social_scripts` | `High` | `[ ]` Planned | [TASK-24-08](Task-24-08.md) |
 | [TASK-24-10](Task-24-10.md) | `WS-B` | `P0` | Decompose `handle_input_inner` into 6 focused input-phase modules | `High` | `[ ]` Planned | [TASK-24-09](Task-24-09.md) |

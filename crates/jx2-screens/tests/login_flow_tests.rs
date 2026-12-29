@@ -699,7 +699,7 @@ fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end()
         }
     });
 
-    let (sync_end_tx, sync_end_rx) = tokio::sync::oneshot::channel::<()>();
+    let (sync_end_tx, mut sync_end_rx) = tokio::sync::oneshot::channel::<()>();
     let game_peer_handle = rt.spawn(async move {
         let (stream, _) = game_listener.accept().await.expect("accept game client");
         let (read_half, write_half) = stream.into_split();
@@ -732,7 +732,21 @@ fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end()
             .await
             .expect("send S2cSyncWorld");
 
-        let _ = sync_end_rx.await;
+        // Slow PAK loads can outlast the transport's receive idle timeout.
+        loop {
+            tokio::select! {
+                _ = &mut sync_end_rx => break,
+                _ = tokio::time::sleep(Duration::from_secs(3)) => {
+                    let heartbeat = dispatcher
+                        .encode_s2c(&ServerPacket::SyncTime { server_tick: 0, client_tick: 0 })
+                        .expect("encode SyncTime");
+                    peer_writer
+                        .write_packet(BytesMut::from(&heartbeat[..]))
+                        .await
+                        .expect("send SyncTime");
+                }
+            }
+        }
         let sync_end_bytes = dispatcher
             .encode_s2c(&ServerPacket::SyncEnd)
             .expect("encode SyncEnd");
@@ -741,7 +755,10 @@ fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end()
             .await
             .expect("send SyncEnd");
 
-        let _ = tokio::time::timeout(Duration::from_secs(5), peer_reader.read_packet()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), async {
+            while peer_reader.read_packet().await.is_ok() {}
+        })
+        .await;
     });
 
     let source = open_legacy_sprite_source(&data_dir)
@@ -916,6 +933,7 @@ fn legacy_loading_overlay_shows_on_enter_game_loads_tips_and_hides_on_sync_end()
         );
     }
 
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
     click_widget(
         &mut host,
         LEGACY_CHAT_PANEL_HASH,
@@ -1030,7 +1048,10 @@ fn legacy_loading_overlay_closes_on_exit_to_sel_game_before_sync_end() {
             .await
             .expect("send S2cSyncWorld");
 
-        let _ = tokio::time::timeout(Duration::from_secs(5), peer_reader.read_packet()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), async {
+            while peer_reader.read_packet().await.is_ok() {}
+        })
+        .await;
     });
 
     let source = open_legacy_sprite_source(&data_dir)

@@ -192,3 +192,11 @@ The pre-`TASK-24-06` SHA-256 of `crates/jx2-screens/src/host.rs` at `main` (`7fa
 **Alternatives considered:** Halting for manual intervention on the stale pre-WS-A SHA-256 — rejected because the exact 2-line diff from `TASK-24-01`/`TASK-24-05` is verified in git history and contains no unrelated changes.
 
 **Rationale:** The hash mismatch is solely from documented prerequisite task edits; continuing preserves the exact 20,038-line baseline plus the 1 `ui_helpers` declaration and narrowed `trade` visibility.
+
+## Addendum 2026-12-29 — TASK-24-07 login_flow_tests Mock Lifecycle Fix
+
+**Decision.** Allow a test-only exception for `crates/jx2-screens/tests/login_flow_tests.rs`. Both loading mocks drain client packets until shutdown with a 30-second bound. While waiting for the test to release `SyncEnd`, the first mock sends `SyncTime` every three seconds. Assert that the connect-info modal is absent before clicking `BtnRoleInfo` and retain the F3 frame assertion.
+
+**Rationale.** The click also failed on `ab78d516`. The mock returned after reading the client's `SyncEnd`, causing EOF. The intended TASK-15-48-04 disconnect modal then intercepted the click. Slow debug PAK loads can also exceed the 15-second receive idle timeout while the test holds back `SyncEnd`.
+
+**Alternatives.** Increasing the single-read timeout still lets the first packet close the connection. Dismissing the modal or suppressing production disconnect handling would conceal the premature EOF and weaken the test.
