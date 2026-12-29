@@ -151,3 +151,9 @@ Non-critical implementation choices made during `TASK-15-42-02`:
    - *Choice:* `draw_face_selector_overlay` draws each cell's highlight quad + `SpriteKey::new(jx2_vfs::hash_bytes(&face.spr_raw), 0)` when `spr_raw` is non-empty and falls back to `push_text` of `face.text` otherwise. `draw_gesture_popup_overlay` uses a 5-column grid (`86×22` cells) above the toolbar inside `panel_clip`, drawing `hash_bytes(&entry.spr_raw)` (16×16 icon, when non-empty) and always emitting the resolved label (`entry.tip` -> `emotion_action(action_index).desc_name` -> `format!("/emote {}", entry.action_index)`) via `push_text`.
    - *Alternatives considered:* Sprite-only gesture cells without text labels (untestable via `draw_list.texts()` lookup named in Step 4 and invisible when gesture `.spr` entries are missing, as in `Button0`).
    - *Rationale:* Satisfies both sprite-backed rendering and text-label observability, and tolerates empty `EmoteCatalog::emotion_actions` when only `package.ini` PAKs are mounted.
+
+## 2026-12-29 addendum — GM send policy
+
+`KUiPlayerBar::OnSend` in the JX2-VIP-2022 unpacked client checks the GM prefix first (VA `0x00677151..0x006771f6`). GM messages require `?` or `[gm]`, and other channels reject `?gm`. The next block (`0x006771f7..0x00677219`) skips `CheckText` only for GM (`IsThisChannel(ebx, 4)`). Whispers still pass through the filter. This explains why the shipped `@+gm` rule must allow `?gm heal` on GM.
+
+Observed in the clarification disassembly. Reproduce with `objdump -d -Mintel --start-address=0x00677151 --stop-address=0x00677230 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`).

@@ -521,6 +521,50 @@ fn guild_action_validation_builds_verified_c2s_0x48_subs_and_rejects_server_noop
 }
 
 #[test]
+fn gm_prefix_policy_precedes_filtering_and_only_gm_bypasses_the_filter() {
+    let mut store = ChatStore::new();
+    store.set_sent_filter(ChatSentFilter::parse(b"@+gm\r\n"));
+    for (channel_id, name) in [(4, "GM"), (1, "Nearby")] {
+        store.apply_chat_channel(&S2cChatChannel::NotifyChannelId {
+            channel_name: name.to_owned(),
+            channel_id,
+            cost: 1,
+            flag: 0,
+        });
+    }
+    let channel = |channel_id, text: &str| ChatSendRequest::Channel {
+        channel_id,
+        text: text.to_owned(),
+    };
+    assert_eq!(
+        store.prepare_send(&channel(4, "hello gm"), 1000),
+        Err(ChatSendError::GmPrefixRequired)
+    );
+    assert_eq!(
+        store.prepare_send(&channel(1, "?gm test"), 1000),
+        Err(ChatSendError::GmPrefixForbidden)
+    );
+    assert_eq!(
+        store.prepare_send(&channel(1, "hello gm"), 1000),
+        Err(ChatSendError::FilteredText)
+    );
+    assert_eq!(
+        store.prepare_send(
+            &ChatSendRequest::Whisper {
+                target: "Alice".to_owned(),
+                text: "hello gm".to_owned(),
+            },
+            1000,
+        ),
+        Err(ChatSendError::FilteredText)
+    );
+    store.prepare_send(&channel(4, "?gm heal"), 1000).unwrap();
+    store
+        .prepare_send(&channel(4, "[GM] heal"), 16_000)
+        .unwrap();
+}
+
+#[test]
 fn chat_sent_filter_cost_table_and_ban_channel_enforce_send_policies() {
     let mut filter_bytes = Vec::new();
     filter_bytes.extend_from_slice(b"@+jxjlwg\\.com\r\n");
