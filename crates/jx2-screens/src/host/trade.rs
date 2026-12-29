@@ -37,9 +37,10 @@ const LEGACY_TRADE_HIDDEN_YINPIAO: [&str; 6] = [
     "TextSelfHighYinPiao",
 ];
 
-// Temporary compatibility shim; removed in TASK-24-05.
-pub(crate) use super::ui_helpers::{
-    clipped_rect, ensure_button_idle_frame, ensure_text_height, format_copper, legacy_grid_cell_at,
+#[cfg(test)]
+use super::ui_helpers::ensure_text_height;
+use super::ui_helpers::{
+    clipped_rect, ensure_button_idle_frame, format_copper, legacy_grid_cell_at,
     legacy_grid_cell_rect, parse_gold_silver_coin_edits, push_text, resolve_item_icon_sprite,
     set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled, set_widget_visible,
     widget_hit,

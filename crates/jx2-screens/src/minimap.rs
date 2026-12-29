@@ -9,7 +9,7 @@ use jx2_ui::{
 };
 use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome, WorldMpsCoord};
 
-use crate::host::trade::set_widget_visible;
+use crate::host::ui_helpers::set_widget_visible;
 use crate::world_map::{push_traffic_and_hotspots, WorldMapHotspot};
 
 pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;

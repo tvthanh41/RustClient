@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::host::trade::{set_text_prop, set_widget_visible};
+use super::ui_helpers::{find_section_ci, set_text_prop, set_widget_visible};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use jx2_quest::{
     AcceptableQuestView, QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus,
@@ -183,12 +183,6 @@ pub(crate) fn bind_legacy_task_cancel_widgets(
     set_widget_button(screen, "BtnConfirm", Some(SCRIPT_QUEST_CANCEL_CONFIRM));
     set_widget_button(screen, "BtnCancel", Some(SCRIPT_QUEST_CANCEL_DISMISS));
     strip_missing_sprites(screen, sprite_exists);
-}
-
-fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
-    doc.sections
-        .iter()
-        .position(|s| s.name.eq_ignore_ascii_case(name))
 }
 
 /// Composes the legacy F11 quest log frame (`0x30cd8627`) with its embedded page (`0x617a4d01`).
@@ -598,7 +592,7 @@ fn visible_rows<'a>(
         .collect()
 }
 
-fn push_text(
+fn push_multiline_text(
     part: &mut DrawList,
     widget: WidgetId,
     text: Arc<str>,
@@ -668,7 +662,7 @@ pub(crate) fn draw_quest_log_overlay(
             let rect = list_row_rect(list_area, 0);
             let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
             if !scissor.is_empty() {
-                push_text(
+                push_multiline_text(
                     part,
                     screen.root,
                     Arc::from("NO QUESTS"),
@@ -683,7 +677,7 @@ pub(crate) fn draw_quest_log_overlay(
             {
                 match visible.row {
                     QuestRow::Header(title) => {
-                        push_text(
+                        push_multiline_text(
                             part,
                             screen.root,
                             Arc::from(*title),
@@ -709,7 +703,7 @@ pub(crate) fn draw_quest_log_overlay(
                             visible.scissor,
                         );
                         let label = format!("{} - {}", entry.title, status_label(entry.status));
-                        push_text(
+                        push_multiline_text(
                             part,
                             screen.root,
                             Arc::from(label.as_str()),
@@ -733,7 +727,7 @@ pub(crate) fn draw_quest_log_overlay(
         );
         let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
         if !scissor.is_empty() {
-            push_text(
+            push_multiline_text(
                 part,
                 screen.root,
                 Arc::from(
@@ -762,7 +756,7 @@ pub(crate) fn draw_quest_log_overlay(
                 );
                 let scissor = rect.intersect(&clip_bounds);
                 if !scissor.is_empty() {
-                    push_text(
+                    push_multiline_text(
                         part,
                         screen.root,
                         Arc::from("NO ACCEPTABLE QUESTS"),
@@ -785,7 +779,7 @@ pub(crate) fn draw_quest_log_overlay(
                             q.level,
                             if q.can_accept { "ACCEPT" } else { "LOCKED" }
                         );
-                        push_text(
+                        push_multiline_text(
                             part,
                             screen.root,
                             Arc::from(label.as_str()),
@@ -821,7 +815,7 @@ pub(crate) fn draw_quest_log_overlay(
     );
     for line in layout.lines {
         if !line.scissor.is_empty() {
-            push_text(
+            push_multiline_text(
                 part,
                 screen.root,
                 Arc::from(line.text.as_str()),
@@ -842,7 +836,7 @@ pub(crate) fn draw_quest_log_overlay(
                 [110, 210, 255, 255],
                 scissor,
             );
-            push_text(
+            push_multiline_text(
                 part,
                 screen.root,
                 Arc::from(label.as_str()),
@@ -863,7 +857,7 @@ pub(crate) fn draw_quest_log_overlay(
                 [220, 120, 120, 255],
                 scissor,
             );
-            push_text(
+            push_multiline_text(
                 part,
                 screen.root,
                 Arc::from("CANCEL QUEST"),

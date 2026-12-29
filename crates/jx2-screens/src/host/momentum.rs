@@ -1,6 +1,7 @@
 use super::{
-    close_screen_by_hash, enhance::prepare_legacy_parity_doc, open_preferred_world_screen,
-    sprite_exists_in_pak, trade::set_text_prop, ParityModuleCtx, ParityScreenModule,
+    close_screen_by_hash, open_preferred_world_screen, sprite_exists_in_pak,
+    ui_helpers::prepare_legacy_parity_doc, ui_helpers::set_text_prop, ParityModuleCtx,
+    ParityScreenModule,
 };
 use crate::{minimap::strip_missing_sprites, script_bridge::OpenTarget};
 use jx2_app::ParityS2cEvent;

@@ -1,3 +1,4 @@
+use super::ui_helpers::{find_section_ci, push_text};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -125,12 +126,6 @@ $Text=\n";
 /// Builds the layout document for the persistent world chat panel.
 pub(crate) fn chat_panel_layout() -> LayoutDoc {
     parse_layout(CHAT_PANEL_INI, CHAT_PANEL_HASH)
-}
-
-fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
-    doc.sections
-        .iter()
-        .position(|s| s.name.eq_ignore_ascii_case(name))
 }
 
 /// Composes `0x181bce67` (`KUiMsgCentrePad`) and `0x0c294e41` (`KUiPlayerBar`) into one HUD root.
@@ -671,30 +666,6 @@ fn channel_tab_rects<'a>(
         x += width + TAB_GAP;
     }
     tabs
-}
-
-fn push_text(
-    part: &mut DrawList,
-    widget: WidgetId,
-    text: Arc<str>,
-    color: [u8; 3],
-    rect: RectI,
-    scissor: RectI,
-) {
-    part.items.push(DrawItem::Text(UiTextCmd {
-        widget,
-        text,
-        font: 12,
-        color,
-        border: None,
-        rect,
-        h_align: 0,
-        v_align: 1,
-        multiline: false,
-        row_space: 0,
-        scissor,
-    }));
-    part.stats.texts += 1;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

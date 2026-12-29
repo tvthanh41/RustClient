@@ -13,8 +13,8 @@ use jx2_ui::{
 };
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{open_preferred_world_screen, ParityModuleCtx, ParityScreenModule};
 use crate::minimap::set_widget_button;
 use crate::npc_dialog_panel;

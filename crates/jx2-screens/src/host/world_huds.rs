@@ -1,3 +1,4 @@
+use super::ui_helpers::find_section_ci;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -318,12 +319,6 @@ const INTERACTIVE_BAR_BOUND_BUTTONS: [(&str, &str); 10] = [
     ("BtnJXDailyGuide", SCRIPT_INTERACTIVE_DAILY_GUIDE),
     ("BntStateChess", SCRIPT_INTERACTIVE_STATE_CHESS),
 ];
-
-fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
-    doc.sections
-        .iter()
-        .position(|sec| sec.name.eq_ignore_ascii_case(name))
-}
 
 fn reparent_known_children(doc: &mut LayoutDoc, root_name: &str, child_names: &[&str]) {
     let Some(root_idx) = find_section_ci(doc, root_name).or(doc.root) else {

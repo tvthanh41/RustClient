@@ -12,8 +12,8 @@ use jx2_ui::{parse_layout, LayoutDoc, OpenScreen, RawValue, UiAction, WidgetFlag
 use jx2_vfs::PakArchive;
 use jx2_world::NpcKind;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;

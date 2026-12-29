@@ -7,7 +7,9 @@ use jx2_ui::{
     UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
-use crate::host::trade::{ensure_button_idle_frame, set_text_prop, set_widget_visible, widget_hit};
+use crate::host::ui_helpers::{
+    ensure_button_idle_frame, set_text_prop, set_widget_visible, widget_hit,
+};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use crate::role_select::{panel_clip_rect, prepend_panel_background};
 

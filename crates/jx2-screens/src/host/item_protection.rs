@@ -8,6 +8,7 @@ use jx2_ui::{
     WidgetFlags, WidgetId,
 };
 
+use super::ui_helpers::clipped_rect;
 use crate::role_select::{panel_clip_rect, prepend_panel_and_edit_backgrounds};
 
 pub(crate) const F4_PROTECTION_MODAL_HASH: u32 = 0x4A58_3526;
@@ -327,11 +328,25 @@ pub(crate) fn handle_f4_protection_modal_click(
     if !panel_clip.contains(cursor) {
         return None;
     }
-    let (_, confirm_clip) = clipped_rect(root, panel_clip, F4_PROTECT_CONFIRM_BTN_GEOM);
+    let (_, confirm_clip) = clipped_rect(
+        root,
+        panel_clip,
+        F4_PROTECT_CONFIRM_BTN_GEOM.0,
+        F4_PROTECT_CONFIRM_BTN_GEOM.1,
+        F4_PROTECT_CONFIRM_BTN_GEOM.2,
+        F4_PROTECT_CONFIRM_BTN_GEOM.3,
+    );
     if !confirm_clip.is_empty() && confirm_clip.contains(cursor) {
         return Some(F4ProtectionModalOutcome::Confirm);
     }
-    let (_, cancel_clip) = clipped_rect(root, panel_clip, F4_PROTECT_CANCEL_BTN_GEOM);
+    let (_, cancel_clip) = clipped_rect(
+        root,
+        panel_clip,
+        F4_PROTECT_CANCEL_BTN_GEOM.0,
+        F4_PROTECT_CANCEL_BTN_GEOM.1,
+        F4_PROTECT_CANCEL_BTN_GEOM.2,
+        F4_PROTECT_CANCEL_BTN_GEOM.3,
+    );
     if !cancel_clip.is_empty() && cancel_clip.contains(cursor) {
         return Some(F4ProtectionModalOutcome::Cancel);
     }
@@ -361,9 +376,9 @@ pub(crate) fn draw_f4_protection_modal(
         F4ProtectionMode::Lock => "Set protection password (3-8 chars)",
         F4ProtectionMode::Unlock => "Verify protection password to unlock",
     };
-    let (sub_rect, sub_clip) = clipped_rect(root, panel_clip, (14, 30, 332, 18));
+    let (sub_rect, sub_clip) = clipped_rect(root, panel_clip, 14, 30, 332, 18);
     if !sub_clip.is_empty() {
-        push_text(
+        push_aligned_text(
             part,
             screen.root,
             subtitle,
@@ -374,9 +389,9 @@ pub(crate) fn draw_f4_protection_modal(
         );
     }
 
-    let (pw_rect, pw_clip) = clipped_rect(root, panel_clip, (14, 54, 92, 20));
+    let (pw_rect, pw_clip) = clipped_rect(root, panel_clip, 14, 54, 92, 20);
     if !pw_clip.is_empty() {
-        push_text(
+        push_aligned_text(
             part,
             screen.root,
             "Password:",
@@ -387,9 +402,9 @@ pub(crate) fn draw_f4_protection_modal(
         );
     }
     if mode == F4ProtectionMode::Lock {
-        let (cfg_rect, cfg_clip) = clipped_rect(root, panel_clip, (14, 82, 92, 20));
+        let (cfg_rect, cfg_clip) = clipped_rect(root, panel_clip, 14, 82, 92, 20);
         if !cfg_clip.is_empty() {
-            push_text(
+            push_aligned_text(
                 part,
                 screen.root,
                 "Confirm:",
@@ -414,9 +429,9 @@ pub(crate) fn draw_f4_protection_modal(
             None
         };
         if let Some((text, color)) = status {
-            let (rect, clip) = clipped_rect(root, panel_clip, (14, 114, 332, 22));
+            let (rect, clip) = clipped_rect(root, panel_clip, 14, 114, 332, 22);
             if !clip.is_empty() {
-                push_text(part, screen.root, &text, color, rect, clip, 0);
+                push_aligned_text(part, screen.root, &text, color, rect, clip, 0);
             }
         }
     }
@@ -425,7 +440,7 @@ pub(crate) fn draw_f4_protection_modal(
         ("Confirm", F4_PROTECT_CONFIRM_BTN_GEOM),
         ("Cancel", F4_PROTECT_CANCEL_BTN_GEOM),
     ] {
-        let (rect, scissor) = clipped_rect(root, panel_clip, geom);
+        let (rect, scissor) = clipped_rect(root, panel_clip, geom.0, geom.1, geom.2, geom.3);
         if scissor.is_empty() {
             continue;
         }
@@ -437,17 +452,11 @@ pub(crate) fn draw_f4_protection_modal(
             [160, 174, 198, 255],
             scissor,
         );
-        push_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
+        push_aligned_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
     }
 }
 
-fn clipped_rect(root: RectI, panel_clip: RectI, geom: (i32, i32, i32, i32)) -> (RectI, RectI) {
-    let rect = RectI::new(root.x + geom.0, root.y + geom.1, geom.2, geom.3);
-    let scissor = rect.intersect(&panel_clip);
-    (rect, scissor)
-}
-
-fn push_text(
+fn push_aligned_text(
     part: &mut DrawList,
     widget: WidgetId,
     label: &str,
@@ -660,11 +669,25 @@ pub(crate) fn handle_item_lock_op_modal_click(
     if !clip.contains(cursor) {
         return None;
     }
-    let (_, ok) = clipped_rect(root, clip, F4_LOCK_OP_OK_BTN_GEOM);
+    let (_, ok) = clipped_rect(
+        root,
+        clip,
+        F4_LOCK_OP_OK_BTN_GEOM.0,
+        F4_LOCK_OP_OK_BTN_GEOM.1,
+        F4_LOCK_OP_OK_BTN_GEOM.2,
+        F4_LOCK_OP_OK_BTN_GEOM.3,
+    );
     if !ok.is_empty() && ok.contains(cursor) {
         return Some(F4ProtectionModalOutcome::Confirm);
     }
-    let (_, cancel) = clipped_rect(root, clip, F4_LOCK_OP_CANCEL_BTN_GEOM);
+    let (_, cancel) = clipped_rect(
+        root,
+        clip,
+        F4_LOCK_OP_CANCEL_BTN_GEOM.0,
+        F4_LOCK_OP_CANCEL_BTN_GEOM.1,
+        F4_LOCK_OP_CANCEL_BTN_GEOM.2,
+        F4_LOCK_OP_CANCEL_BTN_GEOM.3,
+    );
     if !cancel.is_empty() && cancel.contains(cursor) {
         return Some(F4ProtectionModalOutcome::Cancel);
     }
@@ -700,10 +723,10 @@ pub(crate) fn draw_item_lock_op_modal(
         ItemLockOpAction::CancelForceUnlock => "Cancel force unlock?",
         ItemLockOpAction::ConfirmPerItemUnlock => "Confirm item unlock",
     };
-    let mut label = |text: &str, geom, color| {
-        let (rect, clip) = clipped_rect(root, panel_clip, geom);
+    let mut label = |text: &str, geom: (i32, i32, i32, i32), color| {
+        let (rect, clip) = clipped_rect(root, panel_clip, geom.0, geom.1, geom.2, geom.3);
         if !clip.is_empty() {
-            push_text(part, screen.root, text, color, rect, clip, 0);
+            push_aligned_text(part, screen.root, text, color, rect, clip, 0);
         }
     };
     label(subtitle, (14, 26, 332, 16), [212, 224, 242]);
@@ -722,7 +745,7 @@ pub(crate) fn draw_item_lock_op_modal(
         ("OK", F4_LOCK_OP_OK_BTN_GEOM),
         ("Cancel", F4_LOCK_OP_CANCEL_BTN_GEOM),
     ] {
-        let (rect, scissor) = clipped_rect(root, panel_clip, geom);
+        let (rect, scissor) = clipped_rect(root, panel_clip, geom.0, geom.1, geom.2, geom.3);
         if scissor.is_empty() {
             continue;
         }
@@ -734,7 +757,7 @@ pub(crate) fn draw_item_lock_op_modal(
             [160, 174, 198, 255],
             scissor,
         );
-        push_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
+        push_aligned_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
     }
 }
 

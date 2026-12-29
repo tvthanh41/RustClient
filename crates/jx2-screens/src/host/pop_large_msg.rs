@@ -9,8 +9,8 @@ use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiAction};
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::push_overlay_text;
-use crate::host::trade::{set_text_prop, set_widget_enabled};
+use super::ui_helpers::push_overlay_text;
+use super::ui_helpers::{set_section_class, set_text_prop, set_widget_enabled};
 use crate::host::{
     close_screen_by_hash, open_preferred_world_screen, sprite_exists_in_pak, ParityModuleCtx,
     ParityScreenModule,
@@ -49,16 +49,6 @@ const LARGE_MSG_FALLBACK_INI: &[u8] = b"\
 [m_btnNextMsg]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=188\nTop=410\nWidth=67\nHeight=21\n$Label=Sau\n\
 [m_btnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=294\nTop=5\nWidth=17\nHeight=17\n\
 [m_btnClose]\n._WndType=WndButton\n._Parent=Main\nLeft=313\nTop=5\nWidth=23\nHeight=19\n";
-
-fn set_section_class(doc: &mut LayoutDoc, name: &str, class: WndClass) {
-    if let Some(sec) = doc
-        .sections
-        .iter_mut()
-        .find(|s| s.name.eq_ignore_ascii_case(name))
-    {
-        sec.class = class;
-    }
-}
 
 fn set_section_prop(doc: &mut LayoutDoc, name: &str, key: &str, value: &str) {
     if let Some(sec) = doc

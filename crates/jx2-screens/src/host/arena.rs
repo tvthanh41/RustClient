@@ -18,8 +18,8 @@ use jx2_ui::{
 };
 use jx2_vfs::PakArchive;
 
-use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::trade::set_text_prop;
+use super::ui_helpers::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::strip_missing_sprites;
 use crate::script_bridge::OpenTarget;

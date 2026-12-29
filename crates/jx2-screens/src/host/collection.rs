@@ -18,9 +18,9 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
-use crate::host::enhance::prepare_legacy_parity_doc;
+use super::ui_helpers::set_text_prop;
 use crate::host::meridian::load_tab_rows;
-use crate::host::trade::set_text_prop;
+use crate::host::ui_helpers::prepare_legacy_parity_doc;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::role_select::panel_clip_rect;
