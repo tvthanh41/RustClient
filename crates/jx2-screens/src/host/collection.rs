@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_app::{GameSession, GameSessionParityExt};
 use jx2_protocol::C2sCollectionOper;
 use jx2_ui::item_screen::SCRIPT_F3_PET_ACTION_PREFIX;
 use jx2_ui::layout::RawValue;
@@ -47,6 +47,7 @@ const SCRIPT_COLLECT_PAGE_PREFIX: &str = "__jx2_collect_page:";
 const SCRIPT_COLLECT_ENTRY_PREV: &str = "__jx2_collect_entry_prev()";
 const SCRIPT_COLLECT_ENTRY_NEXT: &str = "__jx2_collect_entry_next()";
 const SCRIPT_COLLECT_CONFIRM: &str = "__jx2_collect_confirm()";
+const SCRIPT_COLLECT_OPEN_CHARM: &str = "do Open([[charm]]) end";
 
 const COLLECTION_PANEL_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=140\nTop=55\nWidth=513\nHeight=450\n\
@@ -251,8 +252,7 @@ pub(crate) struct CollectionUiState {
     active_page_idx: u8,
     selected_entry_idx: usize,
     owned_ids: BTreeSet<u32>,
-    save_blob_len: usize,
-    subsystem_entries: usize,
+    synced_slot_bytes: usize,
     status_banner: Option<String>,
 }
 
@@ -439,6 +439,23 @@ impl CollectionUiState {
         }
     }
 
+    fn sync_owned_from_session(&mut self, session: &GameSession) {
+        self.owned_ids.clear();
+        self.synced_slot_bytes = 0;
+        for slot in 0..=5u8 {
+            if let Some(bytes) = session.collection_slot(slot) {
+                self.synced_slot_bytes += bytes.len();
+                for (byte_idx, &byte) in bytes.iter().enumerate() {
+                    for bit in 0..8usize {
+                        if (byte & (1 << bit)) != 0 {
+                            self.owned_ids.insert((byte_idx * 8 + bit + 1) as u32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn close_screens(&self, shell: &mut jx2_ui::DawnUiShell) {
         let ids: Vec<_> = shell
             .screens()
@@ -514,6 +531,14 @@ impl CollectionUiState {
                 set_widget_button(screen, name, Some(SCRIPT_COLLECT_ENTRY_NEXT));
             }
         }
+        if screen.tree.find("btnCharm").is_some() {
+            set_widget_button(screen, "btnCharm", Some(SCRIPT_COLLECT_OPEN_CHARM));
+            if let Some(id) = screen.tree.find("btnCharm") {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.remove(WidgetFlags::HIDDEN);
+                }
+            }
+        }
         for name in ["btnConfirm", "Exhibit_btnConfirm", "Collect_btnConfirm"] {
             if screen.tree.find(name).is_some() {
                 set_widget_button(screen, name, Some(SCRIPT_COLLECT_CONFIRM));
@@ -581,13 +606,12 @@ impl CollectionUiState {
 
         let cat = self.catalog.as_ref();
         let tables_line = format!(
-            "Tables: total={} enchants={} converts={} owned={} blob={}B sub={}",
+            "Tables: total={} enchants={} converts={} owned={} slots={}B",
             cat.map_or(0, |c| c.entries.len()),
             cat.map_or(0, |c| c.coat_enchants_count),
             cat.map_or(0, |c| c.enchant_converts_count),
             self.owned_ids.len(),
-            self.save_blob_len,
-            self.subsystem_entries
+            self.synced_slot_bytes
         );
         let tips = match self.status_banner.as_deref().filter(|s| !s.is_empty()) {
             Some(banner) => format!("{tables_line} | {banner}"),
@@ -649,20 +673,26 @@ impl CollectionUiState {
     }
 
     fn submit_confirm(&mut self, session: &mut GameSession) {
-        let target_id = self
+        let entry = self
             .entries_for_active_type()
             .get(self.selected_entry_idx)
-            .map_or(1, |e| e.id);
-        session.send_collection_oper(C2sCollectionOper {
-            sub_cmd: 0,
-            mode: self.active_type_idx as u8,
-            target_id,
-            extra_flag: self.active_page_idx,
-            tail_32: [0; 32],
-        });
+            .copied();
+        let target_id = entry.map_or(1, |e| e.id);
+        let mode = self.active_type_idx as u8;
+        let pkt = match self.active_page_idx {
+            0 => C2sCollectionOper::exhibit(mode, target_id),
+            1 => C2sCollectionOper::withdraw(mode, target_id, None),
+            2 => {
+                let label =
+                    entry.map_or_else(|| format!("Collection #{target_id}"), |e| e.name.clone());
+                C2sCollectionOper::rename(mode, target_id, &label)
+            }
+            _ => C2sCollectionOper::collect(mode, target_id, 0, None),
+        };
+        let sub = pkt.sub_cmd;
+        session.send_collection_oper(pkt);
         self.status_banner = Some(format!(
-            "Sent CollectionOper target=#{target_id} mode={} (C2S 0x64)",
-            self.active_type_idx
+            "Sent CollectionOper sub={sub:#04x} target=#{target_id} mode={mode} (C2S 0x64)"
         ));
     }
 }
@@ -733,6 +763,7 @@ impl ParityScreenModule for CollectionUiState {
         } else if lower == "seriesplate" {
             self.active_type_idx = CollectionType::Ornament as usize;
         }
+        self.sync_owned_from_session(ctx.session);
         if ctx
             .shell
             .screens()
@@ -896,50 +927,8 @@ impl ParityScreenModule for CollectionUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        match event {
-            ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 4 || pkt.category == 5 => {
-                let slice = pkt.active_slice();
-                self.save_blob_len = slice.len();
-                for (byte_idx, &byte) in slice.iter().enumerate() {
-                    for bit in 0..8usize {
-                        if (byte & (1 << bit)) != 0 {
-                            self.owned_ids.insert((byte_idx * 8 + bit + 1) as u32);
-                        }
-                    }
-                }
-                self.sync_open_screens(ctx.shell);
-                true
-            }
-            ParityS2cEvent::SubsystemDataSync(pkt) if pkt.subsystem_id == 1 => {
-                self.subsystem_entries = pkt.entries.len();
-                for entry in &pkt.entries {
-                    let id = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
-                    if id > 0 {
-                        self.owned_ids.insert(id);
-                    }
-                }
-                self.sync_open_screens(ctx.shell);
-                true
-            }
-            _ => false,
-        }
-    }
-
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
-        if let Some(blob) = ctx
-            .session
-            .sim
-            .world
-            .local_save_blob(4)
-            .or_else(|| ctx.session.sim.world.local_save_blob(5))
-        {
-            self.save_blob_len = blob.len();
-        }
-        let quest_mask = ctx.session.quest_store().task_value(2960);
-        if quest_mask > 0 {
-            self.owned_ids.insert(quest_mask as u32);
-        }
+        self.sync_owned_from_session(ctx.session);
         self.sync_open_screens(ctx.shell);
     }
 
@@ -948,8 +937,7 @@ impl ParityScreenModule for CollectionUiState {
         self.active_page_idx = 0;
         self.selected_entry_idx = 0;
         self.owned_ids.clear();
-        self.save_blob_len = 0;
-        self.subsystem_entries = 0;
+        self.synced_slot_bytes = 0;
         self.status_banner = None;
     }
 }
@@ -1030,7 +1018,10 @@ mod tests {
         let pkts = ctx.session.drain_outbound_packets();
         assert!(pkts.iter().any(|p| matches!(
             p,
-            ClientPacket::CollectionOper(op) if op.mode == 0 && op.target_id == 2 && op.extra_flag == 0
+            ClientPacket::CollectionOper(op)
+                if op.mode == 0
+                    && op.target_id == 2
+                    && op.sub_cmd == C2sCollectionOper::SUB_EXHIBIT
         )));
 
         assert!(state.handle_ui_action(

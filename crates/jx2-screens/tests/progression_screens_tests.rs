@@ -6,8 +6,8 @@ use economy_legacy_common::{
 };
 use jx2_app::keycodes::KeyCode;
 use jx2_protocol::{
-    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, S2cPlayerAttrSync,
-    S2cPlayerCharmSync, S2cSyncTaskValue, ServerPacket,
+    C2sCollectionOper, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, S2cPlayerAttrSync,
+    S2cPlayerCharmSync, S2cPlayerSaveBlobSync, S2cSyncTaskValue, ServerPacket,
 };
 use jx2_screens::host::{
     ScreenHost, LEGACY_CHARM_FRAME_HASH, LEGACY_CHARM_MAIN_HASH, LEGACY_CHARM_RANK_HASH,
@@ -15,6 +15,12 @@ use jx2_screens::host::{
     LEGACY_PET_BOOK_HASH, LEGACY_PET_COMPOSE_HASH,
 };
 use jx2_ui::{render::FontMetrics, Widget, WidgetFlags, WndClass, LEGACY_F3_FRAME_HASH};
+
+const LEGACY_MERIDIAN_HASH: u32 = 0xe044_acb4;
+const LEGACY_LEFT_PEARL_MAIN_HASH: u32 = 0xe1bf_0ad9;
+const LEGACY_LEFT_PEARL_BAG_HASH: u32 = 0x2b54_2c79;
+const LEGACY_LEFT_PEARL_FILTER_HASH: u32 = 0x17b7_46ac;
+const LEGACY_COLLECTION_FRAME_HASH: u32 = 0xb223_21f7;
 
 fn harness() -> LegacyEconomyHarness {
     enter_legacy_economy_world(
@@ -435,4 +441,172 @@ fn pet_compose_loads_real_pak_binds_rates_and_pet_list() {
         &metrics,
     );
     assert!(!is_open(&h.host, LEGACY_PET_COMPOSE_HASH));
+}
+
+#[test]
+fn meridian_reads_meridian_view_and_emits_c2s_0x26_0x65() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    for (task_id, value) in [(2933u32, 4i32), (2934, 180), (2947, 2)] {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+
+    press_key(&mut h.host, KeyCode::KeyJ, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_MERIDIAN_HASH));
+    let title = widget(&h.host, LEGACY_MERIDIAN_HASH, "WndTitle")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(title.contains("Meridian Lv.4"), "{title}");
+    let zhen_qi = widget(&h.host, LEGACY_MERIDIAN_HASH, "m_txtZhenQi")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(zhen_qi.contains("180/"), "{zhen_qi}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_MERIDIAN_HASH,
+        "m_btnNodes",
+        &mut h.now_ms,
+        &metrics,
+    );
+    wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |packet| {
+        matches!(
+            packet,
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(n))
+                if n.sub_opcode == C2sNotify::SUB_MERIDIAN_NODE_ACTION
+                    && (n.param >> 16) > 0
+                    && (n.param & 0xffff) > 0
+        )
+    })
+    .expect("Expected C2S 0x26/0x65 meridian node action");
+}
+
+#[test]
+fn left_pearl_main_exposes_bag_and_filter_with_progression_catalog_rules() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    h.host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F9\", \"\", \"Open([[leftpearl]])\")\n",
+        )
+        .expect("shortcut ini");
+
+    press_key(&mut h.host, KeyCode::F9, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_LEFT_PEARL_MAIN_HASH));
+    assert!(is_open(&h.host, LEGACY_LEFT_PEARL_BAG_HASH));
+
+    let describe = widget(&h.host, LEGACY_LEFT_PEARL_MAIN_HASH, "peral_describe")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(describe.contains("Tables: pearls="), "{describe}");
+    assert!(!describe.contains("cap 0"), "{describe}");
+    assert!(!describe.contains("suit=none"), "{describe}");
+    assert!(!describe.contains("attr=none"), "{describe}");
+    assert!(!describe.contains("blob="), "{describe}");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_LEFT_PEARL_BAG_HASH,
+        "btnFilterWnd",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(is_open(&h.host, LEGACY_LEFT_PEARL_FILTER_HASH));
+}
+
+#[test]
+fn collection_binds_slots_emits_all_four_c2s_0x64_subs_and_opens_charm() {
+    let mut h = harness();
+    let metrics = FontMetrics::new(&h.fonts);
+    h.host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"Open([[collection]])\")\n",
+        )
+        .expect("shortcut ini");
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(4, 2, [0x03; 1024]))),
+    );
+
+    press_key(&mut h.host, KeyCode::F12, &mut h.now_ms, &metrics);
+    assert!(is_open(&h.host, LEGACY_COLLECTION_FRAME_HASH));
+    let tips = widget(&h.host, LEGACY_COLLECTION_FRAME_HASH, "Exhibit_txtTips")
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned();
+    assert!(
+        tips.contains("slots=2B") && tips.contains("owned=4"),
+        "{tips}"
+    );
+
+    for page in 0..4usize {
+        let name = format!("btnPage_{page}");
+        if page == 1 {
+            let rect = widget(&h.host, LEGACY_COLLECTION_FRAME_HASH, "btnPage_1").absolute;
+            let logical = ((rect.x + 8) as f32, rect.center().y as f32);
+            h.now_ms += 16;
+            let _ = h.host.handle_input(
+                &jx2_app::input::InputEvent::MouseDown {
+                    button: jx2_app::input::MouseButton::Left,
+                    logical,
+                },
+                h.now_ms,
+                &metrics,
+            );
+            h.now_ms += 16;
+            let _ = h.host.handle_input(
+                &jx2_app::input::InputEvent::MouseUp {
+                    button: jx2_app::input::MouseButton::Left,
+                    logical,
+                },
+                h.now_ms,
+                &metrics,
+            );
+            h.host.tick(h.now_ms);
+        } else {
+            click_widget(
+                &mut h.host,
+                LEGACY_COLLECTION_FRAME_HASH,
+                &name,
+                &mut h.now_ms,
+                &metrics,
+            );
+        }
+
+        press_key(&mut h.host, KeyCode::Enter, &mut h.now_ms, &metrics);
+        let expected_sub = match page {
+            0 => C2sCollectionOper::SUB_EXHIBIT,
+            1 => C2sCollectionOper::SUB_WITHDRAW,
+            2 => C2sCollectionOper::SUB_RENAME,
+            _ => C2sCollectionOper::SUB_COLLECT,
+        };
+        let pkt = wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |packet| {
+            matches!(packet, ClientPacket::CollectionOper(op) if op.sub_cmd == expected_sub)
+        })
+        .unwrap_or_else(|| panic!("Missing CollectionOper sub={expected_sub:#04x} on page {page}"));
+        if let ClientPacket::CollectionOper(op) = pkt {
+            if expected_sub == C2sCollectionOper::SUB_RENAME {
+                assert!(op.tail_32.iter().any(|&b| b != 0), "rename tail_32 empty");
+            }
+        }
+    }
+
+    click_widget(
+        &mut h.host,
+        LEGACY_COLLECTION_FRAME_HASH,
+        "btnCharm",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(is_open(&h.host, LEGACY_CHARM_FRAME_HASH));
 }
