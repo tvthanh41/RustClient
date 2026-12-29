@@ -491,3 +491,99 @@ fn chat_sent_filter_cost_and_ban_gate_request_chat_send() {
         Ok(())
     );
 }
+
+#[test]
+fn session_emote_catalog_exposes_loaded_tables() {
+    use jx2_social::{
+        EmoteCatalog, CHAT_ACTION_INI_HASH, EMOTION_ACTION_TABLE_HASH, FACE_CATALOG_INI_HASH,
+        GESTURE_CATALOG_INI_HASH,
+    };
+    use jx2_vfs::{FLAG_TYPE_NONE, MAGIC_PACK, PAK_HEADER_SIZE};
+
+    let emotion_bytes = b"ID\tDescName\tAniName\tFrameMan1\tFrameMan2\tFrameWoman1\tFrameWoman2\tDistance\tLevelLimit\r\n2\t\xb0\xdd\t\xb0\xdd\t115\t91\t101\t115\t300\t10\r\n".to_vec();
+    let mut faces_bytes = b"[List]\r\nCount=1\r\n[Face1]\r\nTip=".to_vec();
+    faces_bytes.extend(jx2_data::utf8_to_tcvn3("Cười khỉ"));
+    faces_bytes.extend_from_slice(
+        b"\r\nText=:)\r\nSpr=\\UImage\\\xb1\xed\xc7\xe9\xb7\xfb\xb5\xc8\\01.spr\r\n",
+    );
+
+    let mut gestures_bytes = b"[Button0]\r\n$Tip=".to_vec();
+    gestures_bytes.extend(jx2_data::utf8_to_tcvn3("Nắm tay nhau"));
+    gestures_bytes.extend_from_slice(b"\r\nIndex=0\r\nNeedOther=1\r\n");
+
+    let chat_bytes = jx2_data::utf8_to_tcvn3(
+        "[Main]\r\nMyNameColor=255,255,255\r\nTargetColor=0,255,255\r\n[Phrase]\r\nCount=1\r\n0_Name=Ha Ha\r\n0_String=$N nhìn $n cười ha ha\r\n0_StringOnlyMe=$N cười hi hi\r\n0_Command=haha\r\n",
+    );
+    let mut entries: Vec<(u32, &[u8])> = vec![
+        (FACE_CATALOG_INI_HASH, &faces_bytes),
+        (GESTURE_CATALOG_INI_HASH, &gestures_bytes),
+        (EMOTION_ACTION_TABLE_HASH, &emotion_bytes),
+        (CHAT_ACTION_INI_HASH, &chat_bytes),
+    ];
+    entries.sort_by_key(|(hash, _)| *hash);
+
+    let data_offset = PAK_HEADER_SIZE as u32;
+    let total_data_len: usize = entries.iter().map(|(_, data)| data.len()).sum();
+    let index_offset = data_offset + total_data_len as u32;
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    buf.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&index_offset.to_le_bytes());
+    buf.extend_from_slice(&data_offset.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 12]);
+
+    let mut offsets = Vec::new();
+    let mut cursor = data_offset;
+    for (_, data) in &entries {
+        offsets.push(cursor);
+        buf.extend_from_slice(data);
+        cursor += data.len() as u32;
+    }
+    for ((hash, data), offset) in entries.iter().zip(offsets.iter()) {
+        buf.extend_from_slice(&hash.to_le_bytes());
+        buf.extend_from_slice(&offset.to_le_bytes());
+        buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(data.len() as u32 | FLAG_TYPE_NONE).to_le_bytes());
+    }
+
+    let archive = PakArchive::from_bytes(buf).expect("parse synthetic emote PAK");
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(archive);
+
+    let mut session = session();
+    assert!(session.emote_catalog().faces.is_empty());
+    session.configure_social_tables_from_vfs(&vfs);
+
+    let loaded = session.emote_catalog();
+    let e2 = loaded.emotion_action(2).expect("emotion 2 loaded from PAK");
+    assert_eq!(e2.desc_name, "拜");
+    assert_eq!(e2.distance, 300);
+    assert_eq!(loaded.faces.len(), 1);
+    assert_eq!(loaded.faces[0].tip, "Cười khỉ");
+    assert_eq!(loaded.faces[0].text, ":)");
+    assert_eq!(loaded.faces[0].spr, "\\UImage\\表情符等\\01.spr");
+    assert_eq!(
+        loaded.faces[0].spr_raw,
+        b"\\UImage\\\xb1\xed\xc7\xe9\xb7\xfb\xb5\xc8\\01.spr"
+    );
+    assert_eq!(loaded.gestures.len(), 1);
+    assert_eq!(loaded.gestures[0].button_index, 0);
+    assert_eq!(loaded.gestures[0].tip, "Nắm tay nhau");
+    assert!(loaded.gestures[0].need_other);
+    assert_eq!(loaded.phrase_actions.len(), 1);
+    assert_eq!(loaded.phrase_actions[0].command, "haha");
+    assert_eq!(
+        loaded.phrase_actions[0].text_with_target,
+        "$N nhìn $n cười ha ha"
+    );
+    assert_eq!(loaded.phrase_actions[0].text_only_me, "$N cười hi hi");
+
+    let custom = EmoteCatalog {
+        my_name_color: "1,2,3".to_owned(),
+        ..EmoteCatalog::default()
+    };
+    session.set_emote_catalog(custom);
+    assert_eq!(session.emote_catalog().my_name_color, "1,2,3");
+    assert!(session.emote_catalog().emotion_action(2).is_none());
+}

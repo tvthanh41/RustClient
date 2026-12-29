@@ -747,3 +747,161 @@ fn chat_panel_ini_overrides_send_intervals_and_readonly_threshold() {
         Err(ChatSendError::ChannelReadOnly)
     );
 }
+
+#[test]
+fn emote_catalog_parses_all_four_shipped_table_schemas() {
+    use jx2_social::EmoteCatalog;
+
+    let emotion_tsv = b"ID\tDescName\tAniName\tFrameMan1\tFrameMan2\tFrameWoman1\tFrameWoman2\tDistance\tLevelLimit\r\n0\t\xc7\xd7\xce\xc7\t\xb0\xb2\xce\xbf\t33\t0\t0\t0\t0\t0\r\n2\t\xb0\xdd\t\xb0\xdd\t115\t91\t101\t115\t300\t10\r\n";
+
+    let mut faces_ini =
+        b"[List]\r\nCount=2\r\n; comment line\r\n// another comment\r\n[Face2]\r\nTip=".to_vec();
+    faces_ini.extend(jx2_data::utf8_to_tcvn3("Cười lớn"));
+    faces_ini.extend_from_slice(
+        b"\r\nText=:D\r\nSpr=\\UImage\\\xca\xfd\xd7\xd6\\red\\0.spr\r\n\r\n[Face1]\r\nTip=",
+    );
+    faces_ini.extend(jx2_data::utf8_to_tcvn3("Cười khỉ"));
+    faces_ini.extend_from_slice(
+        b"\r\nText=:)\r\nSpr=\\UImage\\\xb1\xed\xc7\xe9\xb7\xfb\xb5\xc8\\01.spr\r\n",
+    );
+
+    let mut gestures_ini = b"[List]\r\nCount=2\r\n; gesture comment\r\n[Button1]\r\n$Tip=".to_vec();
+    gestures_ini.extend(jx2_data::utf8_to_tcvn3("Nắm tay nhau"));
+    gestures_ini.extend_from_slice(b"\r\nIndex=1\r\nSpr=\\UImage\\\xca\xfd\xd7\xd6\\red\\0.spr\r\nNeedOther=0\r\n[Button0]\r\nIndex=5\r\nNeedOther=1\r\n");
+    // [Button2] omits required Index and must be skipped.
+    gestures_ini.extend_from_slice(b"[Button2]\r\n$Tip=MissingIndex\r\nNeedOther=1\r\n");
+
+    let chat_ini = jx2_data::utf8_to_tcvn3(
+        "[Main]\r\nMyNameColor=255,255,255\r\nTargetColor=0,255,255\r\n; comment in chat actions\r\n[Menu]\r\nCount=1\r\n0_Name=Cười khỉ\r\n0_String=$N nhìn $n cười sảng khoái\r\n0_StringOnlyMe=$N cười như một người điên\r\n0_Command=smile\r\n[Phrase]\r\nCount=2\r\n// comment\r\n1_Name=Tạm biệt!\r\n1_String=$N vẫy tay\r\n1_Command=bye\r\n0_Name=Ha Ha\r\n0_String=$N nhìn $n cười ha ha\r\n0_StringOnlyMe=$N cười hi hi\r\n0_Command=haha\r\n",
+    );
+    let catalog = EmoteCatalog::from_table_bytes(
+        Some(emotion_tsv),
+        Some(&faces_ini),
+        Some(&gestures_ini),
+        Some(&chat_ini),
+    );
+
+    assert_eq!(catalog.emotion_actions.len(), 2);
+    let e0 = catalog.emotion_action(0).expect("emotion id 0");
+    assert_eq!(e0.desc_name, "亲吻");
+    assert_eq!(e0.ani_name, "安慰");
+    assert_eq!(e0.frame_man1, 33);
+    assert_eq!(e0.distance, 0);
+
+    let e2 = catalog.emotion_action(2).expect("emotion id 2");
+    assert_eq!(e2.desc_name, "拜");
+    assert_eq!(e2.ani_name, "拜");
+    assert_eq!(e2.frame_man1, 115);
+    assert_eq!(e2.frame_man2, 91);
+    assert_eq!(e2.frame_woman1, 101);
+    assert_eq!(e2.frame_woman2, 115);
+    assert_eq!(e2.distance, 300);
+    assert_eq!(e2.level_limit, 10);
+    assert!(catalog.emotion_action(99).is_none());
+
+    assert_eq!(catalog.faces.len(), 2);
+    assert_eq!(catalog.faces[0].index, 1);
+    assert_eq!(catalog.faces[0].tip, "Cười khỉ");
+    assert_eq!(catalog.faces[0].text, ":)");
+    assert_eq!(catalog.faces[0].spr, "\\UImage\\表情符等\\01.spr");
+    assert_eq!(
+        catalog.faces[0].spr_raw,
+        b"\\UImage\\\xb1\xed\xc7\xe9\xb7\xfb\xb5\xc8\\01.spr"
+    );
+    assert_eq!(catalog.faces[1].index, 2);
+    assert_eq!(catalog.faces[1].spr, "\\UImage\\数字\\red\\0.spr");
+    assert_eq!(
+        catalog.faces[1].spr_raw,
+        b"\\UImage\\\xca\xfd\xd7\xd6\\red\\0.spr"
+    );
+    assert_eq!(
+        catalog.face_by_text(":D").map(|f| f.tip.as_str()),
+        Some("Cười lớn")
+    );
+    assert!(catalog.face_by_text(":missing").is_none());
+
+    assert_eq!(catalog.gestures.len(), 2);
+    assert_eq!(catalog.gestures[0].button_index, 0);
+    assert_eq!(catalog.gestures[0].action_index, 5);
+    assert!(catalog.gestures[0].tip.is_empty());
+    assert!(catalog.gestures[0].spr.is_empty());
+    assert!(catalog.gestures[0].spr_raw.is_empty());
+    assert!(catalog.gestures[0].need_other);
+
+    assert_eq!(catalog.gestures[1].button_index, 1);
+    assert_eq!(catalog.gestures[1].action_index, 1);
+    assert_eq!(catalog.gestures[1].tip, "Nắm tay nhau");
+    assert_eq!(catalog.gestures[1].spr, "\\UImage\\数字\\red\\0.spr");
+    assert_eq!(
+        catalog.gestures[1].spr_raw,
+        b"\\UImage\\\xca\xfd\xd7\xd6\\red\\0.spr"
+    );
+    assert!(!catalog.gestures[1].need_other);
+
+    assert_eq!(catalog.my_name_color, "255,255,255");
+    assert_eq!(catalog.target_color, "0,255,255");
+    assert_eq!(catalog.menu_actions.len(), 1);
+    assert_eq!(catalog.menu_actions[0].index, 0);
+    assert_eq!(catalog.menu_actions[0].name, "Cười khỉ");
+    assert_eq!(
+        catalog.menu_actions[0].text_with_target,
+        "$N nhìn $n cười sảng khoái"
+    );
+    assert_eq!(
+        catalog.menu_actions[0].text_only_me,
+        "$N cười như một người điên"
+    );
+    assert_eq!(catalog.menu_actions[0].command, "smile");
+
+    assert_eq!(catalog.phrase_actions.len(), 2);
+    assert_eq!(catalog.phrase_actions[0].index, 0);
+    assert_eq!(catalog.phrase_actions[0].name, "Ha Ha");
+    assert_eq!(
+        catalog.phrase_actions[0].text_with_target,
+        "$N nhìn $n cười ha ha"
+    );
+    assert_eq!(catalog.phrase_actions[0].text_only_me, "$N cười hi hi");
+    assert_eq!(catalog.phrase_actions[0].command, "haha");
+    assert_eq!(catalog.phrase_actions[1].index, 1);
+    assert_eq!(catalog.phrase_actions[1].name, "Tạm biệt!");
+    assert_eq!(catalog.phrase_actions[1].command, "bye");
+}
+
+#[test]
+fn emote_catalog_handles_missing_and_malformed_tables_gracefully() {
+    use jx2_social::EmoteCatalog;
+
+    let empty = EmoteCatalog::from_table_bytes(None, None, None, None);
+    assert!(empty.emotion_actions.is_empty());
+    assert!(empty.faces.is_empty());
+    assert!(empty.gestures.is_empty());
+    assert!(empty.menu_actions.is_empty());
+    assert!(empty.phrase_actions.is_empty());
+    assert!(empty.my_name_color.is_empty());
+    assert!(empty.target_color.is_empty());
+
+    let bad_emotion =
+        b"ID\tDescName\nnotanumber\tbad\tani\n\n7\tonly-two-cols\n9\t\xc7\xd7\xce\xc7\t\xb0\xdd\n";
+    let emo = EmoteCatalog::parse_emotion_actions(bad_emotion);
+    assert_eq!(emo.len(), 1);
+    assert_eq!(emo[0].id, 9);
+    assert_eq!(emo[0].desc_name, "亲吻");
+    assert_eq!(emo[0].ani_name, "拜");
+    assert_eq!(emo[0].frame_man1, 0);
+
+    let bad_faces = b"[Face0]\nText=:zero\n[Face]\nText=:none\n[FaceX]\nText=:bad\n[Faceabc\nText=:unclosed\n[Face3]\ngarbage line without equals\nText=:three\n";
+    let faces = EmoteCatalog::parse_faces(bad_faces);
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].index, 3);
+    assert_eq!(faces[0].text, ":three");
+
+    let bad_gestures = b"[Button0]\n$Tip=NoIndex\n[ButtonX]\nIndex=1\n[Button2]\nIndex=notnum\n[Button1]\nIndex=\xff\xfe\n";
+    assert!(EmoteCatalog::parse_gestures(bad_gestures).is_empty());
+
+    let bad_chat = b"[Menu]\nabc_Name=Bad\n_Name=Empty\n=NoKey\n0_Unknown=Ignored\n[Other]\n1_Name=Ignored\n[Main]\nMyNameColor=\xff\n";
+    let (my_color, target_color, menu, phrase) = EmoteCatalog::parse_chat_actions(bad_chat);
+    assert!(menu.is_empty());
+    assert!(phrase.is_empty());
+    assert!(!my_color.is_empty());
+    assert!(target_color.is_empty());
+}

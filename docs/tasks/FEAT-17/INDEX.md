@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 24 | 22 | 0 | 2 |
+| 24 | 23 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@
 | [TASK-17-11-02](Task-17-11-02.md) | Enable `KUiStallManage` (`BtnViewMessage`/`BtnHelp`) & `KUiStall` (`BtnLeftMessage`/`BtnHelp`) Controls (`Origin: R-08B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-17-11-01](Task-17-11-01.md) |
 | [TASK-17-12-01](Task-17-12-01.md) | Unify `GameSession` `FriendListStore`, Expand Blacklist Filtering & Persist Blacklist INI (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md) |
 | [TASK-17-12-02](Task-17-12-02.md) | Wire `GameSession` `MailStore` (`S2C 0xa6`), Chat Filter/Cost/Interval/Ban Policies & Vitals Gate (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-05-18-03](../FEAT-05/Task-05-18-03.md), [TASK-17-12-01](Task-17-12-01.md) |
-| [TASK-17-12-03](Task-17-12-03.md) | Parse Emote & Gesture PAK Tables (`EmoteCatalog`) & Wire into `GameSession` (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-17-12-02](Task-17-12-02.md) |
+| [TASK-17-12-03](Task-17-12-03.md) | Parse Emote & Gesture PAK Tables (`EmoteCatalog`) & Wire into `GameSession` (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-17-12-02](Task-17-12-02.md) |
 | [TASK-17-13-01](Task-17-13-01.md) | Wire Guild Totem Catalog, `S2C 0x78` `TongBaseRefresh` & `C2S 0x48` Guild Action Alignment (`Origin: R-12B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-05-17-04](../FEAT-05/Task-05-17-04.md), [TASK-05-20-02](../FEAT-05/Task-05-20-02.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
 | [TASK-17-13-02](Task-17-13-02.md) | Wire `ROOM_GUILD_BOX = 19` into `GameSession` Storage & Item Move Flow (`Origin: R-12B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-17-13-01](Task-17-13-01.md) |
 | [TASK-17-14-01](Task-17-14-01.md) | Type `S2C 0x52..0x54` & `0x7d` Interactive Action Decoders in `jx2-protocol` (`Origin: R-12B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [x] Completed | [TASK-05-18-02](../FEAT-05/Task-05-18-02.md) |
