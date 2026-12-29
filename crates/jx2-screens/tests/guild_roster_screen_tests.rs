@@ -29,6 +29,7 @@ use jx2_protocol::{
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH, LEGACY_GUILD_PANEL_HASH,
+    LEGACY_TONG_UPDATE_TITLE_NAME_HASH,
 };
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_social::GuildPanelView;
@@ -1299,7 +1300,7 @@ fn legacy_guild_roster_tab1_online_sort_whisper_cooldown_and_tab3_events() {
         .texts()
         .any(|t| t.text.as_ref() == COOLDOWN_HINT));
 
-    // Enabled Tab1/BtnTongTitle opens the Title sub-overlay without emitting packets, and Close dismisses it.
+    // Tab1/BtnTongTitle opens PAK sub-screen 0x3d9b1bbc without packets; BtnCancel closes it with 0 packets.
     click_widget(
         &mut h.host,
         LEGACY_GUILD_PANEL_HASH,
@@ -1310,51 +1311,32 @@ fn legacy_guild_roster_tab1_online_sort_whisper_cooldown_and_tab3_events() {
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert!(h.c2s_rx.try_recv().is_err());
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_TONG_UPDATE_TITLE_NAME_HASH));
     let dl_title = h.host.draw_list(h.now_ms, &metrics);
-    assert!(
-        dl_title
-            .texts()
-            .any(|t| t.text.as_ref() == "KUiTongAssignTitle — Member Title"),
-        "Tab1/BtnTongTitle must open GuildSubOverlay::Title"
-    );
-    assert!(
-        !dl_title.texts().any(|t| t.text.as_ref() == "Set Agent"),
-        "GuildSubOverlay::Title must not expose Set Agent button"
-    );
-    let close_center = dl_title
+    assert!(!dl_title
         .texts()
-        .find(|t| t.text.as_ref() == "Close")
-        .expect("Close button on Title sub-overlay")
-        .rect
-        .center();
-    let close_pos = (close_center.x as f32, close_center.y as f32);
-    h.now_ms += 16;
-    let _ = h.host.handle_input(
-        &InputEvent::MouseDown {
-            button: MouseButton::Left,
-            logical: close_pos,
-        },
-        h.now_ms,
-        &metrics,
-    );
-    let _ = h.host.handle_input(
-        &InputEvent::MouseUp {
-            button: MouseButton::Left,
-            logical: close_pos,
-        },
-        h.now_ms + 5,
+        .any(|t| t.text.as_ref() == "KUiTongAssignTitle — Member Title"));
+    click_widget(
+        &mut h.host,
+        LEGACY_TONG_UPDATE_TITLE_NAME_HASH,
+        "BtnCancel",
+        &mut h.now_ms,
         &metrics,
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert!(h.c2s_rx.try_recv().is_err());
-    assert!(
-        !h.host
-            .draw_list(h.now_ms, &metrics)
-            .texts()
-            .any(|t| t.text.as_ref() == "KUiTongAssignTitle — Member Title"),
-        "Close must dismiss GuildSubOverlay::Title"
-    );
+    assert!(!h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_TONG_UPDATE_TITLE_NAME_HASH));
 
     // Switch to Tab3 (Events): shows all 20 events and "Làm mới nhật ký" emits QueryAllEvents.
     click_widget(

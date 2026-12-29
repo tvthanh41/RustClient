@@ -5,18 +5,44 @@ use crate::minimap::{
 };
 use jx2_social::{
     filter_and_sort_members, GuildActionError, GuildActionRequest, GuildMemberSortKey,
-    GuildMemberView, GuildNoticeKind, GuildPanelView,
+    GuildMemberView, GuildNoticeKind, GuildPanelView, GuildTotemView,
 };
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
-    UiTextCmd, WidgetFlags, WidgetId, WndClass,
+    ScreenId, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const GUILD_PANEL_HASH: u32 = 0x4A58_350E;
 pub const LEGACY_GUILD_PANEL_HASH: u32 = 0xf428_b83a;
 pub(crate) const LEGACY_GUILD_TAB_HASHES: [u32; 4] =
     [0x1dd8_769d, 0xc568_dd1f, 0x3116_72b3, 0x8ab9_408f];
+pub const LEGACY_TONG_MELEE_HASH: u32 = 0x8f82_d309; // 帮派大乱斗排名.ini
+pub const LEGACY_TONG_CREATE_SHEET_HASH: u32 = 0xc8c1_573c; // 帮会创建单.ini
+pub const LEGACY_TONG_CREATE_CONFIRM_HASH: u32 = 0xee5d_918d; // 帮会创建确认单.ini
+pub const LEGACY_TONG_ATTRIBUTES_HASH: u32 = 0xf9b8_9e74; // 帮会属性查看单.ini
+pub const LEGACY_TONG_GET_STRING_HASH: u32 = 0x64ef_b63d; // 输入字串界面2.ini
+pub const LEGACY_TONG_UPDATE_TITLE_NAME_HASH: u32 = 0x3d9b_1bbc; // 帮会名称修改单.ini
+pub(crate) const LEGACY_TONG_SUBSCREEN_HASHES: [u32; 6] = [
+    LEGACY_TONG_MELEE_HASH,
+    LEGACY_TONG_CREATE_SHEET_HASH,
+    LEGACY_TONG_CREATE_CONFIRM_HASH,
+    LEGACY_TONG_ATTRIBUTES_HASH,
+    LEGACY_TONG_GET_STRING_HASH,
+    LEGACY_TONG_UPDATE_TITLE_NAME_HASH,
+];
+
+pub(crate) const fn is_tong_subscreen_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        LEGACY_TONG_MELEE_HASH
+            | LEGACY_TONG_CREATE_SHEET_HASH
+            | LEGACY_TONG_CREATE_CONFIRM_HASH
+            | LEGACY_TONG_ATTRIBUTES_HASH
+            | LEGACY_TONG_GET_STRING_HASH
+            | LEGACY_TONG_UPDATE_TITLE_NAME_HASH
+    )
+}
 pub(crate) const GUILD_KICK_INPUT: &str = "InputKickTarget";
 pub(crate) const GUILD_RULE_INPUT: &str = "InputRule";
 pub(crate) const GUILD_NOTICE_INPUT: &str = "InputNotice";
@@ -316,6 +342,18 @@ pub(crate) fn bind_legacy_guild_widgets(
     for btn in LEGACY_ENABLED_EXTRA_GUILD_BUTTONS {
         set_widget_button(screen, btn, None);
     }
+    for idx in 0..5 {
+        let name = format!("Tab3/txtTotemMaterial_{idx}");
+        if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndText;
+                w.flags.insert(WidgetFlags::PENETRABLE);
+                w.flags
+                    .remove(WidgetFlags::INTERACTIVE | WidgetFlags::DUMMY);
+                w.props.insert("$Text", RawValue::text(""));
+            }
+        }
+    }
     for placeholder in [
         "Tab0/TxtTongMemberObj_1",
         "Tab0/TxtTongMemberObj_2",
@@ -338,6 +376,80 @@ pub(crate) fn bind_legacy_guild_widgets(
         }
     }
     strip_missing_sprites(screen, sprite_exists);
+}
+
+fn set_widget_text_class(screen: &mut OpenScreen, name: &str, clear_text: bool) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.class = WndClass::WndText;
+        w.flags
+            .remove(WidgetFlags::DUMMY | WidgetFlags::INTERACTIVE | WidgetFlags::DATA_SECTION);
+        if clear_text {
+            w.props.insert("$Text", RawValue::text(""));
+        }
+    }
+}
+
+pub(crate) fn bind_legacy_tong_subscreen_widgets(screen: &mut OpenScreen) {
+    if !is_tong_subscreen_hash(screen.hash) {
+        return;
+    }
+    if let Some(id) = screen.tree.find("Main") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            if w.class == WndClass::WndWindow {
+                w.class = WndClass::WndImage;
+            }
+            w.flags
+                .remove(WidgetFlags::DUMMY | WidgetFlags::DATA_SECTION);
+        }
+    }
+    match screen.hash {
+        LEGACY_TONG_CREATE_SHEET_HASH => {
+            set_widget_edit(screen, "Input", "8");
+            set_widget_edit(screen, "MsgBox", "128");
+            for btn in ["BtnDone", "BtnCancel", "BtnClose", "BtnHelp"] {
+                set_widget_button(screen, btn, None);
+            }
+        }
+        LEGACY_TONG_CREATE_CONFIRM_HASH => {
+            for btn in ["BtnDone", "BtnCancel", "BtnClose", "BtnHelp"] {
+                set_widget_button(screen, btn, None);
+            }
+            set_widget_text_class(screen, "TextExplain", true);
+        }
+        LEGACY_TONG_ATTRIBUTES_HASH => {
+            set_widget_button(screen, "BtnAddTongMemberRequest", None);
+            for idx in 0..7 {
+                set_widget_text_class(screen, &format!("TxtAttributeValue_{idx}"), true);
+            }
+        }
+        LEGACY_TONG_GET_STRING_HASH => {
+            set_widget_text_class(screen, "Title", false);
+            set_widget_edit(screen, "StringInput", "32");
+            set_widget_button(screen, "OkBtn", None);
+            set_widget_button(screen, "CancelBtn", None);
+        }
+        LEGACY_TONG_UPDATE_TITLE_NAME_HASH => {
+            set_widget_edit(screen, "Input", "6");
+            if let Some(id) = screen.tree.find("InputTitle") {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = WndClass::WndText;
+                    w.flags.insert(WidgetFlags::PENETRABLE);
+                    w.flags.remove(WidgetFlags::INTERACTIVE);
+                }
+            }
+            for btn in ["BtnDone", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+        }
+        LEGACY_TONG_MELEE_HASH => {
+            set_widget_button(screen, "btnClose", None);
+            set_widget_text_class(screen, "txtTitle", true);
+        }
+        _ => {}
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -509,8 +621,8 @@ pub(crate) struct GuildUiState {
     pub event_scroll: usize,
     pub initial_sync_sent: bool,
     pub status_banner: Option<String>,
-    // TODO(FEAT-23-STAGE2): wire sub-overlay text editing & VFS tongtotem.txt projection in game_session.rs/host.rs.
     pub active_overlay: GuildSubOverlay,
+    pub last_base_refresh_epoch: u64,
     pub draft_tong_name: String,
     pub draft_faction_or_title: String,
     pub draft_declaration: String,
@@ -535,6 +647,7 @@ impl Default for GuildUiState {
             initial_sync_sent: false,
             status_banner: None,
             active_overlay: GuildSubOverlay::None,
+            last_base_refresh_epoch: 0,
             draft_tong_name: String::new(),
             draft_faction_or_title: String::new(),
             draft_declaration: String::new(),
@@ -1356,16 +1469,11 @@ fn handle_guild_sub_overlay_click(
                     count: 20,
                 },
                 GuildSubOverlay::Salary => {
-                    let amount = ui.draft_amount.clamp(1, 5_000_000);
-                    if ui.draft_treasury_withdraw {
-                        GuildActionRequest::GetResFromTong {
-                            entries: vec![(1, amount)],
-                        }
-                    } else {
-                        GuildActionRequest::PutResToTong {
-                            entries: vec![(1, amount)],
-                        }
-                    }
+                    ui.status_banner = Some(
+                        "Guild salary UI is unavailable (missing 帮会发钱界面.ini).".to_owned(),
+                    );
+                    ui.active_overlay = GuildSubOverlay::None;
+                    return Some(GuildClickOutcome::Consumed);
                 }
                 GuildSubOverlay::Totem => GuildActionRequest::TotemButtonClick {
                     btn_id: ui.draft_totem_btn_id.min(7),
@@ -1775,6 +1883,7 @@ fn draw_legacy_guild_overlay(
     root_rect: RectI,
     panel_clip: RectI,
     view: &GuildPanelView,
+    totem_view: &GuildTotemView,
     ui: &GuildUiState,
 ) {
     if matches!(view, GuildPanelView::MemberSummary { .. }) {
@@ -2082,6 +2191,7 @@ fn draw_legacy_guild_overlay(
                             }
                         }
                     }
+                    draw_totem_tab_values(screen, part, panel_clip, totem_view);
                 }
             }
             last_notice.as_ref()
@@ -2130,12 +2240,253 @@ fn draw_legacy_guild_overlay(
     draw_guild_sub_overlay(screen, part, root_rect, panel_clip, ui);
 }
 
+fn draw_totem_tab_values(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    panel_clip: RectI,
+    totem_view: &GuildTotemView,
+) {
+    let active = totem_view
+        .totem_id
+        .and_then(|id| totem_view.catalog.iter().find(|e| e.id == id));
+    draw_widget_value(
+        part,
+        screen,
+        panel_clip,
+        "Tab3/txtTotemType",
+        active.map(|e| e.name.as_str()).unwrap_or("-"),
+    );
+    draw_widget_value(
+        part,
+        screen,
+        panel_clip,
+        "Tab3/txtTotemLevel",
+        &format_opt(totem_view.totem_param),
+    );
+    draw_widget_value(
+        part,
+        screen,
+        panel_clip,
+        "Tab3/txtShopLevel",
+        &format_opt(active.map(|e| e.shop_level)),
+    );
+    draw_widget_value(
+        part,
+        screen,
+        panel_clip,
+        "Tab3/txtTongCashCostPerWeek",
+        &format_opt(active.map(|e| e.cash_cost_per_week)),
+    );
+    for idx in 0..5 {
+        let val = totem_view
+            .totem_materials
+            .map(|m| m[idx].to_string())
+            .unwrap_or_else(|| "-".to_owned());
+        draw_widget_value(
+            part,
+            screen,
+            panel_clip,
+            &format!("Tab3/txtTotemMaterial_{idx}"),
+            &val,
+        );
+    }
+}
+
+pub(crate) fn draw_tong_subscreen_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    view: &GuildPanelView,
+    _totem_view: &GuildTotemView,
+    ui: &GuildUiState,
+) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return;
+    }
+    match screen.hash {
+        LEGACY_TONG_ATTRIBUTES_HASH => {
+            let (name, level) = match view {
+                GuildPanelView::MemberSummary {
+                    tong_name, level, ..
+                } => (tong_name.as_str(), format_opt(*level)),
+                GuildPanelView::NotInGuild { .. } => ("-", "-".to_owned()),
+            };
+            draw_widget_value(part, screen, panel_clip, "TxtAttributeValue_0", name);
+            draw_widget_value(part, screen, panel_clip, "TxtAttributeValue_1", &level);
+            for idx in 2..7 {
+                draw_widget_value(
+                    part,
+                    screen,
+                    panel_clip,
+                    &format!("TxtAttributeValue_{idx}"),
+                    "-",
+                );
+            }
+        }
+        LEGACY_TONG_CREATE_CONFIRM_HASH => {
+            let summary = format!(
+                "Name: {} | Declaration: {}",
+                display_or_empty(&ui.draft_tong_name),
+                display_or_empty(&ui.draft_declaration),
+            );
+            draw_widget_value(part, screen, panel_clip, "ListMember", &summary);
+            draw_widget_value(part, screen, panel_clip, "TextExplain", &summary);
+        }
+        LEGACY_TONG_MELEE_HASH => {
+            draw_widget_value(part, screen, panel_clip, "txtTitle", "Guild Melee Ranking");
+        }
+        LEGACY_TONG_UPDATE_TITLE_NAME_HASH => {
+            draw_widget_value(
+                part,
+                screen,
+                panel_clip,
+                "RoleNameValue",
+                &ui.draft_target_name,
+            );
+            draw_widget_value(
+                part,
+                screen,
+                panel_clip,
+                "TitleNameValue",
+                &ui.draft_duty.clamp(1, 6).to_string(),
+            );
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn handle_tong_subscreen_click(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    ui: &mut GuildUiState,
+) -> Option<(ScreenId, GuildClickOutcome)> {
+    if shell.has_modal() {
+        return None;
+    }
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if !is_tong_subscreen_hash(screen.hash) || !shell.accepts_input(screen.id) {
+        return None;
+    }
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let (w, h) = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, w.max(1), h.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return None;
+    }
+
+    let outcome = match screen.hash {
+        LEGACY_TONG_CREATE_SHEET_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "BtnDone", cursor, true) {
+                let tong_name = read_trimmed_edit(screen, "Input");
+                let declaration = read_trimmed_edit(screen, "MsgBox");
+                ui.draft_tong_name = tong_name.clone();
+                ui.draft_declaration = declaration.clone();
+                GuildClickOutcome::Action(GuildActionRequest::CreateTong {
+                    tong_name,
+                    faction_or_title: String::new(),
+                    declaration,
+                })
+            } else if legacy_guild_widget_hits(screen, panel_clip, "BtnCancel", cursor, true)
+                || legacy_guild_widget_hits(screen, panel_clip, "BtnClose", cursor, true)
+            {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        LEGACY_TONG_CREATE_CONFIRM_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "BtnDone", cursor, true) {
+                GuildClickOutcome::Action(GuildActionRequest::CreateTong {
+                    tong_name: ui.draft_tong_name.clone(),
+                    faction_or_title: String::new(),
+                    declaration: ui.draft_declaration.clone(),
+                })
+            } else if legacy_guild_widget_hits(screen, panel_clip, "BtnCancel", cursor, true)
+                || legacy_guild_widget_hits(screen, panel_clip, "BtnClose", cursor, true)
+            {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        LEGACY_TONG_UPDATE_TITLE_NAME_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "BtnDone", cursor, true) {
+                GuildClickOutcome::Action(GuildActionRequest::ModifyMemberTitle {
+                    member_name: ui.draft_target_name.clone(),
+                    new_title: read_trimmed_edit(screen, "Input"),
+                    param1: ui.draft_duty.clamp(1, 6),
+                    param2: 0,
+                })
+            } else if legacy_guild_widget_hits(screen, panel_clip, "BtnCancel", cursor, true) {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        LEGACY_TONG_GET_STRING_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "OkBtn", cursor, true) {
+                ui.draft_title = read_trimmed_edit(screen, "StringInput");
+                GuildClickOutcome::Consumed
+            } else if legacy_guild_widget_hits(screen, panel_clip, "CancelBtn", cursor, true) {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        LEGACY_TONG_MELEE_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "btnClose", cursor, true) {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        LEGACY_TONG_ATTRIBUTES_HASH => {
+            if legacy_guild_widget_hits(screen, panel_clip, "BtnAddTongMemberRequest", cursor, true)
+            {
+                GuildClickOutcome::Action(GuildActionRequest::QueryTongInfoList {
+                    start_index: 0,
+                    count: 20,
+                })
+            } else if legacy_guild_widget_hits(screen, panel_clip, "BtnClose", cursor, true) {
+                GuildClickOutcome::Consumed
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some((screen.id, outcome))
+}
+
 /// Draws the Guild panel backdrop, tabs, identity/telemetry fields, roster/boards/events, controls, and feedback.
 pub(crate) fn draw_guild_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &GuildPanelView,
+    totem_view: &GuildTotemView,
     ui: &GuildUiState,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
@@ -2155,7 +2506,15 @@ pub(crate) fn draw_guild_overlay(
     }
 
     if screen.hash == LEGACY_GUILD_PANEL_HASH {
-        draw_legacy_guild_overlay(screen, part, root.absolute, panel_clip, view, ui);
+        draw_legacy_guild_overlay(
+            screen,
+            part,
+            root.absolute,
+            panel_clip,
+            view,
+            totem_view,
+            ui,
+        );
         return;
     }
 
@@ -3113,7 +3472,14 @@ mod tests {
             .find(|s| s.hash == GUILD_PANEL_HASH)
             .unwrap();
         let mut dl = DrawList::default();
-        draw_guild_overlay(screen, &mut dl, (800, 600), &not_in_guild, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl,
+            (800, 600),
+            &not_in_guild,
+            &GuildTotemView::default(),
+            &ui,
+        );
         let create_btn = dl
             .texts()
             .find(|t| t.text.as_ref() == "Create")
@@ -3127,7 +3493,14 @@ mod tests {
         assert_eq!(ui.active_overlay, GuildSubOverlay::Create);
         ui.draft_tong_name = "DragonClan".to_owned();
         let mut dl_create = DrawList::default();
-        draw_guild_overlay(screen, &mut dl_create, (800, 600), &not_in_guild, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl_create,
+            (800, 600),
+            &not_in_guild,
+            &GuildTotemView::default(),
+            &ui,
+        );
         let confirm_create = dl_create
             .texts()
             .find(|t| t.text.as_ref() == "Create Tong")
@@ -3143,10 +3516,17 @@ mod tests {
             }))
         );
 
-        // MemberSummary: Dismiss gives non-destructive banner (no 0x11), Treasury submits PutResToTong.
+        // MemberSummary: Dismiss gives non-destructive banner (no 0x11), Treasury disables salary locally.
         let member_view = sample_member_summary();
         let mut dl_mem = DrawList::default();
-        draw_guild_overlay(screen, &mut dl_mem, (800, 600), &member_view, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl_mem,
+            (800, 600),
+            &member_view,
+            &GuildTotemView::default(),
+            &ui,
+        );
         let dismiss_pos = dl_mem
             .texts()
             .find(|t| t.text.as_ref() == "Dismiss")
@@ -3171,7 +3551,14 @@ mod tests {
         );
         assert_eq!(ui.active_overlay, GuildSubOverlay::Salary);
         let mut dl_sal = DrawList::default();
-        draw_guild_overlay(screen, &mut dl_sal, (800, 600), &member_view, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl_sal,
+            (800, 600),
+            &member_view,
+            &GuildTotemView::default(),
+            &ui,
+        );
         let transfer_pos = dl_sal
             .texts()
             .find(|t| t.text.as_ref() == "Transfer")
@@ -3180,12 +3567,13 @@ mod tests {
             .center();
         assert_eq!(
             handle_guild_click(&shell, &member_view, transfer_pos, &mut ui),
-            Some(GuildClickOutcome::Action(
-                GuildActionRequest::PutResToTong {
-                    entries: vec![(1, 1000)],
-                }
-            ))
+            Some(GuildClickOutcome::Consumed)
         );
+        assert!(ui
+            .status_banner
+            .as_deref()
+            .unwrap_or("")
+            .contains("unavailable"));
     }
 
     #[test]
@@ -3210,7 +3598,14 @@ mod tests {
 
         // Empty Create drafts display "(empty)" rather than fake defaults.
         let mut dl_empty = DrawList::default();
-        draw_guild_overlay(screen, &mut dl_empty, (800, 600), &not_in_guild, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl_empty,
+            (800, 600),
+            &not_in_guild,
+            &GuildTotemView::default(),
+            &ui,
+        );
         assert!(dl_empty
             .texts()
             .any(|t| t.text.as_ref() == "Name: (empty) | Faction: (empty)"));
@@ -3230,7 +3625,14 @@ mod tests {
         ui.draft_target_name = "ViceLeader".to_owned();
         ui.draft_duty = 2;
         let mut dl_appoint = DrawList::default();
-        draw_guild_overlay(screen, &mut dl_appoint, (800, 600), &member_view, &ui);
+        draw_guild_overlay(
+            screen,
+            &mut dl_appoint,
+            (800, 600),
+            &member_view,
+            &GuildTotemView::default(),
+            &ui,
+        );
         assert!(dl_appoint
             .texts()
             .any(|t| t.text.as_ref() == "Target: ViceLeader | Duty: 2"));
