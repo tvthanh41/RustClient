@@ -28,9 +28,10 @@ pub use combat_input::{
     SKILL_SHORTCUT_SLOTS,
 };
 pub use game_session::{
-    CombatInputOutcome, EquippedBookView, GameSession, GameSessionParityExt, ItemProtectionError,
-    ItemProtectionOp, ItemProtectionOutcome, ItemProtectionRequest, ItemSessionSetupError,
-    LifeSkillEntry, LifeSkillStore, LocalCharacterDamage, LocalPlayerBaseInfo, LocalPlayerIdentity,
+    CombatInputOutcome, EquippedBookView, GameSession, GameSessionParityExt,
+    IncomingInteractiveRequest, InteractiveSessionState, ItemProtectionError, ItemProtectionOp,
+    ItemProtectionOutcome, ItemProtectionRequest, ItemSessionSetupError, LifeSkillEntry,
+    LifeSkillStore, LocalCharacterDamage, LocalPlayerBaseInfo, LocalPlayerIdentity,
     LocalStatAllocationState, MarriageInfoView, MasterPrenticeAction, MasterPrenticeMemberView,
     MasterPrenticeState, MasterPrenticeView, OfflineTradeView, ParityS2cEvent,
     PendingSkillUiCommand, PetAssistSkillView, PetEntryView, PetRosterView, ShowChatAudioEvent,

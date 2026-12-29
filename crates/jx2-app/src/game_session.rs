@@ -52,7 +52,8 @@ use jx2_protocol::{
     MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind, PlayerShowChatDialogView,
     S2cAntiAddictionSync, S2cAttributeSetSync, S2cBattleReportSync, S2cChatChannel,
     S2cFriendRelationSync, S2cGTaskNotify, S2cIbShopPageSync, S2cIbShopSortListSync,
-    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
+    S2cIdentifyItemSync, S2cInteractiveCleanSync, S2cInteractiveFlagSync, S2cInteractiveRequest,
+    S2cInteractiveResponse, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
     S2cItemSync, S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cNotifyBig,
     S2cNpcBattleStateSync, S2cOpenIbShopSync, S2cOpenUiSync, S2cPlayerFactionSync,
     S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cQuickBarSync, S2cServerGateMessageSync,
@@ -606,6 +607,32 @@ pub enum ParityS2cEvent {
     MomentumChanged(u32),
     FriendRelationSync(Box<S2cFriendRelationSync>),
     MailOperation(Box<jx2_protocol::S2cMailOperation>),
+    InteractiveRequest(S2cInteractiveRequest),
+    InteractiveResponse(S2cInteractiveResponse),
+    InteractiveCleanSync(S2cInteractiveCleanSync),
+    InteractiveFlagSync(S2cInteractiveFlagSync),
+}
+
+/// Pending incoming interactive player action request (`S2C 0x52`, `z_unpacked.exe 0x004ec240`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IncomingInteractiveRequest {
+    pub action_id: u8,
+    pub requester_id: u32,
+}
+
+/// Interactive player action handshake state (`S2C 0x52..0x54`/`0x7d` + `C2S 0x3d..0x3f`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InteractiveSessionState {
+    pub pending_request: Option<IncomingInteractiveRequest>,
+    pub active_pair: Option<(u32, u32, u8)>,
+    pub last_response: Option<S2cInteractiveResponse>,
+    pub last_flag_sync: Option<S2cInteractiveFlagSync>,
+}
+
+impl InteractiveSessionState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
@@ -642,7 +669,6 @@ pub trait GameSessionParityExt {
     fn send_view_equip(&mut self, pkt: C2sViewEquip) {
         self.queue_client_packet(ClientPacket::ViewEquip(pkt));
     }
-    // TODO(FEAT-17-14): wire C2S 0x3d..=0x3f interactive player action UI/state (R-12B).
     fn send_interactive_apply(&mut self, pkt: C2sInteractiveApply) {
         self.queue_client_packet(ClientPacket::InteractiveApply(pkt));
     }
@@ -822,6 +848,7 @@ pub struct GameSession {
     master_prentice_sync_requested: bool,
     master_prentice_epoch: u64,
     master_prentice_control_epoch: u64,
+    interactive: InteractiveSessionState,
     pet_templates: PetTemplateTable,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
@@ -942,6 +969,7 @@ impl GameSession {
             master_prentice_sync_requested: false,
             master_prentice_epoch: 0,
             master_prentice_control_epoch: 0,
+            interactive: InteractiveSessionState::default(),
             pet_templates: PetTemplateTable::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
@@ -4707,6 +4735,47 @@ impl GameSession {
         true
     }
 
+    /// Returns the pending incoming `S2C 0x52` interactive action request, if any.
+    #[must_use]
+    pub fn interactive_request_view(&self) -> Option<IncomingInteractiveRequest> {
+        self.interactive.pending_request
+    }
+
+    /// Returns the full interactive player-action handshake state.
+    #[must_use]
+    pub fn interactive_state(&self) -> &InteractiveSessionState {
+        &self.interactive
+    }
+
+    /// Sends an outgoing interactive player action request via `C2S 0x3d` (`C2sInteractiveApply`).
+    pub fn apply_interactive_action(&mut self, kind: i8, target_id: u32) -> bool {
+        if target_id == 0 {
+            return false;
+        }
+        self.send_interactive_apply(C2sInteractiveApply { kind, target_id });
+        true
+    }
+
+    /// Accepts (`reply = 1`) or declines (`reply = 0`) the pending `S2C 0x52` request via `C2S 0x3e`.
+    pub fn reply_interactive_request(&mut self, accept: bool) -> bool {
+        let Some(req) = self.interactive.pending_request.take() else {
+            return false;
+        };
+        self.send_interactive_reply(C2sInteractiveReply {
+            reply: u8::from(accept),
+            target_id: req.requester_id,
+        });
+        true
+    }
+
+    /// Cancels the pending or active interactive action via `C2S 0x3f` (`C2sInteractiveClean`).
+    pub fn cancel_interactive_request(&mut self) -> bool {
+        self.interactive.pending_request = None;
+        self.interactive.active_pair = None;
+        self.send_interactive_clean(C2sInteractiveClean);
+        true
+    }
+
     /// Emits `C2S 0x57 sub=0x0e` (6 B) once while the Master/Prentice tree is unsynced (`0x004174bf`).
     pub fn request_master_prentice_sync(&mut self) {
         let has_tree = self
@@ -6621,6 +6690,67 @@ impl GameSession {
                     .push_back(ParityS2cEvent::GTaskNotify(*p));
                 true
             }
+            ServerPacket::InteractiveRequest(p) => {
+                self.interactive.pending_request = Some(IncomingInteractiveRequest {
+                    action_id: p.action_id,
+                    requester_id: p.requester_id,
+                });
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::InteractiveRequest(*p));
+                true
+            }
+            ServerPacket::InteractiveResponse(p) => {
+                self.interactive.last_response = Some(*p);
+                // Legacy `0x004ec2a0` -> `0x511420` (special `action_id == 4` Propose); track active pair when accepted.
+                if p.reply != 0 {
+                    self.interactive.active_pair = Some((p.requester_id, p.target_id, p.action_id));
+                }
+                if self
+                    .interactive
+                    .pending_request
+                    .is_some_and(|r| r.requester_id == p.requester_id)
+                {
+                    self.interactive.pending_request = None;
+                }
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::InteractiveResponse(*p));
+                true
+            }
+            ServerPacket::InteractiveCleanSync(p) => {
+                let clear_all = p.id1 == 0 && p.id2 == 0;
+                if self.interactive.pending_request.is_some_and(|r| {
+                    clear_all || r.requester_id == p.id1 || r.requester_id == p.id2
+                }) {
+                    self.interactive.pending_request = None;
+                }
+                if self.interactive.active_pair.is_some_and(|(a, b, _)| {
+                    clear_all || a == p.id1 || a == p.id2 || b == p.id1 || b == p.id2
+                }) {
+                    self.interactive.active_pair = None;
+                }
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::InteractiveCleanSync(*p));
+                true
+            }
+            ServerPacket::InteractiveFlagSync(p) => {
+                self.interactive.last_flag_sync = Some(*p);
+                // Legacy `0x004ec470` -> `0x49bc70` sets/clears `KNpc` flag `0x2000_0000` on `entity_id`.
+                if let Some(entity) = self
+                    .sim
+                    .world
+                    .get_by_dw_id(p.entity_id)
+                    .and_then(|k| self.sim.world.get_mut(k))
+                {
+                    if p.flag_val != 0 {
+                        entity.entity_flags |= 0x2000_0000;
+                    } else {
+                        entity.entity_flags &= !0x2000_0000;
+                    }
+                }
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::InteractiveFlagSync(*p));
+                true
+            }
             ServerPacket::IbShopSortListSync(p) => {
                 self.ib_shop.apply_sort_list(p);
                 self.parity_s2c_events
@@ -6779,6 +6909,7 @@ impl GameSession {
                 self.friends.clear();
                 self.mail.clear();
                 self.clear_master_prentice();
+                self.interactive.reset();
                 self.party.reset();
                 self.guild.reset();
                 self.guild_base_refresh_epoch = 0;
