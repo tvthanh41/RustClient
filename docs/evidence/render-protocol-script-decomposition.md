@@ -152,3 +152,9 @@
 ## 2026-12-30 TASK-24-23 module boundaries
 
 The task's steps 7 and 9 refine the movement map in §1.2. The material resolvers stay in `entity_pipeline/mod.rs` and `downsample_rgba8_2x2` stays with its caller in `texture_cache.rs`. Shared internals use `pub(super)` within `entity_pipeline`. The skinned pipeline helper creates its no-depth variants alongside the depth-tested variants, before trail pipeline creation. This changes initialization order only. The five draw phases still share a single render pass and binding state in `scene_pass.rs`. Compare `create_skinned_pipelines`, `create_trail_pipelines`, `prepare_scene_phases` and `record_scene_phases` against baseline lines 1222–1325 and 2461–2742 of the source identified in §1.2. Both downstream call sites are in `crates/jx2-screens/src/world_renderer.rs` at lines 805 and 820.
+
+## 2026-12-30 TASK-24-24 renderer module boundaries
+
+The task refines §1.3 by placing the public budget and cache snapshot in `cache.rs` and re-exporting both from `mod.rs`. Texture prioritization and shared sprite, mesh and animation cache lookups live with the caches. Eviction and bind-group invalidation remain paired in `mod.rs`. Compare baseline lines 495–860 with `record_world`, `record_terrain`, `prepare_vfx_scene`, `upload_entity_textures`, `frame_environment` and `entity_uniforms`.
+
+`EmitterContext` carries the shared placement and timing inputs for one effect. `evaluate_3e_emitter_quads` records sprite resolution before sampling and counts a mesh without a sprite only after successful submission. Compare baseline lines 1124–1446 with `sample_emitter`, `primitive_mesh` and `emit_3e_item`. Shared helpers and fields use at most `pub(super)` within the renderer. Test-only imports in `mod.rs` preserve existing `super::` paths.
