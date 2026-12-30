@@ -148,3 +148,7 @@
 ## 2026-12-30 TASK-24-22 module visibility
 
 `PlayerPartKind::table_suffix` uses `pub(super)` in `npcres/types.rs` so `resolve_player_part_by_row` in `npcres/resolve.rs` can call it. This preserves the original visibility within `npcres`. The registry keeps `normal_npc_rows` private. The host load sites now live in `jx2-screens/src/host/mod.rs` and `host/world_lifecycle.rs`. Verify with `git grep -n -E 'table_suffix|NpcResRegistry::load_from_vfs' -- crates/jx2-render/src/npcres crates/jx2-screens/src/host`.
+
+## 2026-12-30 TASK-24-23 module boundaries
+
+The task's steps 7 and 9 refine the movement map in §1.2. The material resolvers stay in `entity_pipeline/mod.rs` and `downsample_rgba8_2x2` stays with its caller in `texture_cache.rs`. Shared internals use `pub(super)` within `entity_pipeline`. The skinned pipeline helper creates its no-depth variants alongside the depth-tested variants, before trail pipeline creation. This changes initialization order only. The five draw phases still share a single render pass and binding state in `scene_pass.rs`. Compare `create_skinned_pipelines`, `create_trail_pipelines`, `prepare_scene_phases` and `record_scene_phases` against baseline lines 1222–1325 and 2461–2742 of the source identified in §1.2. Both downstream call sites are in `crates/jx2-screens/src/world_renderer.rs` at lines 805 and 820.
