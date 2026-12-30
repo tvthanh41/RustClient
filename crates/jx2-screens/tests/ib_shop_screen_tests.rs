@@ -49,6 +49,27 @@ fn feed_server_packet(host: &mut ScreenHost, pkt: &ServerPacket, now_ms: &mut u3
     host.tick(*now_ms);
 }
 
+fn feed_general_sort(host: &mut ScreenHost, now_ms: &mut u32) {
+    feed_server_packet(
+        host,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: vec![
+                S2cIbShopSortEntry {
+                    page_count: 0,
+                    name: "Silver".into(),
+                    desc: String::new(),
+                },
+                S2cIbShopSortEntry {
+                    page_count: 2,
+                    name: "General".into(),
+                    desc: String::new(),
+                },
+            ],
+        }),
+        now_ms,
+    );
+}
+
 fn is_ib_frame_open(host: &ScreenHost) -> bool {
     host.shell()
         .screens()
@@ -471,10 +492,11 @@ fn ib_frame_switches_child_pads_and_closes_all_children_on_frame_close() {
     assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Navigation));
     assert_eq!(open_ib_child_pad_hashes(&h.host), vec![LEGACY_IB_NAV_HASH]);
 
+    feed_general_sort(&mut h.host, &mut h.now_ms);
     click_widget(
         &mut h.host,
         LEGACY_IB_NAV_HASH,
-        "BtnShop",
+        "BtnShop_0",
         &mut h.now_ms,
         &metrics,
     );
@@ -606,10 +628,11 @@ fn ib_preview_shell_opens_rotates_and_closes_without_closing_frame() {
         &mut h.now_ms,
         &metrics,
     );
+    feed_general_sort(&mut h.host, &mut h.now_ms);
     click_widget(
         &mut h.host,
         LEGACY_IB_NAV_HASH,
-        "BtnShop",
+        "BtnShop_0",
         &mut h.now_ms,
         &metrics,
     );
