@@ -32,5 +32,5 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 26 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 203 | 202 | 0 | 1 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **FEAT-24** | Workspace Structural Refactoring & Decomposition | 29 | 19 | 0 | 10 | [`docs/tasks/FEAT-24/INDEX.md`](FEAT-24/INDEX.md) |
-| **TOTAL** | **24 Major Subsystems** | **900** | **889** | **0** | **11** |  |
+| **FEAT-24** | Workspace Structural Refactoring & Decomposition | 29 | 20 | 0 | 9 | [`docs/tasks/FEAT-24/INDEX.md`](FEAT-24/INDEX.md) |
+| **TOTAL** | **24 Major Subsystems** | **900** | **890** | **0** | **10** |  |
