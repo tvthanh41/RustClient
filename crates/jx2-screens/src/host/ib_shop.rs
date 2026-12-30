@@ -10,6 +10,7 @@ use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, ParityS2cEvent};
 use jx2_item::ItemKey;
+use jx2_ui::layout::RawValue;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -46,6 +47,8 @@ const SCRIPT_IB_DEC_COUNT: &str = "__jx2_ib_dec_count()";
 const SCRIPT_IB_INC_COUNT: &str = "__jx2_ib_inc_count()";
 const SCRIPT_IB_NEXT_SORT: &str = "__jx2_ib_next_sort()";
 const SCRIPT_IB_NEXT_ITEM: &str = "__jx2_ib_next_item()";
+const SCRIPT_IB_TAB_SCROLL_PREV: &str = "__jx2_ib_tab_scroll_prev()";
+const SCRIPT_IB_TAB_SCROLL_NEXT: &str = "__jx2_ib_tab_scroll_next()";
 const SCRIPT_IB_TAB_NAV: &str = "__jx2_ib_tab_nav()";
 const SCRIPT_IB_TAB_SILVER: &str = "__jx2_ib_tab_silver()";
 const SCRIPT_IB_TAB_CUR_PAY: &str = "__jx2_ib_tab_cur_pay()";
@@ -81,23 +84,94 @@ impl IbShopTab {
 
 fn hide_layout_sections(doc: &mut LayoutDoc, names: &[&str]) {
     for name in names {
-        if let Some(idx) = doc.index_of(name) {
-            doc.sections[idx]
-                .explicit
-                .insert("Hide", jx2_ui::layout::RawValue::text("1"));
-        }
+        super::ui_helpers::hide_section(doc, name);
     }
 }
 
 fn promote_text_sections(doc: &mut LayoutDoc, names: &[&str]) {
     for name in names {
-        if let Some(idx) = doc.index_of(name) {
-            let sec = &mut doc.sections[idx];
-            sec.class = WndClass::WndText;
-            sec.explicit
-                .insert("._WndType", jx2_ui::layout::RawValue::text("WndText"));
+        promote_section(doc, name, WndClass::WndText);
+    }
+}
+
+const NAV_SLOTS: usize = 14;
+const DEFAULT_TABS: usize = 6;
+
+fn promote_section(doc: &mut LayoutDoc, name: &str, class: WndClass) {
+    if let Some(idx) = doc.index_of(name) {
+        let sec = &mut doc.sections[idx];
+        sec.class = class;
+        for props in std::iter::once(&mut sec.explicit).chain(sec.resolved.iter_mut()) {
+            props.insert("._WndType", RawValue::text(sec.class.name()));
         }
     }
+}
+
+fn clone_layout_section(
+    doc: &mut LayoutDoc,
+    template_name: &str,
+    new_name: &str,
+    dx: i32,
+    dy: i32,
+    hidden: bool,
+) -> bool {
+    let Some(mut sec) = doc.section(template_name).cloned() else {
+        return false;
+    };
+    sec.name = new_name.into();
+    for props in std::iter::once(&mut sec.explicit).chain(sec.resolved.iter_mut()) {
+        for (key, delta) in [("Left", dx), ("Top", dy)] {
+            let value = props.get_i32(key).unwrap_or_default().saturating_add(delta);
+            props.insert(key, RawValue::text(value.to_string()));
+        }
+        if hidden {
+            props.insert("Hide", RawValue::text("1"));
+        } else if props.contains("Hide") {
+            let old = std::mem::take(props);
+            for entry in old.iter().filter(|e| !e.key.eq_ignore_ascii_case("Hide")) {
+                props.insert(entry.key.clone(), entry.value.clone());
+            }
+        }
+    }
+    doc.sections.push(sec);
+    true
+}
+
+pub fn extract_ib_frame_tab_capacity(doc: &LayoutDoc) -> usize {
+    doc.section("BtnPadInfo")
+        .and_then(|s| s.get_i32("MaxCount"))
+        .unwrap_or(DEFAULT_TABS as i32)
+        .clamp(1, 12) as usize
+}
+
+pub fn extract_ib_nav_icons(doc: &LayoutDoc) -> BTreeMap<u8, Vec<u8>> {
+    let base = doc
+        .section("ImgInterval")
+        .and_then(|s| s.get_bytes("Path"))
+        .unwrap_or_default();
+    let Some(conversion) = doc.section("Conversion") else {
+        return BTreeMap::new();
+    };
+    conversion
+        .props()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.key.strip_prefix("shop_icon_")?.parse().ok()?;
+            let path = entry.value.as_bytes();
+            if path.is_empty() {
+                return None;
+            }
+            let mut full = Vec::new();
+            if !base.is_empty() && !matches!(path[0], b'\\' | b'/') {
+                full.extend_from_slice(base);
+                if !matches!(base.last(), Some(b'\\' | b'/')) {
+                    full.push(b'\\');
+                }
+            }
+            full.extend_from_slice(path);
+            Some((id, full))
+        })
+        .collect()
 }
 
 pub(crate) fn prepare_ib_frame_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
@@ -112,6 +186,9 @@ pub(crate) fn prepare_ib_frame_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
     hide_layout_sections(
         &mut doc,
         &[
+            "BtnInfoPad",
+            "BtnTop1",
+            "BtnUnLock",
             "MainHead_01",
             "VipLevelToExp",
             "OutputResult",
@@ -119,13 +196,45 @@ pub(crate) fn prepare_ib_frame_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
             "BtnPadInfo",
         ],
     );
+    let interval = doc
+        .section("BtnPadInfo")
+        .and_then(|s| s.get_i32("IntervalX"))
+        .unwrap_or(81);
+    for i in 0..extract_ib_frame_tab_capacity(&doc) {
+        clone_layout_section(
+            &mut doc,
+            "BtnInfoPad",
+            &format!("BtnInfoPad_{i}"),
+            interval.saturating_mul(i as i32),
+            0,
+            true,
+        );
+    }
+    promote_section(&mut doc, "txtResult", WndClass::WndRichText);
     promote_text_sections(&mut doc, &["WndTitle", "TxtVipLevel", "TxtVipExp"]);
     doc
 }
 
 pub(crate) fn prepare_ib_nav_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
     let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_NAV_HASH);
-    hide_layout_sections(&mut doc, &["ImgInterval", "Conversion"]);
+    let interval = |key| doc.section("ImgInterval").and_then(|s| s.get_i32(key));
+    let width = interval("Width").unwrap_or(205);
+    let height = interval("Height").unwrap_or(82);
+    let cols = interval("RowItemCount").unwrap_or(3).max(1);
+    for i in 0..NAV_SLOTS as i32 {
+        clone_layout_section(
+            &mut doc,
+            "BtnShop",
+            &format!("BtnShop_{i}"),
+            width.saturating_mul(i % cols),
+            height.saturating_mul(i / cols),
+            true,
+        );
+    }
+    hide_layout_sections(
+        &mut doc,
+        &["BtnShop", "BtnHalo", "ImgInterval", "Conversion"],
+    );
     doc
 }
 
@@ -403,6 +512,9 @@ pub(crate) struct IbShopUiState {
     selected_pos: u16,
     quantity: u32,
     status_banner: Option<String>,
+    tab_scroll_offset: usize,
+    max_visible_tabs: usize,
+    nav_icon_paths: BTreeMap<u8, Vec<u8>>,
     active_tab: IbShopTab,
     cart: Vec<IbCartEntry>,
     last_pay: Vec<IbLastPayEntry>,
@@ -422,6 +534,9 @@ impl Default for IbShopUiState {
             selected_pos: 0,
             quantity: 1,
             status_banner: None,
+            tab_scroll_offset: 0,
+            max_visible_tabs: DEFAULT_TABS,
+            nav_icon_paths: BTreeMap::new(),
             active_tab: IbShopTab::default(),
             cart: Vec::new(),
             last_pay: Vec::new(),
@@ -504,7 +619,7 @@ impl IbShopUiState {
         let mut tmp = session.ib_shop_state().clone();
         tmp.set_sort(self.active_sort);
         tmp.set_page(self.active_page);
-        tmp.project_view(None, session.inventory())
+        tmp.project_view(session.ib_shop_catalog(), session.inventory())
     }
 
     pub(crate) fn add_to_cart(
@@ -520,7 +635,7 @@ impl IbShopUiState {
         }
         let want_count = session
             .ib_shop_state()
-            .resolve_item(None, sort, page, pos)
+            .resolve_item(session.ib_shop_catalog(), sort, page, pos)
             .map_or(0, |i| i.want_count);
         if let Some(existing) = self
             .cart
@@ -541,15 +656,26 @@ impl IbShopUiState {
         true
     }
 
-    fn reconcile_cart_for_page(&mut self, session: &GameSession, sort: u8, page: u8) {
+    fn reconcile_cart_for_page(
+        &mut self,
+        session: &GameSession,
+        pkt: &jx2_protocol::S2cIbShopPageSync,
+    ) {
+        let (sort, page) = (pkt.sort, pkt.page);
         self.cart.retain_mut(|entry| {
             if entry.sort != sort || entry.page != page {
                 return true;
             }
-            if let Some(item) = session
-                .ib_shop_state()
-                .resolve_item(None, sort, page, entry.pos)
-            {
+            // A replacement page invalidates removed positions even if the local catalog still has them.
+            if !pkt.is_append && usize::from(entry.pos) >= pkt.entries.len() {
+                return false;
+            }
+            if let Some(item) = session.ib_shop_state().resolve_item(
+                session.ib_shop_catalog(),
+                sort,
+                page,
+                entry.pos,
+            ) {
                 entry.want_count = item.want_count;
                 true
             } else {
@@ -706,6 +832,19 @@ impl IbShopUiState {
                 .map(extract_vip_level_thresholds)
                 .unwrap_or_default();
         }
+        self.tab_scroll_offset = 0;
+        self.max_visible_tabs = ctx
+            .shell
+            .loader()
+            .by_hash(LEGACY_IB_FRAME_HASH)
+            .map(extract_ib_frame_tab_capacity)
+            .unwrap_or(DEFAULT_TABS);
+        self.nav_icon_paths = ctx
+            .shell
+            .loader()
+            .by_hash(LEGACY_IB_NAV_HASH)
+            .map(extract_ib_nav_icons)
+            .unwrap_or_default();
         ctx.session.open_ib_shop(0x64);
         self.is_open = true;
         self.active_sort = self.active_sort.max(1);
@@ -876,6 +1015,117 @@ impl IbShopUiState {
     }
 }
 
+fn category_tab(id: u8) -> IbShopTab {
+    if id == 0 {
+        IbShopTab::Silver
+    } else {
+        IbShopTab::OtherType(id)
+    }
+}
+
+fn sync_categories(
+    screen: &mut OpenScreen,
+    sorts: &[jx2_item::IbSortCategory],
+    state: &IbShopUiState,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    let nav = screen.hash == LEGACY_IB_NAV_HASH;
+    let (prefix, count, offset) = if nav {
+        const CAPTION: &str = "Ngự các — Chọn cửa hàng";
+        if let Some(id) = screen.tree.find("txtCaption") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                if w.props.get_text("$Text").as_deref() != Some(CAPTION) {
+                    w.props.insert("$Text", RawValue::text(CAPTION));
+                }
+            }
+        }
+        ("BtnShop", NAV_SLOTS, 0)
+    } else {
+        for (name, flag, on) in [
+            (
+                "BtnNavigation",
+                WidgetFlags::CHECKED,
+                state.active_tab == IbShopTab::Navigation,
+            ),
+            (
+                "BtnCurPay",
+                WidgetFlags::CHECKED,
+                state.active_tab == IbShopTab::CurPay,
+            ),
+            (
+                "BtnLastPay",
+                WidgetFlags::CHECKED,
+                state.active_tab == IbShopTab::LastPay,
+            ),
+            (
+                "BtnForward",
+                WidgetFlags::DISABLED,
+                state.tab_scroll_offset == 0,
+            ),
+            (
+                "BtnBack",
+                WidgetFlags::DISABLED,
+                state.tab_scroll_offset >= sorts.len().saturating_sub(state.max_visible_tabs),
+            ),
+        ] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(flag, on);
+                }
+            }
+        }
+        (
+            "BtnInfoPad",
+            state.max_visible_tabs,
+            state.tab_scroll_offset,
+        )
+    };
+    let template = screen
+        .tree
+        .find(prefix)
+        .and_then(|id| screen.tree.widget(id))
+        .and_then(|w| w.props.get("Image"))
+        .cloned();
+    for i in 0..count {
+        let name = format!("{prefix}_{i}");
+        let sort = sorts.get(offset + i);
+        set_widget_visible(screen, &name, sort.is_some());
+        let Some(sort) = sort else { continue };
+        let script = if sort.sort_id == 0 {
+            SCRIPT_IB_TAB_SILVER.to_owned()
+        } else {
+            format!("{SCRIPT_IB_TAB_SORT_PREFIX}{}", sort.sort_id)
+        };
+        set_widget_button(screen, &name, Some(&script));
+        let Some(id) = screen.tree.find(&name) else {
+            continue;
+        };
+        let Some(w) = screen.tree.widget_mut(id) else {
+            continue;
+        };
+        let mut label = sort.name.as_str();
+        if nav {
+            if let Some(path) = state.nav_icon_paths.get(&sort.sort_id).filter(|path| {
+                crate::host::sprite_exists_in_pak(pak_source, jx2_vfs::hash_bytes(path))
+            }) {
+                w.props.insert("Image", RawValue::raw(path.as_slice()));
+                w.props.insert("Frame", RawValue::text("0"));
+                label = "";
+            } else if let Some(image) = template.clone() {
+                w.props.insert("Image", image);
+            }
+        } else {
+            w.flags.set(
+                WidgetFlags::CHECKED,
+                state.active_tab == category_tab(sort.sort_id),
+            );
+        }
+        w.props.insert("$Label", RawValue::text(label));
+        w.props
+            .insert("$Tip", RawValue::text(sort.description.as_str()));
+    }
+}
+
 fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
     if let Some(w) = screen.tree.widget_mut(screen.root) {
         if w.class == WndClass::WndWindow
@@ -918,19 +1168,13 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
         if screen.tree.find("BtnNavigation").is_some() {
             set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_TAB_NAV));
         }
-        if screen.tree.find("BtnInfoPad").is_some() {
-            set_widget_button(screen, "BtnInfoPad", Some(SCRIPT_IB_NEXT_SORT));
-        }
+        set_widget_button(screen, "BtnForward", Some(SCRIPT_IB_TAB_SCROLL_PREV));
+        set_widget_button(screen, "BtnBack", Some(SCRIPT_IB_TAB_SCROLL_NEXT));
         if screen.tree.find("BtnCurPay").is_some() {
             set_widget_button(screen, "BtnCurPay", Some(SCRIPT_IB_TAB_CUR_PAY));
         }
         if screen.tree.find("BtnLastPay").is_some() {
             set_widget_button(screen, "BtnLastPay", Some(SCRIPT_IB_TAB_LAST_PAY));
-        }
-    } else if screen.hash == LEGACY_IB_NAV_HASH {
-        if screen.tree.find("BtnShop").is_some() {
-            let script = format!("{SCRIPT_IB_TAB_SORT_PREFIX}1");
-            set_widget_button(screen, "BtnShop", Some(&script));
         }
     } else if screen.hash == IB_FRAME_PANEL_HASH && screen.tree.find("BtnNavigation").is_some() {
         set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_NEXT_SORT));
@@ -1079,6 +1323,16 @@ impl ParityScreenModule for IbShopUiState {
                 self.quantity = self.quantity.saturating_add(1).min(999);
                 true
             }
+            SCRIPT_IB_TAB_SCROLL_PREV => {
+                self.tab_scroll_offset = self.tab_scroll_offset.saturating_sub(1);
+                true
+            }
+            SCRIPT_IB_TAB_SCROLL_NEXT => {
+                let len = self.project_active_view(ctx.session).sorts.len();
+                self.tab_scroll_offset =
+                    (self.tab_scroll_offset + 1).min(len.saturating_sub(self.max_visible_tabs));
+                true
+            }
             SCRIPT_IB_TAB_NAV => {
                 self.switch_tab(IbShopTab::Navigation, ctx);
                 true
@@ -1190,9 +1444,25 @@ impl ParityScreenModule for IbShopUiState {
                 }
                 true
             }
-            ParityS2cEvent::IbShopSortListSync(_) => true,
+            ParityS2cEvent::IbShopSortListSync(_) => {
+                let view = self.project_active_view(ctx.session);
+                self.tab_scroll_offset = self
+                    .tab_scroll_offset
+                    .min(view.sorts.len().saturating_sub(self.max_visible_tabs));
+                if self.is_open
+                    && matches!(self.active_tab,IbShopTab::OtherType(id) if !view.sorts.iter().any(|s|s.sort_id==id))
+                {
+                    self.switch_tab(
+                        view.sorts
+                            .first()
+                            .map_or(IbShopTab::Navigation, |s| category_tab(s.sort_id)),
+                        ctx,
+                    );
+                }
+                true
+            }
             ParityS2cEvent::IbShopPageSync(pkt) => {
-                self.reconcile_cart_for_page(ctx.session, pkt.sort, pkt.page);
+                self.reconcile_cart_for_page(ctx.session, pkt);
                 true
             }
             _ => false,
@@ -1277,6 +1547,9 @@ impl ParityScreenModule for IbShopUiState {
             format!("Silver: {bag_silver} | Yinpiao: {little_yinpiao}/{big_yinpiao}");
 
         let view = self.project_active_view(ctx.session);
+        self.tab_scroll_offset = self
+            .tab_scroll_offset
+            .min(view.sorts.len().saturating_sub(self.max_visible_tabs));
         let result_text = if !self.last_result_text.is_empty() {
             self.last_result_text.as_str()
         } else {
@@ -1286,10 +1559,14 @@ impl ParityScreenModule for IbShopUiState {
         for screen in ctx.shell.screens_mut() {
             match screen.hash {
                 LEGACY_IB_FRAME_HASH | IB_FRAME_PANEL_HASH => {
+                    if screen.hash == LEGACY_IB_FRAME_HASH {
+                        sync_categories(screen, &view.sorts, self, ctx.pak_source);
+                    }
                     set_text_prop(screen, "TxtVipLevel", &vip_lvl_text);
                     set_text_prop(screen, "TxtVipExp", &vip_exp_text);
                     set_text_prop(screen, "txtResult", &frame_balance_text);
                 }
+                LEGACY_IB_NAV_HASH => sync_categories(screen, &view.sorts, self, ctx.pak_source),
                 LEGACY_IB_OTHER_TYPE_HASH => match self.active_tab {
                     IbShopTab::LastPay => {
                         set_text_prop(screen, "BigExpMp", "");
@@ -1322,7 +1599,12 @@ impl ParityScreenModule for IbShopUiState {
                             let name = ctx
                                 .session
                                 .ib_shop_state()
-                                .resolve_item(None, entry.sort, entry.page, entry.pos)
+                                .resolve_item(
+                                    ctx.session.ib_shop_catalog(),
+                                    entry.sort,
+                                    entry.page,
+                                    entry.pos,
+                                )
                                 .map_or_else(
                                     || format!("Item #{}", entry.pos),
                                     |item| item.name.clone(),
@@ -1395,6 +1677,64 @@ impl ParityScreenModule for IbShopUiState {
         }
     }
 
+    fn draw_screen_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut jx2_ui::DrawList,
+        _viewport: (i32, i32),
+        _session: &GameSession,
+        _last_cursor: PointI,
+        metrics: &dyn TextMetrics,
+    ) {
+        use jx2_ui::DrawItem;
+        if screen.hash != LEGACY_IB_FRAME_HASH {
+            return;
+        }
+        let Some(id) = screen.tree.find("txtResult") else {
+            return;
+        };
+        let Some((index, cmd)) = part
+            .items
+            .iter()
+            .enumerate()
+            .find_map(|(i, item)| match item {
+                DrawItem::Text(cmd) if cmd.widget == id => Some((i, cmd.clone())),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        // The shared emitter defers markup parsing until rendering. Keep this balance's draw commands tag-free.
+        let rich =
+            jx2_ui::render::renderer::styled_rich_text(&cmd, &jx2_text::TextContext::default());
+        let width: i32 = rich
+            .spans
+            .iter()
+            .map(|s| metrics.advance(&s.text, cmd.font))
+            .sum();
+        let remaining = (cmd.rect.width - width).max(0);
+        let mut x = cmd.rect.x
+            + match cmd.h_align {
+                1 => remaining / 2,
+                2 => remaining,
+                _ => 0,
+            };
+        part.stats.texts += rich.spans.len().saturating_sub(1);
+        part.items.splice(
+            index..=index,
+            rich.spans.into_iter().map(|span| {
+                let mut run = cmd.clone();
+                let color = span.style.color;
+                run.color = [color.r, color.g, color.b];
+                run.h_align = 0;
+                run.rect.x = x;
+                x += metrics.advance(&span.text, cmd.font);
+                run.text = span.text.into();
+                DrawItem::Text(run)
+            }),
+        );
+    }
+
     fn reset(&mut self) {
         self.is_open = false;
         self.active_sort = 1;
@@ -1407,6 +1747,9 @@ impl ParityScreenModule for IbShopUiState {
         self.last_pay.clear();
         self.last_result_text.clear();
         self.vip_thresholds.clear();
+        self.tab_scroll_offset = 0;
+        self.max_visible_tabs = DEFAULT_TABS;
+        self.nav_icon_paths.clear();
         self.preview_yaw_step = 0;
         self.preview_try_on = None;
         self.preview_action_selected = false;

@@ -251,3 +251,10 @@ Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe
   - **RC-9 (`MEDIUM`, `crates/jx2-screens/src/host/ib_shop.rs:899-975,1372-1389`):** `KUiSilverPad` tab entry is orphaned, `btnDecCount_00/01` & `btnInsCount_00/01` are unbound, and `txtDecCount_00/01` are never updated.
   - **RC-10 (`LOW`, `crates/jx2-screens/src/host/ib_shop.rs:82-101`):** Local `hide_layout_sections`/`promote_text_sections` do not update `sec.resolved`.
 - **Why existing tests missed these:** `crates/jx2-screens/tests/ib_shop_screen_tests.rs` bypassed tab/nav clicks via `ib_shop_switch_tab(...)`, mocked 1-item pages with `page_count: 1`, and only checked the single left-sidebar `ItemName` and template `txtPrice`.
+
+## Addendum (2026-12-30) — Frame rendering and replacement pages
+
+Observed during [TASK-22-102B](../tasks/FEAT-22/Task-22-102B.md) with the original PAKs and `cargo test -p jx2-screens --test ib_shop_grid_and_nav_tests` and `cargo test -p jx2-screens --test ib_shop_screen_tests`.
+
+- `crates/jx2-ui/src/render/draw_list/emit.rs:458` emits `rich.raw` for `WndRichText`. `crates/jx2-ui/src/render/renderer.rs:1002` parses the markup later in `styled_rich_text`. Promoting `txtResult` alone therefore leaves tags in the draw command. The frame can use the same parser to emit colored runs before the draw list leaves the host. The presence of markup in an intermediate command alone does not establish what appears on screen.
+- `crates/jx2-app/src/shop.rs:1297–1323` clears old positions on a replacement `0x71`, but `resolve_item` falls back to the local catalog on a missing position. In the cart reconciliation fixture, replacing two items with one left `txtPage` at `1/2` when lookup used the catalog unconditionally. Positions beyond the replacement length must be discarded before lookup. Append packets retain earlier positions.
