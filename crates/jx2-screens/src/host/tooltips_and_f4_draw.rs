@@ -58,9 +58,10 @@ pub(super) fn resolve_hovered_panel_item(
         return None;
     }
     if let Some((window_rect, _)) = world
+        .social
         .skill_ui
         .selector
-        .layout_cells(&world.session, viewport)
+        .layout_cells(&world.sim.session, viewport)
     {
         if window_rect.intersect(&viewport_rect).contains(cursor) {
             return None;
@@ -77,7 +78,7 @@ pub(super) fn resolve_hovered_panel_item(
 
     if storage::is_storage_panel_hash(top_screen.hash) {
         let (gx, gy) = storage::storage_cell_at(shell, cursor)?;
-        let view = world.session.storage_panel_view();
+        let view = world.sim.session.storage_panel_view();
         let entry = view
             .page_items
             .iter()
@@ -91,7 +92,7 @@ pub(super) fn resolve_hovered_panel_item(
         ));
     }
     if shop::is_shop_panel_hash(top_screen.hash) {
-        let view = world.session.merchant_shop_view();
+        let view = world.sim.session.merchant_shop_view();
         let slot_idx = shop::shop_cell_at(shell, cursor, view.page_items.len())?;
         let item = view.page_items.get(slot_idx)?;
         return Some((
@@ -108,13 +109,13 @@ pub(super) fn resolve_hovered_panel_item(
         ));
     }
     if equip_shop_panel::is_equip_shop_hash(top_screen.hash) {
-        let view = world.session.equip_shop_view();
+        let view = world.sim.session.equip_shop_view();
         let (good_id, key) = equip_shop_panel::hovered_equip_shop_good(
             top_screen,
             &view,
             viewport,
             cursor,
-            world.equip_shop_ui.scroll_offset,
+            world.economy.equip_shop_ui.scroll_offset,
         )?;
         return Some((
             PanelItemHoverKey::EquipShop {
@@ -126,7 +127,7 @@ pub(super) fn resolve_hovered_panel_item(
         ));
     }
     if trade::is_trade_panel_hash(top_screen.hash) {
-        let view = world.session.trade_view();
+        let view = world.sim.session.trade_view();
         let (is_self, item_id) = trade::hovered_trade_item(top_screen, &view, viewport, cursor)?;
         let key = if is_self {
             PanelItemHoverKey::TradeSelf {
@@ -142,8 +143,8 @@ pub(super) fn resolve_hovered_panel_item(
         return Some((key, top_screen.root));
     }
     if stall::is_stall_manage_hash(top_screen.hash) || stall::is_stall_buy_hash(top_screen.hash) {
-        let seller_view = world.session.seller_stall_view();
-        let buyer_view = world.session.buyer_stall_view();
+        let seller_view = world.sim.session.seller_stall_view();
+        let buyer_view = world.sim.session.buyer_stall_view();
         let (is_seller, item_id) =
             stall::hovered_stall_item(top_screen, &seller_view, &buyer_view, viewport, cursor)?;
         let key = if is_seller {
@@ -162,15 +163,15 @@ pub(super) fn resolve_hovered_panel_item(
     if top_screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
         let (col, item_id) = skill_screen::hovered_quickbar_item(
             top_screen,
-            &world.session,
-            &world.skill_ui,
+            &world.sim.session,
+            &world.social.skill_ui,
             viewport,
             cursor,
         )?;
         return Some((
             PanelItemHoverKey::QuickBar {
                 screen: top_screen.id,
-                page: world.skill_ui.quickbar_page,
+                page: world.social.skill_ui.quickbar_page,
                 col,
                 item_id,
             },
@@ -188,7 +189,7 @@ pub(super) fn draw_panel_item_tooltip_overlay(
     list: &mut DrawList,
     metrics: &dyn TextMetrics,
 ) -> bool {
-    let Some(visible_key) = world.panel_item_tooltips.visible(now_ms) else {
+    let Some(visible_key) = world.viewport.panel_item_tooltips.visible(now_ms) else {
         return false;
     };
     let Some((live_key, widget_id)) = resolve_hovered_panel_item(shell, world, cursor) else {
@@ -200,21 +201,21 @@ pub(super) fn draw_panel_item_tooltip_overlay(
 
     let lines = match visible_key {
         PanelItemHoverKey::Storage { item_id, .. } => {
-            let view = world.session.storage_panel_view();
+            let view = world.sim.session.storage_panel_view();
             let Some(entry) = view.page_items.iter().find(|e| e.item.id == item_id) else {
                 return false;
             };
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 entry.item.key,
                 Some(&entry.item),
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 None,
             )
         }
         PanelItemHoverKey::Shop { slot_idx, key, .. } => {
-            let view = world.session.merchant_shop_view();
+            let view = world.sim.session.merchant_shop_view();
             let Some(item) = view.page_items.get(slot_idx) else {
                 return false;
             };
@@ -229,98 +230,103 @@ pub(super) fn draw_panel_item_tooltip_overlay(
             let offer_price = (item.unit_price_copper > 0)
                 .then(|| i32::try_from(item.unit_price_copper).unwrap_or(i32::MAX));
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 key,
                 None,
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 offer_price,
             )
         }
         PanelItemHoverKey::EquipShop { good_id, key, .. } => {
-            let view = world.session.equip_shop_view();
+            let view = world.sim.session.equip_shop_view();
             if !view.page_goods.iter().any(|g| g.good_id == good_id) {
                 return false;
             }
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 key,
                 None,
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 None,
             )
         }
         PanelItemHoverKey::TradeSelf { item_id, .. } => {
-            let view = world.session.trade_view();
+            let view = world.sim.session.trade_view();
             let Some(entry) = view.self_items.iter().find(|e| e.item.id == item_id) else {
                 return false;
             };
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 entry.item.key,
                 Some(&entry.item),
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 None,
             )
         }
         PanelItemHoverKey::TradePartner { item_id, .. } => {
-            let view = world.session.trade_view();
+            let view = world.sim.session.trade_view();
             let Some(entry) = view.partner_items.iter().find(|e| e.item.id == item_id) else {
                 return false;
             };
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 entry.item.key,
                 Some(&entry.item),
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 None,
             )
         }
         PanelItemHoverKey::StallSeller { item_id, .. } => {
-            let view = world.session.seller_stall_view();
+            let view = world.sim.session.seller_stall_view();
             let Some(entry) = view.items.iter().find(|e| e.item.id == item_id) else {
                 return false;
             };
             let offer_price = (entry.price_copper > 0)
                 .then(|| i32::try_from(entry.price_copper).unwrap_or(i32::MAX));
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 entry.item.key,
                 Some(&entry.item),
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 offer_price,
             )
         }
         PanelItemHoverKey::StallBuyer { item_id, .. } => {
-            let view = world.session.buyer_stall_view();
+            let view = world.sim.session.buyer_stall_view();
             let Some(entry) = view.items.iter().find(|e| e.item.id == item_id) else {
                 return false;
             };
             let offer_price = (entry.price_copper > 0)
                 .then(|| i32::try_from(entry.price_copper).unwrap_or(i32::MAX));
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 entry.item.key,
                 Some(&entry.item),
                 false,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 offer_price,
             )
         }
         PanelItemHoverKey::QuickBar { item_id, .. } => {
-            let Some(placed) = world.session.inventory().and_then(|inv| inv.item(item_id)) else {
+            let Some(placed) = world
+                .sim
+                .session
+                .inventory()
+                .and_then(|inv| inv.item(item_id))
+            else {
                 return false;
             };
             jx2_ui::build_item_tooltip_lines_for_session(
-                &world.session,
+                &world.sim.session,
                 placed.item.key,
                 Some(&placed.item),
                 placed.location.room == jx2_item::ROOM_EQUIP,
-                world.tables.as_ref(),
+                world.sim.tables.as_ref(),
                 None,
             )
         }

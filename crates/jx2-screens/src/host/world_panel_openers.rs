@@ -20,10 +20,10 @@ pub(super) fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &
 
 pub(super) fn maybe_trigger_initial_guild_sync(world: &mut WorldItems, connected: bool) {
     if connected
-        && !world.guild_ui.initial_sync_sent
-        && !world.session.request_initial_guild_sync().is_empty()
+        && !world.social.guild_ui.initial_sync_sent
+        && !world.sim.session.request_initial_guild_sync().is_empty()
     {
-        world.guild_ui.initial_sync_sent = true;
+        world.social.guild_ui.initial_sync_sent = true;
     }
 }
 
@@ -46,7 +46,7 @@ pub(super) fn toggle_guild_panel_inner(
     if result.opened.is_some_and(guild::is_guild_panel_hash)
         || result.closed.is_some_and(guild::is_guild_panel_hash)
     {
-        world.guild_ui.reset_panel_state();
+        world.social.guild_ui.reset_panel_state();
         if let Some(opened_hash) = result.opened {
             if opened_hash == guild::LEGACY_GUILD_PANEL_HASH {
                 if let Some(screen) = shell
@@ -60,12 +60,12 @@ pub(super) fn toggle_guild_panel_inner(
             guild::sync_guild_edit_visibility(
                 shell,
                 matches!(
-                    world.session.guild_view(),
+                    world.sim.session.guild_view(),
                     jx2_social::GuildPanelView::MemberSummary { .. }
                 ),
-                world.guild_ui.active_tab,
+                world.social.guild_ui.active_tab,
             );
-            guild::sync_legacy_online_checkbox(shell, world.guild_ui.online_only);
+            guild::sync_legacy_online_checkbox(shell, world.social.guild_ui.online_only);
         }
         return true;
     }
@@ -120,17 +120,17 @@ impl ScreenHost {
             return Err(TradeError::Disconnected);
         };
         if !self.game_transport.is_connected() {
-            world.trade_ui.status_banner =
+            world.economy.trade_ui.status_banner =
                 Some(trade::format_trade_error(TradeError::Disconnected));
             return Err(TradeError::Disconnected);
         }
-        match world.session.request_trade(target_dw_id) {
+        match world.sim.session.request_trade(target_dw_id) {
             Ok(_) => {
-                world.trade_ui.status_banner = None;
+                world.economy.trade_ui.status_banner = None;
                 Ok(())
             }
             Err(err) => {
-                world.trade_ui.status_banner = Some(trade::format_trade_error(err));
+                world.economy.trade_ui.status_banner = Some(trade::format_trade_error(err));
                 Err(err)
             }
         }
@@ -151,14 +151,14 @@ impl ScreenHost {
         let changed = if is_open {
             let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_MANAGE_PANEL_HASH);
             let _ = close_screen_by_hash(&mut self.shell, stall::STALL_MANAGE_PANEL_HASH);
-            world.session.stall_close_manage();
-            world.stall_ui.mark_price_target_item_id = None;
-            world.stall_ui.mark_price_draft_copper = 0;
-            world.stall_ui.price_modal_edits_synced = None;
-            world.stall_ui.status_banner = None;
+            world.sim.session.stall_close_manage();
+            world.economy.stall_ui.mark_price_target_item_id = None;
+            world.economy.stall_ui.mark_price_draft_copper = 0;
+            world.economy.stall_ui.price_modal_edits_synced = None;
+            world.economy.stall_ui.status_banner = None;
             true
         } else {
-            world.session.stall_open_manage();
+            world.sim.session.stall_open_manage();
             let opened = open_preferred_world_screen(
                 &mut self.shell,
                 self.pak_source.as_ref(),
@@ -168,16 +168,16 @@ impl ScreenHost {
                 false,
             )
             .is_some();
-            let view = world.session.seller_stall_view();
-            world.stall_ui.banner_draft = view.banner.clone();
-            world.stall_ui.status_banner = None;
-            stall::sync_manage_banner_edit(&mut self.shell, &view, &mut world.stall_ui);
-            let buyer_view = world.session.buyer_stall_view();
+            let view = world.sim.session.seller_stall_view();
+            world.economy.stall_ui.banner_draft = view.banner.clone();
+            world.economy.stall_ui.status_banner = None;
+            stall::sync_manage_banner_edit(&mut self.shell, &view, &mut world.economy.stall_ui);
+            let buyer_view = world.sim.session.buyer_stall_view();
             stall::sync_legacy_stall_widgets(
                 &mut self.shell,
                 &view,
                 &buyer_view,
-                &mut world.stall_ui,
+                &mut world.economy.stall_ui,
             );
             opened
         };
@@ -190,17 +190,17 @@ impl ScreenHost {
             return Err(StallError::Disconnected);
         };
         if !self.game_transport.is_connected() {
-            world.stall_ui.status_banner =
+            world.economy.stall_ui.status_banner =
                 Some(stall::format_stall_error(StallError::Disconnected));
             return Err(StallError::Disconnected);
         }
-        match world.session.stall_inspect(seller_dw_id) {
+        match world.sim.session.stall_inspect(seller_dw_id) {
             Ok(_) => {
-                world.stall_ui.status_banner = None;
+                world.economy.stall_ui.status_banner = None;
                 Ok(())
             }
             Err(err) => {
-                world.stall_ui.status_banner = Some(stall::format_stall_error(err));
+                world.economy.stall_ui.status_banner = Some(stall::format_stall_error(err));
                 Err(err)
             }
         }
@@ -252,7 +252,7 @@ impl ScreenHost {
             }
         }
         maybe_trigger_initial_guild_sync(world, connected);
-        guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
+        guild::sync_legacy_online_checkbox(&mut self.shell, world.social.guild_ui.online_only);
         self.sync_legacy_party_hud_visibility();
         true
     }
@@ -280,8 +280,8 @@ impl ScreenHost {
         {
             if close_screen_by_hash(&mut self.shell, crate::world_map::LEGACY_WORLD_MAP_HASH) {
                 if let Some(world) = self.world.as_mut() {
-                    world.world_map_search = crate::world_map::WorldMapSearchState::default();
-                    world.world_map_tooltips.hide();
+                    world.map.world_map_search = crate::world_map::WorldMapSearchState::default();
+                    world.map.world_map_tooltips.hide();
                 }
                 result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
             } else {
@@ -309,7 +309,7 @@ impl ScreenHost {
                     );
                 }
             } else {
-                world.world_map.toggle();
+                world.map.world_map.toggle();
             }
             result.consumed = true;
             result.redraw = true;
@@ -338,8 +338,8 @@ impl ScreenHost {
             let target_dw_id = self
                 .world
                 .as_ref()
-                .and_then(|world| world.session.sim.world.selected_entity())
-                .and_then(|k| self.world.as_ref()?.session.sim.world.get(k))
+                .and_then(|world| world.sim.session.sim.world.selected_entity())
+                .and_then(|k| self.world.as_ref()?.sim.session.sim.world.get(k))
                 .map(|e| e.dw_id);
             match target_dw_id {
                 Some(dw_id) => {
@@ -350,6 +350,7 @@ impl ScreenHost {
                 None => {
                     if let Some(world) = self.world.as_mut() {
                         world
+                            .sim
                             .session
                             .push_system_message("Select a player to trade with.");
                         result.consumed = true;
@@ -375,7 +376,7 @@ impl ScreenHost {
             let storage_open = self
                 .world
                 .as_ref()
-                .is_some_and(|world| world.session.storage_panel_view().is_open);
+                .is_some_and(|world| world.sim.session.storage_panel_view().is_open);
             if storage_open {
                 let _ = open_preferred_world_screen(
                     &mut self.shell,
@@ -389,6 +390,7 @@ impl ScreenHost {
                 result.redraw = true;
             } else if let Some(world) = self.world.as_mut() {
                 world
+                    .sim
                     .session
                     .push_system_message("Storage is only available at a storage NPC.");
                 result.consumed = true;

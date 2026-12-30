@@ -74,7 +74,7 @@ impl ScreenHost {
         let mut handled_map_click = false;
         if (!result.consumed || allow_regional_click)
             && !over_map_button
-            && (world.world_map.is_open() || legacy_regional_panel.is_some())
+            && (world.map.world_map.is_open() || legacy_regional_panel.is_some())
             && !had_modal
             && !self.shell.has_modal()
         {
@@ -102,36 +102,38 @@ impl ScreenHost {
                 let (jpg_hash, jpg_size) = resolve_radar_meta(self.pak_source.as_ref(), world);
                 let hit_portal = legacy_regional_panel
                     .and(jpg_size)
-                    .zip(u16::try_from(world.session.sim.world.subworld.subworld_id).ok())
+                    .zip(u16::try_from(world.sim.session.sim.world.subworld.subworld_id).ok())
                     .and_then(|(size, cur_map_id)| {
                         let hotspots = world
+                            .map
                             .map_links_by_id
                             .get(&cur_map_id)
                             .map(Vec::as_slice)
                             .unwrap_or(&[]);
-                        let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                        let traffic = world.map.search_catalog.traffic_for_map(cur_map_id);
                         crate::world_map::hit_regional_map_portal(
                             panel, size, hotspots, traffic, pointer,
                         )
                     });
                 if let Some(target) = hit_portal {
-                    if u32::from(target) != world.session.sim.world.subworld.subworld_id {
-                        let _ = world.session.start_cross_map_auto_move_to_map(target);
+                    if u32::from(target) != world.sim.session.sim.world.subworld.subworld_id {
+                        let _ = world.sim.session.start_cross_map_auto_move_to_map(target);
                     }
                 } else {
                     let mps_bounds = legacy_regional_panel
                         .and_then(|_| {
                             jpg_hash.and(jpg_size).and_then(|size| {
                                 crate::minimap::minimap_jpg_mps_bounds(
-                                    world.map_runtime.minimap_lt_region(),
-                                    world.map_runtime.active_wor(),
+                                    world.map.map_runtime.minimap_lt_region(),
+                                    world.map.map_runtime.active_wor(),
                                     size,
                                 )
                             })
                         })
-                        .or_else(|| world.session.active_map_mps_bounds())
+                        .or_else(|| world.sim.session.active_map_mps_bounds())
                         .or_else(|| {
                             world
+                                .map
                                 .map_runtime
                                 .active_wor()
                                 .and_then(crate::minimap::wor_mps_bounds)
@@ -142,14 +144,16 @@ impl ScreenHost {
                         {
                             if let Some(dest) = proj.screen_to_mps(pointer) {
                                 if let Ok(current_map_id) =
-                                    u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                    u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
                                 {
                                     match world
+                                        .sim
                                         .session
                                         .start_cross_map_auto_move(current_map_id, dest)
                                     {
                                         Ok(()) => {
                                             world
+                                                .map
                                                 .world_map
                                                 .set_last_dest(Some((current_map_id, dest)));
                                         }
@@ -162,8 +166,11 @@ impl ScreenHost {
                                             );
                                         }
                                     }
-                                } else if matches!(world.session.request_automove(dest), Ok(true)) {
-                                    world.world_map.set_last_dest(None);
+                                } else if matches!(
+                                    world.sim.session.request_automove(dest),
+                                    Ok(true)
+                                ) {
+                                    world.map.world_map.set_last_dest(None);
                                 }
                             }
                         }
@@ -214,53 +221,60 @@ impl ScreenHost {
                         screen.tree.cancel_drag_and_capture();
                     }
                     if let (Some((_, local_mps)), Some(wor)) = (
-                        crate::minimap::minimap_player_position(&world.session),
-                        world.map_runtime.active_wor(),
+                        crate::minimap::minimap_player_position(&world.sim.session),
+                        world.map.map_runtime.active_wor(),
                     ) {
                         let (_, jpg_size) = resolve_radar_meta(self.pak_source.as_ref(), world);
                         let hit_portal =
-                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                            u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
                                 .ok()
                                 .and_then(|cur_map_id| {
                                     let hotspots = world
+                                        .map
                                         .map_links_by_id
                                         .get(&cur_map_id)
                                         .map(Vec::as_slice)
                                         .unwrap_or(&[]);
-                                    let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                                    let traffic =
+                                        world.map.search_catalog.traffic_for_map(cur_map_id);
                                     crate::minimap::hit_compact_minimap_portal(
                                         pointer,
                                         panel,
                                         local_mps,
                                         wor,
-                                        world.map_runtime.minimap_lt_region(),
+                                        world.map.map_runtime.minimap_lt_region(),
                                         jpg_size,
                                         hotspots,
                                         traffic,
                                     )
                                 });
                         if let Some(target) = hit_portal {
-                            if u32::from(target) != world.session.sim.world.subworld.subworld_id {
-                                let _ = world.session.start_cross_map_auto_move_to_map(target);
+                            if u32::from(target) != world.sim.session.sim.world.subworld.subworld_id
+                            {
+                                let _ = world.sim.session.start_cross_map_auto_move_to_map(target);
                             }
                         } else if let Some(dest_mps) = crate::minimap::screen_to_mps_compact_minimap(
                             pointer,
                             panel,
                             local_mps,
                             wor,
-                            world.map_runtime.minimap_lt_region(),
+                            world.map.map_runtime.minimap_lt_region(),
                             jpg_size,
                         ) {
                             let dest = (dest_mps.x, dest_mps.y);
                             if let Ok(current_map_id) =
-                                u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
                             {
                                 match world
+                                    .sim
                                     .session
                                     .start_cross_map_auto_move(current_map_id, dest)
                                 {
                                     Ok(()) => {
-                                        world.world_map.set_last_dest(Some((current_map_id, dest)));
+                                        world
+                                            .map
+                                            .world_map
+                                            .set_last_dest(Some((current_map_id, dest)));
                                     }
                                     Err(err) => {
                                         tracing::debug!(
@@ -271,8 +285,8 @@ impl ScreenHost {
                                         );
                                     }
                                 }
-                            } else if matches!(world.session.request_automove(dest), Ok(true)) {
-                                world.world_map.set_last_dest(None);
+                            } else if matches!(world.sim.session.request_automove(dest), Ok(true)) {
+                                world.map.world_map.set_last_dest(None);
                             }
                         }
                     }
@@ -299,24 +313,26 @@ impl ScreenHost {
                     crate::world_map::handle_world_map_search_click(
                         screen,
                         pointer,
-                        &mut world.world_map_search,
-                        &world.search_catalog,
+                        &mut world.map.world_map_search,
+                        &world.map.search_catalog,
                     )
                 };
                 if let Some(pick) = pick {
                     if let crate::world_map::WorldMapSearchPick::Npc { map_id, mps } = pick {
                         let _ = world
+                            .sim
                             .session
                             .start_cross_map_auto_move(map_id, (mps.x, mps.y));
                         world
+                            .map
                             .world_map
                             .set_last_dest(Some((map_id, (mps.x, mps.y))));
                     }
                     let screen = &mut self.shell.screens_mut()[screen_idx];
                     crate::world_map::sync_world_map_search_widgets(
                         screen,
-                        &world.world_map_search,
-                        &world.search_catalog,
+                        &world.map.world_map_search,
+                        &world.map.search_catalog,
                     );
                     world_map_search_clicked = true;
                     result.consumed = true;
@@ -337,6 +353,7 @@ impl ScreenHost {
                     crate::world_map::hit_legacy_world_map_entry(
                         s,
                         world
+                            .map
                             .map_links_by_id
                             .get(&0)
                             .map(Vec::as_slice)
@@ -354,8 +371,9 @@ impl ScreenHost {
                 {
                     screen.tree.cancel_drag_and_capture();
                 }
-                if u32::from(target_map_id) != world.session.sim.world.subworld.subworld_id {
+                if u32::from(target_map_id) != world.sim.session.sim.world.subworld.subworld_id {
                     let _ = world
+                        .sim
                         .session
                         .start_cross_map_auto_move_to_map(target_map_id);
                 }
@@ -364,12 +382,12 @@ impl ScreenHost {
             }
         }
         if !self.shell.has_modal() {
-            match world.session.npc_dialog_view() {
+            match world.sim.session.npc_dialog_view() {
                 Some(view @ ActiveNpcDialogView::Say { .. }) => {
                     if let Some(idx) =
                         npc_dialog_panel::hit_msg_sel_row(&self.shell, pointer, &view, metrics)
                     {
-                        let _ = world.session.npc_dialog_confirm_option(idx);
+                        let _ = world.sim.session.npc_dialog_confirm_option(idx);
                         let _ = close_screen_by_hash(
                             &mut self.shell,
                             npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH,
@@ -385,9 +403,9 @@ impl ScreenHost {
                 Some(ActiveNpcDialogView::Talk { .. })
                     if npc_dialog_panel::hit_talk_info_panel(&self.shell, pointer) =>
                 {
-                    if world.session.npc_dialog_advance_talk() {
-                        let dialog_view = world.session.npc_dialog_view();
-                        let input_view = world.session.common_input_view().cloned();
+                    if world.sim.session.npc_dialog_advance_talk() {
+                        let dialog_view = world.sim.session.npc_dialog_view();
+                        let input_view = world.sim.session.common_input_view().cloned();
                         npc_dialog_panel::sync_npc_dialog_widgets(
                             &mut self.shell,
                             dialog_view.as_ref(),
@@ -396,8 +414,8 @@ impl ScreenHost {
                         );
                         npc_dialog_panel::sync_talk_portrait_widget(
                             &mut self.shell,
-                            world.session.npc_dialog_talk_portrait_spr(),
-                            world.session.npc_dialog_talk_speaker_npc_id(),
+                            world.sim.session.npc_dialog_talk_portrait_spr(),
+                            world.sim.session.npc_dialog_talk_speaker_npc_id(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     } else {
@@ -419,7 +437,7 @@ impl ScreenHost {
                 }
                 _ => {}
             }
-            if !result.consumed && world.session.countdown_dialog_view().is_some() {
+            if !result.consumed && world.sim.session.countdown_dialog_view().is_some() {
                 let hit_choice = self
                     .shell
                     .screens()
@@ -428,7 +446,7 @@ impl ScreenHost {
                     .find(|s| npc_dialog_panel::is_countdown_dialog_hash(s.hash))
                     .and_then(|s| npc_dialog_panel::hit_countdown_button(s, pointer));
                 if let Some(choice) = hit_choice {
-                    let _ = world.session.confirm_countdown_choice(choice);
+                    let _ = world.sim.session.confirm_countdown_choice(choice);
                     let _ = close_screen_by_hash(
                         &mut self.shell,
                         npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
@@ -443,13 +461,18 @@ impl ScreenHost {
             }
         }
         if !result.consumed && !had_modal && !self.shell.has_modal() {
-            let party_hud_members = world.session.party_hud_members();
-            let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+            let party_hud_members = world.sim.session.party_hud_members();
+            let local_dw_id = skill_screen::local_player_dw_id(&world.sim.session);
             if let Some(member) =
                 party::hit_party_hud_member(&self.shell, &party_hud_members, local_dw_id, pointer)
             {
                 if modifiers.control {
-                    let _ = world.session.sim.world.select_entity_by_dw_id(member.dw_id);
+                    let _ = world
+                        .sim
+                        .session
+                        .sim
+                        .world
+                        .select_entity_by_dw_id(member.dw_id);
                 } else {
                     let _ = prefill_chat_input(
                         &mut self.shell,
@@ -470,7 +493,7 @@ impl ScreenHost {
             && !self.shell.is_input_consumed_at(pointer)
         {
             if let Some(sk) = mouse_event_to_shortcut(MouseButton::Left, modifiers) {
-                let cmds = match world.shortcuts.trigger_key(sk) {
+                let cmds = match world.shortcut.shortcuts.trigger_key(sk) {
                     Ok(cmds) => cmds,
                     Err(err) => {
                         tracing::warn!(
@@ -498,60 +521,67 @@ impl ScreenHost {
             && !self.shell.is_input_consumed_at(pointer)
         {
             sync_world_camera_to_local_player(world);
-            let stalling_body =
-                player_interact::pick_world_other_player(&world.session, &world.camera, pointer)
-                    .filter(|(_, _, can_inspect_stall)| *can_inspect_stall)
-                    .map(|(seller_dw_id, _, _)| seller_dw_id);
+            let stalling_body = player_interact::pick_world_other_player(
+                &world.sim.session,
+                &world.sim.camera,
+                pointer,
+            )
+            .filter(|(_, _, can_inspect_stall)| *can_inspect_stall)
+            .map(|(seller_dw_id, _, _)| seller_dw_id);
             if let Some(seller_dw_id) = stalling_body.or_else(|| {
-                player_interact::pick_world_stall_banner(&world.session, &world.camera, pointer)
+                player_interact::pick_world_stall_banner(
+                    &world.sim.session,
+                    &world.sim.camera,
+                    pointer,
+                )
             }) {
                 pending.stall_inspect = Some(seller_dw_id);
                 result.consumed = true;
                 result.redraw = true;
             } else if let Some(dw_id) =
-                world_picking::pick_world_entity(&world.session, &world.camera, pointer)
+                world_picking::pick_world_entity(&world.sim.session, &world.sim.camera, pointer)
             {
-                let is_hostile = is_world_entity_hostile(&world.session, dw_id);
+                let is_hostile = is_world_entity_hostile(&world.sim.session, dw_id);
                 let is_friendly_npc =
-                    !is_hostile && is_world_entity_dialog_npc(&world.session, dw_id);
+                    !is_hostile && is_world_entity_dialog_npc(&world.sim.session, dw_id);
                 if is_hostile {
-                    let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                    let _ = world.sim.session.sim.world.select_entity_by_dw_id(dw_id);
                     if let Some(audio) = self.audio.as_ref() {
                         audio.play_ui_sfx(8);
                     }
-                    let outcome = world.session.handle_combat_action(
+                    let outcome = world.sim.session.handle_combat_action(
                         CombatAction::MouseAction { logical },
-                        &world.camera,
+                        &world.sim.camera,
                         Some(dw_id),
                         None,
                     );
                     push_cast_rejection_notice(world, outcome, now_ms);
                     result.consumed = true;
                     result.redraw = true;
-                } else if is_friendly_npc && world.session.request_talk_to_npc(dw_id).is_ok() {
+                } else if is_friendly_npc && world.sim.session.request_talk_to_npc(dw_id).is_ok() {
                     if let Some(audio) = self.audio.as_ref() {
                         audio.play_ui_sfx(8);
                     }
                     result.consumed = true;
                     result.redraw = true;
                 } else {
-                    let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                    let _ = world.sim.session.sim.world.select_entity_by_dw_id(dw_id);
                     result.redraw = true;
                 }
             } else if let Some(obj_id) =
-                world_picking::pick_ground_object(&world.session, &world.camera, pointer)
+                world_picking::pick_ground_object(&world.sim.session, &world.sim.camera, pointer)
             {
-                let _ = world.session.request_pick_obj(obj_id);
+                let _ = world.sim.session.request_pick_obj(obj_id);
                 result.consumed = true;
                 result.redraw = true;
             } else {
-                if world.session.sim.world.local_player.is_some() {
-                    world.left_world_move_held = true;
-                    world.last_hold_move_ms = now_ms;
+                if world.sim.session.sim.world.local_player.is_some() {
+                    world.viewport.left_world_move_held = true;
+                    world.viewport.last_hold_move_ms = now_ms;
                 }
-                let outcome = world.session.handle_combat_action(
+                let outcome = world.sim.session.handle_combat_action(
                     CombatAction::MouseAction { logical },
-                    &world.camera,
+                    &world.sim.camera,
                     None,
                     None,
                 );
@@ -583,8 +613,8 @@ impl ScreenHost {
                 button: MouseButton::Right,
                 logical,
             } => {
-                world.left_world_move_held = false;
-                if clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui) {
+                world.viewport.left_world_move_held = false;
+                if clear_pending_skill_drag(&mut self.shell, &mut world.social.skill_ui) {
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -596,7 +626,7 @@ impl ScreenHost {
                     && !self.shell.is_input_consumed_at(pointer)
                 {
                     if let Some(sk) = mouse_event_to_shortcut(MouseButton::Right, modifiers) {
-                        let cmds = match world.shortcuts.trigger_key(sk) {
+                        let cmds = match world.shortcut.shortcuts.trigger_key(sk) {
                             Ok(cmds) => cmds,
                             Err(err) => {
                                 tracing::warn!(
@@ -626,13 +656,13 @@ impl ScreenHost {
                     if modifiers.control {
                         if let Some((target_dw_id, target_name, can_inspect_stall)) =
                             player_interact::pick_world_other_player(
-                                &world.session,
-                                &world.camera,
+                                &world.sim.session,
+                                &world.sim.camera,
                                 pointer,
                             )
                         {
-                            let party_role = world.session.party_view().role;
-                            world.player_menu =
+                            let party_role = world.sim.session.party_view().role;
+                            world.social.player_menu =
                                 Some(player_interact::ExtendedPlayerSocialMenuState {
                                     target_dw_id,
                                     target_name,
@@ -645,30 +675,32 @@ impl ScreenHost {
                                 });
                             result.consumed = true;
                             result.redraw = true;
-                        } else if world.player_menu.take().is_some() {
+                        } else if world.social.player_menu.take().is_some() {
                             result.redraw = true;
                         }
-                    } else if world.player_menu.take().is_some() {
+                    } else if world.social.player_menu.take().is_some() {
                         result.consumed = true;
                         result.redraw = true;
                     } else {
                         let picked = world_picking::pick_world_entity_for_right_skill(
-                            &world.session,
-                            &world.camera,
+                            &world.sim.session,
+                            &world.sim.camera,
                             pointer,
                         );
                         if let Some(dw_id) = picked {
-                            let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                            let _ = world.sim.session.sim.world.select_entity_by_dw_id(dw_id);
                         }
                         let action = if modifiers.shift {
                             CombatAction::MouseForce1Continue { logical: *logical }
                         } else {
                             CombatAction::MouseForce1 { logical: *logical }
                         };
-                        let outcome =
-                            world
-                                .session
-                                .handle_combat_action(action, &world.camera, picked, None);
+                        let outcome = world.sim.session.handle_combat_action(
+                            action,
+                            &world.sim.camera,
+                            picked,
+                            None,
+                        );
                         push_cast_rejection_notice(world, outcome, now_ms);
                         result.consumed = true;
                         result.redraw = true;
@@ -687,7 +719,7 @@ impl ScreenHost {
                     && !self.shell.is_input_consumed_at(pointer)
                 {
                     if let Some(sk) = mouse_event_to_shortcut(MouseButton::Middle, modifiers) {
-                        let cmds = match world.shortcuts.trigger_key(sk) {
+                        let cmds = match world.shortcut.shortcuts.trigger_key(sk) {
                             Ok(cmds) => cmds,
                             Err(err) => {
                                 tracing::warn!(
@@ -712,15 +744,15 @@ impl ScreenHost {
                 button: MouseButton::Left,
                 ..
             } => {
-                world.left_world_move_held = false;
-                if let Some(drag) = world.storage_ui.pending_drag.take() {
+                world.viewport.left_world_move_held = false;
+                if let Some(drag) = world.economy.storage_ui.pending_drag.take() {
                     let dragged = (self.last_cursor.x - drag.origin.x).abs() >= DRAG_THRESHOLD
                         || (self.last_cursor.y - drag.origin.y).abs() >= DRAG_THRESHOLD;
                     if dragged
                         && !self.shell.has_modal()
-                        && world.session.storage_panel_view().is_open
+                        && world.sim.session.storage_panel_view().is_open
                     {
-                        let storage_view = world.session.storage_panel_view();
+                        let storage_view = world.sim.session.storage_panel_view();
                         if let Some((gx, gy)) =
                             storage::storage_cell_at(&self.shell, self.last_cursor)
                         {
@@ -747,7 +779,7 @@ impl ScreenHost {
                             if let Some((bx, by)) = f4_bag_cell_at_for_page(
                                 &self.shell,
                                 self.last_cursor,
-                                world.controller.ext_bag_page(),
+                                world.economy.controller.ext_bag_page(),
                             ) {
                                 let target = InventoryLocation {
                                     room: ROOM_BAG,
@@ -772,19 +804,19 @@ impl ScreenHost {
                 }
             }
             InputEvent::MouseMove { logical, .. } => {
-                if world.skill_ui.pending_drag.is_some() {
+                if world.social.skill_ui.pending_drag.is_some() {
                     result.redraw = true;
                 }
                 let pointer = PointI::from(*logical);
                 let sys_msg_hit = visible_sys_msg_slot(&self.shell, pointer);
-                if world.sys_msg_centre.set_hovered_slot(sys_msg_hit) {
+                if world.sim.sys_msg_centre.set_hovered_slot(sys_msg_hit) {
                     if let Some(s) = self
                         .shell
                         .screens_mut()
                         .iter_mut()
                         .find(|s| s.hash == world_huds::LEGACY_SYS_MSG_CENTRE_HASH)
                     {
-                        world_huds::sync_sys_msg_centre_hud(s, &world.sys_msg_centre);
+                        world_huds::sync_sys_msg_centre_hud(s, &world.sim.sys_msg_centre);
                     }
                     result.redraw = true;
                 }
@@ -792,6 +824,7 @@ impl ScreenHost {
                 let next_panel_item_hover =
                     resolve_hovered_panel_item(&self.shell, world, pointer).map(|(k, _)| k);
                 if world
+                    .viewport
                     .panel_item_tooltips
                     .update(next_panel_item_hover, now_ms)
                 {
@@ -809,6 +842,7 @@ impl ScreenHost {
                         .filter(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
                         .and_then(|s| {
                             let hotspots = world
+                                .map
                                 .map_links_by_id
                                 .get(&0)
                                 .map(Vec::as_slice)
@@ -816,41 +850,43 @@ impl ScreenHost {
                             crate::world_map::hit_legacy_world_map_hover_tooltip(
                                 s,
                                 hotspots,
-                                &world.search_catalog,
+                                &world.map.search_catalog,
                                 pointer,
                             )
                             .map(|(id, _)| id)
                         })
                 };
-                if world.world_map_tooltips.update(next_wm_hover, now_ms) {
+                if world.map.world_map_tooltips.update(next_wm_hover, now_ms) {
                     result.redraw = true;
                 }
                 let next_skill_hover = skill_screen::resolve_hovered_skill(
                     &self.shell,
-                    &world.session,
-                    &world.skill_ui,
+                    &world.sim.session,
+                    &world.social.skill_ui,
                     pointer,
                 );
-                if world.skill_ui.hovered_skill != next_skill_hover || next_skill_hover.is_some() {
-                    world.skill_ui.hovered_skill = next_skill_hover;
+                if world.social.skill_ui.hovered_skill != next_skill_hover
+                    || next_skill_hover.is_some()
+                {
+                    world.social.skill_ui.hovered_skill = next_skill_hover;
                     result.redraw = true;
                 }
                 let next_book_hover = skill_screen::resolve_hovered_book_appendix(
                     &self.shell,
-                    &world.session,
-                    &world.skill_ui,
+                    &world.sim.session,
+                    &world.social.skill_ui,
                     pointer,
                 );
-                if world.skill_ui.hovered_book_appendix != next_book_hover
+                if world.social.skill_ui.hovered_book_appendix != next_book_hover
                     || next_book_hover.is_some()
                 {
-                    world.skill_ui.hovered_book_appendix = next_book_hover;
+                    world.social.skill_ui.hovered_book_appendix = next_book_hover;
                     result.redraw = true;
                 }
                 if !self.shell.has_modal()
                     && npc_dialog_panel::hover_msg_sel_row(
                         &self.shell,
-                        &mut world.session,
+                        &mut world.sim.session,
                         pointer,
                         metrics,
                     )
@@ -858,8 +894,8 @@ impl ScreenHost {
                     result.redraw = true;
                 }
                 if !self.shell.has_modal() {
-                    let party_hud_members = world.session.party_hud_members();
-                    let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+                    let party_hud_members = world.sim.session.party_hud_members();
+                    let local_dw_id = skill_screen::local_player_dw_id(&world.sim.session);
                     if party::hit_party_hud_member(
                         &self.shell,
                         &party_hud_members,
@@ -883,21 +919,25 @@ impl ScreenHost {
                             && !self.shell.is_input_consumed_at(pointer);
                     let next_hover = if world_unblocked {
                         sync_world_camera_to_local_player(world);
-                        world_picking::pick_world_entity(&world.session, &world.camera, pointer)
-                            .map(WorldHoverTarget::Entity)
-                            .or_else(|| {
-                                world_picking::pick_ground_object(
-                                    &world.session,
-                                    &world.camera,
-                                    pointer,
-                                )
-                                .map(WorldHoverTarget::GroundObject)
-                            })
+                        world_picking::pick_world_entity(
+                            &world.sim.session,
+                            &world.sim.camera,
+                            pointer,
+                        )
+                        .map(WorldHoverTarget::Entity)
+                        .or_else(|| {
+                            world_picking::pick_ground_object(
+                                &world.sim.session,
+                                &world.sim.camera,
+                                pointer,
+                            )
+                            .map(WorldHoverTarget::GroundObject)
+                        })
                     } else {
                         None
                     };
-                    if world.hovered_world_target != next_hover {
-                        world.hovered_world_target = next_hover;
+                    if world.viewport.hovered_world_target != next_hover {
+                        world.viewport.hovered_world_target = next_hover;
                         result.redraw = true;
                     }
                     if try_reissue_left_hold_move(
@@ -910,10 +950,10 @@ impl ScreenHost {
                         result.redraw = true;
                     }
                 } else {
-                    if world.hovered_world_target.take().is_some() {
+                    if world.viewport.hovered_world_target.take().is_some() {
                         result.redraw = true;
                     }
-                    world.left_world_move_held = false;
+                    world.viewport.left_world_move_held = false;
                 }
             }
             _ => {}
@@ -931,23 +971,27 @@ fn execute_storage_drag_move(
         Err(StorageError::Disconnected)
     } else {
         let req = world
+            .sim
             .session
             .evaluate_equip_requirements(drag.item_id, EquipmentSlot::new(target.y));
-        world.session.storage_move_item(drag.item_id, target, req)
+        world
+            .sim
+            .session
+            .storage_move_item(drag.item_id, target, req)
     };
     match res {
         Ok(()) => {
-            if world.storage_ui.selected_bag_item == Some(drag.item_id) {
-                world.storage_ui.selected_bag_item = None;
+            if world.economy.storage_ui.selected_bag_item == Some(drag.item_id) {
+                world.economy.storage_ui.selected_bag_item = None;
             }
-            if world.storage_ui.selected_storage_item == Some(drag.item_id) {
-                world.storage_ui.selected_storage_item = None;
+            if world.economy.storage_ui.selected_storage_item == Some(drag.item_id) {
+                world.economy.storage_ui.selected_storage_item = None;
             }
-            world.storage_ui.status_banner = None;
+            world.economy.storage_ui.status_banner = None;
             true
         }
         Err(err) => {
-            world.storage_ui.status_banner = Some(storage::format_storage_error(err));
+            world.economy.storage_ui.status_banner = Some(storage::format_storage_error(err));
             false
         }
     }

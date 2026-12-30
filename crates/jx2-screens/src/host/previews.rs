@@ -13,8 +13,8 @@ fn build_local_role_preview_target(
     world: &WorldItems,
     cached_role: Option<&BishopRoleEntry>,
 ) -> RolePreviewTarget {
-    let local_key = world.session.sim.world.local_player;
-    let local_entity = local_key.and_then(|key| world.session.sim.world.get(key));
+    let local_key = world.sim.session.sim.world.local_player;
+    let local_entity = local_key.and_then(|key| world.sim.session.sim.world.get(key));
     let body_type = if let Some(ent) = local_entity {
         if ent.figure <= 3 {
             ent.figure
@@ -56,7 +56,7 @@ fn build_local_role_preview_target(
         };
         let (mount, aura) = if equipment.is_riding {
             let aura = local_key
-                .and_then(|key| world.session.sim.world.mount_aura(key))
+                .and_then(|key| world.sim.session.sim.world.mount_aura(key))
                 .and_then(|(_, active, id)| (active && id != 0).then_some(id));
             (positive_id(ids.horse), aura)
         } else {
@@ -111,7 +111,7 @@ fn build_local_role_preview_target(
         coat_head_res_id,
         coat_body_res_id,
         coat_leg_res_id,
-        show_coat: world.show_coat,
+        show_coat: world.preview.show_coat,
         main_weapon_res_id,
         off_hand_res_id,
         mount_res_id,
@@ -259,15 +259,17 @@ impl ScreenHost {
             .iter_mut()
             .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
         sync_f3_secondary_tab_gating(world, screen);
-        let show_coat = world.show_coat;
-        let active_tab = world.controller.active_f3_tab();
+        let show_coat = world.preview.show_coat;
+        let active_tab = world.economy.controller.active_f3_tab();
         let active_pet_display: Option<String> = if active_tab == 2 {
             world
+                .sim
                 .session
                 .pet_summary()
                 .active_pet()
                 .and_then(|p| {
                     world
+                        .sim
                         .session
                         .sim
                         .world
@@ -303,12 +305,12 @@ impl ScreenHost {
                 if let Some((pet_id, _, _)) = f3_pet_view_rect(&screen.tree) {
                     if let Some(npc_display_type) = active_pet_display {
                         let next_target = RolePreviewTarget::NpcTemplate { npc_display_type };
-                        if world.f3_pet_preview.target.as_ref() != Some(&next_target) {
-                            let was_inactive = world.f3_pet_preview.target.is_none();
-                            world.f3_pet_preview.target = Some(next_target);
+                        if world.preview.f3_pet_preview.target.as_ref() != Some(&next_target) {
+                            let was_inactive = world.preview.f3_pet_preview.target.is_none();
+                            world.preview.f3_pet_preview.target = Some(next_target);
                             if was_inactive {
-                                world.f3_pet_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
-                                world.f3_pet_preview.anim_time_s = 0.0;
+                                world.preview.f3_pet_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
+                                world.preview.f3_pet_preview.anim_time_s = 0.0;
                             }
                         }
                         screen.set_model_view(
@@ -316,24 +318,24 @@ impl ScreenHost {
                             ModelViewState::new().with_texture(F3_PET_VIEW_TEXTURE_ID),
                         );
                     } else {
-                        world.f3_pet_preview.target = None;
+                        world.preview.f3_pet_preview.target = None;
                         screen.set_model_view(pet_id, ModelViewState::default());
                     }
                 } else {
-                    world.f3_pet_preview.target = None;
+                    world.preview.f3_pet_preview.target = None;
                     if let Some(pet_id) = screen.tree.find("TabPage_2_PetView") {
                         screen.set_model_view(pet_id, ModelViewState::default());
                     }
                 }
             } else {
-                world.f3_pet_preview.target = None;
+                world.preview.f3_pet_preview.target = None;
                 if let Some(pet_id) = screen.tree.find("TabPage_2_PetView") {
                     screen.set_model_view(pet_id, ModelViewState::default());
                 }
             }
 
             if !f3_visible_tab0 {
-                world.f3_preview.target = None;
+                world.preview.f3_preview.target = None;
                 for name in ["RoleImg", "SelfImage"] {
                     if let Some(id) = screen.tree.find(name) {
                         screen.set_model_view(id, ModelViewState::default());
@@ -341,8 +343,8 @@ impl ScreenHost {
                 }
             }
         } else {
-            world.f3_preview.target = None;
-            world.f3_pet_preview.target = None;
+            world.preview.f3_preview.target = None;
+            world.preview.f3_pet_preview.target = None;
             if let Some(screen) = self
                 .shell
                 .screens_mut()
@@ -366,12 +368,12 @@ impl ScreenHost {
             .as_ref()
             .and_then(|login| login.role_select.selected_role());
         let next_target = build_local_role_preview_target(world, cached_role);
-        let was_inactive = world.f3_preview.target.is_none();
-        if world.f3_preview.target.as_ref() != Some(&next_target) {
-            world.f3_preview.target = Some(next_target);
+        let was_inactive = world.preview.f3_preview.target.is_none();
+        if world.preview.f3_preview.target.as_ref() != Some(&next_target) {
+            world.preview.f3_preview.target = Some(next_target);
             if was_inactive {
-                world.f3_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
-                world.f3_preview.anim_time_s = 0.0;
+                world.preview.f3_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
+                world.preview.f3_preview.anim_time_s = 0.0;
             }
         }
     }
@@ -443,15 +445,15 @@ impl ScreenHost {
                             }
                         }
                     }
-                    world.ib_preview.yaw_rad = (DEFAULT_PREVIEW_YAW_RAD
+                    world.preview.ib_preview.yaw_rad = (DEFAULT_PREVIEW_YAW_RAD
                         - (world.parity.ib_shop.preview_yaw_step() as f32)
                             * DEFAULT_PREVIEW_TURN_STEP_RAD)
                         .rem_euclid(std::f32::consts::TAU);
-                    world.ib_preview.action_selected =
+                    world.preview.ib_preview.action_selected =
                         world.parity.ib_shop.preview_action_selected();
-                    if world.ib_preview.target.as_ref() != Some(&target) {
-                        world.ib_preview.anim_time_s = 0.0;
-                        world.ib_preview.target = Some(target);
+                    if world.preview.ib_preview.target.as_ref() != Some(&target) {
+                        world.preview.ib_preview.anim_time_s = 0.0;
+                        world.preview.ib_preview.target = Some(target);
                     }
                     screen.set_model_view(
                         preview_id,
@@ -462,10 +464,11 @@ impl ScreenHost {
             }
         }
         if !bound_ib {
-            world.ib_preview.target = None;
+            world.preview.ib_preview.target = None;
         }
 
         let prior_anim: HashMap<(u32, WidgetId), f32> = world
+            .preview
             .dynamic_views
             .iter()
             .map(|e| ((e.screen_hash, e.widget_id), e.state.anim_time_s))
@@ -575,7 +578,7 @@ impl ScreenHost {
                 }
             }
         }
-        world.dynamic_views = next_dynamic_views;
+        world.preview.dynamic_views = next_dynamic_views;
     }
 
     #[must_use]
@@ -599,7 +602,7 @@ impl ScreenHost {
         &self,
     ) -> Option<(&RolePreviewState, &VirtualFileSystem, (u32, u32))> {
         let world = self.world.as_ref()?;
-        if world.controller.active_f3_tab() != 0 {
+        if world.economy.controller.active_f3_tab() != 0 {
             return None;
         }
         let vfs = self.active_world_vfs()?.as_ref();
@@ -610,9 +613,9 @@ impl ScreenHost {
             .rev()
             .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))?;
         let (_, dst, _) = f3_paperdoll_rect(&screen.tree)?;
-        world.f3_preview.target.as_ref()?;
+        world.preview.f3_preview.target.as_ref()?;
         Some((
-            &world.f3_preview,
+            &world.preview.f3_preview,
             vfs,
             (dst.width as u32, dst.height as u32),
         ))
@@ -623,7 +626,7 @@ impl ScreenHost {
         &self,
     ) -> Option<(&RolePreviewState, &VirtualFileSystem, (u32, u32))> {
         let world = self.world.as_ref()?;
-        if world.controller.active_f3_tab() != 2 {
+        if world.economy.controller.active_f3_tab() != 2 {
             return None;
         }
         let vfs = self.active_world_vfs()?.as_ref();
@@ -634,9 +637,9 @@ impl ScreenHost {
             .rev()
             .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))?;
         let (_, dst, _) = f3_pet_view_rect(&screen.tree)?;
-        world.f3_pet_preview.target.as_ref()?;
+        world.preview.f3_pet_preview.target.as_ref()?;
         Some((
-            &world.f3_pet_preview,
+            &world.preview.f3_pet_preview,
             vfs,
             (dst.width as u32, dst.height as u32),
         ))
@@ -647,10 +650,13 @@ impl ScreenHost {
         &self,
     ) -> Option<(&[DynamicPreviewEntry], &VirtualFileSystem)> {
         let world = self.world.as_ref()?;
-        if world.dynamic_views.is_empty() {
+        if world.preview.dynamic_views.is_empty() {
             return None;
         }
-        Some((&world.dynamic_views, self.active_world_vfs()?.as_ref()))
+        Some((
+            &world.preview.dynamic_views,
+            self.active_world_vfs()?.as_ref(),
+        ))
     }
 
     #[must_use]
@@ -671,9 +677,9 @@ impl ScreenHost {
         if w.absolute.width <= 0 || w.absolute.height <= 0 {
             return None;
         }
-        world.ib_preview.target.as_ref()?;
+        world.preview.ib_preview.target.as_ref()?;
         Some((
-            &world.ib_preview,
+            &world.preview.ib_preview,
             vfs,
             (w.absolute.width as u32, w.absolute.height as u32),
         ))

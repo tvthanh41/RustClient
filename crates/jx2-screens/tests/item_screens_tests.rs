@@ -1677,10 +1677,10 @@ fn f4_consumable_use_reconciles_server_inventory() {
         detail: 1,
         particular: 1,
     };
-    let equip_key = ItemKey {
+    let unusable_key = ItemKey {
         genre: 0,
-        detail: 0,
-        particular: 1,
+        detail: 99,
+        particular: 9999,
     };
 
     sync_u2_sort_item(
@@ -1710,7 +1710,7 @@ fn f4_consumable_use_reconciles_server_inventory() {
     sync_u2_sort_item(
         &mut host,
         304,
-        equip_key,
+        unusable_key,
         ItemGridCoord::new(ROOM_BAG, 3, 0),
         40,
         40,
@@ -1802,11 +1802,11 @@ fn f4_consumable_use_reconciles_server_inventory() {
     );
     now_ms += 10;
 
-    // 4. Unusable item — client-rejected (genre == 0 and disabled series=0x80): 0 outbound bytes.
+    // 4. Neither an unscripted item without an equipment slot nor a disabled item can be used.
     let c30 = bag_cell_center(3, 0);
     let c40 = bag_cell_center(4, 0);
-    let res4_equip = host.handle_input(&right_up(c30), now_ms, &metrics);
-    assert!(res4_equip.consumed);
+    let res4_unusable = host.handle_input(&right_up(c30), now_ms, &metrics);
+    assert!(res4_unusable.consumed);
     assert!(encode_outbound(&mut host).is_empty());
     assert_bag_item_state(&mut host, 304, 3, 0, None);
     now_ms += 10;

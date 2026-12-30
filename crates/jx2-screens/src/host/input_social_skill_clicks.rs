@@ -28,20 +28,20 @@ impl ScreenHost {
             && !self.shell.has_focused_edit()
             && !self.shell.is_input_consumed_at(pointer)
         {
-            world.world_map.toggle();
-            world.hovered_world_target = None;
+            world.map.world_map.toggle();
+            world.viewport.hovered_world_target = None;
             result.consumed = true;
             result.redraw = true;
             return true;
         }
-        if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
+        if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.sim.session) {
             if let Some((f5_screen_id, skill_id)) = skill_screen::hit_f5_learn(
                 &self.shell,
-                &world.session,
+                &world.sim.session,
                 self.last_cursor,
-                world.skill_ui.scroll_offset,
-                world.skill_ui.learn_mode,
-                world.skill_ui.active_tab,
+                world.social.skill_ui.scroll_offset,
+                world.social.skill_ui.learn_mode,
+                world.social.skill_ui.active_tab,
             ) {
                 if let Some(screen) = self
                     .shell
@@ -51,18 +51,18 @@ impl ScreenHost {
                 {
                     screen.tree.cancel_drag_and_capture();
                 }
-                world.hovered_world_target = None;
-                let _ = world.session.request_learn_skill(skill_id);
+                world.viewport.hovered_world_target = None;
+                let _ = world.sim.session.request_learn_skill(skill_id);
                 result.consumed = true;
                 result.redraw = true;
                 return true;
             }
             if let Some((f5_screen_id, skill_id)) = skill_screen::hit_f5_info(
                 &self.shell,
-                &world.session,
+                &world.sim.session,
                 self.last_cursor,
-                world.skill_ui.scroll_offset,
-                world.skill_ui.active_tab,
+                world.social.skill_ui.scroll_offset,
+                world.social.skill_ui.active_tab,
             ) {
                 if let Some(screen) = self
                     .shell
@@ -73,9 +73,9 @@ impl ScreenHost {
                     screen.tree.cancel_drag_and_capture();
                 }
                 if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
-                    world.hovered_world_target = None;
-                    world.skill_ui.hovered_skill = None;
-                    world.skill_ui.info_target = Some((local_dw_id, skill_id));
+                    world.viewport.hovered_world_target = None;
+                    world.social.skill_ui.hovered_skill = None;
+                    world.social.skill_ui.info_target = Some((local_dw_id, skill_id));
                     result.opened = Some(skill_screen::F5_INFO_HASH);
                     result.consumed = true;
                     result.redraw = true;
@@ -84,10 +84,10 @@ impl ScreenHost {
             }
             if let Some(hit) = skill_screen::hit_legacy_f5_active_skill(
                 &self.shell,
-                &world.session,
+                &world.sim.session,
                 self.last_cursor,
-                world.skill_ui.learn_mode,
-                world.skill_ui.active_tab,
+                world.social.skill_ui.learn_mode,
+                world.social.skill_ui.active_tab,
             ) {
                 if let Some(screen) = self
                     .shell
@@ -98,8 +98,8 @@ impl ScreenHost {
                     screen.tree.cancel_drag_and_capture();
                 }
                 if hit.skill_id == 20 {
-                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
-                    world.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
+                    world.social.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
                         screen_id: hit.screen_id,
                         local_dw_id,
                         skill_id: 20,
@@ -109,8 +109,8 @@ impl ScreenHost {
                     });
                 } else {
                     let max_level = hit.learned_level.min(20);
-                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
-                    world.skill_ui.selector.active = None;
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
+                    world.social.skill_ui.selector.active = None;
                     if self
                         .shell
                         .loader()
@@ -129,10 +129,11 @@ impl ScreenHost {
                         .shell
                         .open(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
                     {
-                        world.skill_ui.level_picker = Some(skill_screen::SkillLevelPickerState {
-                            skill_id: hit.skill_id,
-                            max_level,
-                        });
+                        world.social.skill_ui.level_picker =
+                            Some(skill_screen::SkillLevelPickerState {
+                                skill_id: hit.skill_id,
+                                max_level,
+                            });
                         if let Some(picker_screen) = self
                             .shell
                             .screens_mut()
@@ -147,7 +148,7 @@ impl ScreenHost {
                             );
                         }
                     } else {
-                        world.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
+                        world.social.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
                             screen_id: hit.screen_id,
                             local_dw_id,
                             skill_id: hit.skill_id,
@@ -161,12 +162,12 @@ impl ScreenHost {
                 result.redraw = true;
             } else if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
                 &self.shell,
-                &world.session,
+                &world.sim.session,
                 self.last_cursor,
-                world.skill_ui.scroll_offset,
-                world.skill_ui.learn_mode,
+                world.social.skill_ui.scroll_offset,
+                world.social.skill_ui.learn_mode,
             ) {
-                world.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
+                world.social.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
                     screen_id,
                     local_dw_id,
                     skill_id,
@@ -175,7 +176,7 @@ impl ScreenHost {
                     sticky: false,
                 });
                 result.consumed = true;
-            } else if world.skill_ui.level_picker.is_some() {
+            } else if world.social.skill_ui.level_picker.is_some() {
                 let _ = self
                     .shell
                     .open(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH);
@@ -194,8 +195,8 @@ impl ScreenHost {
         let Some(world) = self.world.as_mut() else {
             return false;
         };
-        let quest_view = world.session.quest_log_view();
-        let (quest_row_hit, quest_detail_hit) = if world.quest_ui.show_acceptable_tab {
+        let quest_view = world.sim.session.quest_log_view();
+        let (quest_row_hit, quest_detail_hit) = if world.social.quest_ui.show_acceptable_tab {
             (None, None)
         } else {
             (
@@ -203,20 +204,20 @@ impl ScreenHost {
                     &self.shell,
                     &quest_view,
                     self.last_cursor,
-                    world.quest_ui.scroll_offset,
+                    world.social.quest_ui.scroll_offset,
                 ),
                 quest_log::hit_quest_detail_action(
                     &self.shell,
                     &quest_view,
-                    &world.quest_ui,
+                    &world.social.quest_ui,
                     self.last_cursor,
                 ),
             )
         };
         if let Some(selected) = quest_row_hit {
-            if world.quest_ui.selected != Some(selected) {
-                world.quest_ui.selected = Some(selected);
-                world.quest_ui.reset_detail_scroll();
+            if world.social.quest_ui.selected != Some(selected) {
+                world.social.quest_ui.selected = Some(selected);
+                world.social.quest_ui.reset_detail_scroll();
             }
             result.consumed = true;
             result.redraw = true;
@@ -231,7 +232,7 @@ impl ScreenHost {
             }
             match action {
                 quest_log::QuestDetailAction::NavigateActionPoint(point) => {
-                    let _ = world.session.navigate_to_quest_action_point(&point);
+                    let _ = world.sim.session.navigate_to_quest_action_point(&point);
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -261,8 +262,8 @@ impl ScreenHost {
                                 |hash| sprite_exists_in_pak(pak_source, hash),
                             );
                         }
-                        world.quest_ui.pending_cancel_task_id = Some(task_id);
-                        world.skill_ui.hovered_skill = None;
+                        world.social.quest_ui.pending_cancel_task_id = Some(task_id);
+                        world.social.skill_ui.hovered_skill = None;
                         result.opened = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
                         result.consumed = true;
                         result.redraw = true;
@@ -270,11 +271,11 @@ impl ScreenHost {
                 }
             }
         } else {
-            let chat_view = world.session.chat_view();
+            let chat_view = world.sim.session.chat_view();
             let chat_msg_hit = chat::hit_chat_message_interaction(
                 &self.shell,
                 &chat_view,
-                &world.chat_ui,
+                &world.social.chat_ui,
                 self.last_cursor,
                 metrics,
             )
@@ -285,15 +286,15 @@ impl ScreenHost {
             if let Some(action) = chat::handle_face_selector_click(
                 &self.shell,
                 self.last_cursor,
-                world.session.emote_catalog(),
-                &mut world.chat_ui,
+                world.sim.session.emote_catalog(),
+                &mut world.social.chat_ui,
             )
             .or_else(|| {
                 chat::handle_gesture_popup_click(
                     &self.shell,
                     self.last_cursor,
-                    world.session.emote_catalog(),
-                    &mut world.chat_ui,
+                    world.sim.session.emote_catalog(),
+                    &mut world.social.chat_ui,
                 )
             }) {
                 apply_chat_button_action(
@@ -307,10 +308,10 @@ impl ScreenHost {
             } else if let Some(channel_id) =
                 chat::hit_channel_tab(&self.shell, &chat_view, self.last_cursor, metrics)
             {
-                world.chat_ui.active_channel_id = Some(channel_id);
-                world.chat_ui.cycle_whisper_index = None;
-                clear_untouched_cycled_whisper_prefix(&mut self.shell, &mut world.chat_ui);
-                world.chat_ui.status_banner = None;
+                world.social.chat_ui.active_channel_id = Some(channel_id);
+                world.social.chat_ui.cycle_whisper_index = None;
+                clear_untouched_cycled_whisper_prefix(&mut self.shell, &mut world.social.chat_ui);
+                world.social.chat_ui.status_banner = None;
                 result.consumed = true;
                 result.redraw = true;
             } else if let Some(hit) = chat_msg_hit {
@@ -326,7 +327,7 @@ impl ScreenHost {
                                 detail: d,
                                 particular,
                             };
-                            if let Some(catalog) = world.session.item_catalog() {
+                            if let Some(catalog) = world.sim.session.item_catalog() {
                                 if let Some(tpl) = catalog.get(key) {
                                     let lines = jx2_ui::build_item_tooltip_lines(
                                         &jx2_ui::ItemTooltipInput {
@@ -336,16 +337,19 @@ impl ScreenHost {
                                             equipped: false,
                                             tables: None,
                                             item_catalog: Some(catalog),
-                                            book_appendices: world.session.book_appendix_catalog(),
+                                            book_appendices: world
+                                                .sim
+                                                .session
+                                                .book_appendix_catalog(),
                                             player: None,
                                             permission_ctx: None,
                                             skill_name: None,
                                             panel_price: None,
                                             book_affinity_bonus: None,
-                                            enhance_catalog: world.session.enhance_catalog(),
+                                            enhance_catalog: world.sim.session.enhance_catalog(),
                                         },
                                     );
-                                    world.chat_ui.active_item_link_tooltip =
+                                    world.social.chat_ui.active_item_link_tooltip =
                                         Some((self.last_cursor, lines));
                                 }
                             }
@@ -387,25 +391,25 @@ impl ScreenHost {
                 maybe_trigger_initial_guild_sync(world, self.game_transport.is_connected());
             }
         } else {
-            let party_view = world.session.party_view();
+            let party_view = world.sim.session.party_view();
             if let Some(outcome) = party::handle_party_click(
                 &self.shell,
                 &party_view,
                 self.last_cursor,
-                &mut world.party_ui,
+                &mut world.social.party_ui,
             ) {
                 match outcome {
                     party::PartyClickOutcome::Consumed => {}
                     party::PartyClickOutcome::Action(req) => {
                         if !self.game_transport.is_connected() {
-                            world.party_ui.status_banner = Some(party::format_party_error(
+                            world.social.party_ui.status_banner = Some(party::format_party_error(
                                 jx2_social::PartyActionError::Disconnected,
                             ));
                         } else {
-                            match world.session.request_party_action(req) {
-                                Ok(_) => world.party_ui.status_banner = None,
+                            match world.sim.session.request_party_action(req) {
+                                Ok(_) => world.social.party_ui.status_banner = None,
                                 Err(err) => {
-                                    world.party_ui.status_banner =
+                                    world.social.party_ui.status_banner =
                                         Some(party::format_party_error(err));
                                 }
                             }
@@ -431,18 +435,21 @@ impl ScreenHost {
         let Some(world) = self.world.as_mut() else {
             return false;
         };
-        if let Some((sub_id, outcome)) =
-            guild::handle_tong_subscreen_click(&self.shell, self.last_cursor, &mut world.guild_ui)
-        {
+        if let Some((sub_id, outcome)) = guild::handle_tong_subscreen_click(
+            &self.shell,
+            self.last_cursor,
+            &mut world.social.guild_ui,
+        ) {
             self.shell.close(sub_id);
             match outcome {
                 guild::GuildClickOutcome::Consumed => {}
                 guild::GuildClickOutcome::Action(req) => {
                     if let Err(err) = world
+                        .sim
                         .session
                         .request_guild_action_at(req, u64::from(now_ms))
                     {
-                        world.guild_ui.status_banner = Some(guild::format_guild_error(err));
+                        world.social.guild_ui.status_banner = Some(guild::format_guild_error(err));
                     }
                 }
                 guild::GuildClickOutcome::WhisperMember(_) => {}
@@ -450,12 +457,12 @@ impl ScreenHost {
             result.consumed = true;
             result.redraw = true;
         } else {
-            let guild_view = world.session.guild_view();
+            let guild_view = world.sim.session.guild_view();
             if let Some(outcome) = guild::handle_guild_click(
                 &self.shell,
                 &guild_view,
                 self.last_cursor,
-                &mut world.guild_ui,
+                &mut world.social.guild_ui,
             ) {
                 match outcome {
                     guild::GuildClickOutcome::Consumed => {
@@ -464,11 +471,11 @@ impl ScreenHost {
                         guild::sync_guild_edit_visibility(
                             &mut self.shell,
                             in_guild,
-                            world.guild_ui.active_tab,
+                            world.social.guild_ui.active_tab,
                         );
                         guild::sync_legacy_online_checkbox(
                             &mut self.shell,
-                            world.guild_ui.online_only,
+                            world.social.guild_ui.online_only,
                         );
                     }
                     guild::GuildClickOutcome::WhisperMember(name) => {
@@ -482,13 +489,15 @@ impl ScreenHost {
                     guild::GuildClickOutcome::Action(req) => {
                         if let jx2_social::GuildActionRequest::Unsupported { .. } = req {
                             if let Err(err) = world
+                                .sim
                                 .session
                                 .request_guild_action_at(req, u64::from(now_ms))
                             {
-                                world.guild_ui.status_banner = Some(guild::format_guild_error(err));
+                                world.social.guild_ui.status_banner =
+                                    Some(guild::format_guild_error(err));
                             }
                         } else if !self.game_transport.is_connected() {
-                            world.guild_ui.status_banner = Some(guild::format_guild_error(
+                            world.social.guild_ui.status_banner = Some(guild::format_guild_error(
                                 jx2_social::GuildActionError::Disconnected,
                             ));
                         } else {
@@ -501,13 +510,14 @@ impl ScreenHost {
                                 _ => None,
                             };
                             match world
+                                .sim
                                 .session
                                 .request_guild_action_at(req, u64::from(now_ms))
                             {
                                 Ok(_) => {
-                                    world.guild_ui.status_banner = None;
+                                    world.social.guild_ui.status_banner = None;
                                     if is_leave {
-                                        world.guild_ui.initial_sync_sent = false;
+                                        world.social.guild_ui.initial_sync_sent = false;
                                     }
                                     if let Some(kind) = clear_kind {
                                         if let Some(screen) = self
@@ -528,7 +538,7 @@ impl ScreenHost {
                                     }
                                 }
                                 Err(err) => {
-                                    world.guild_ui.status_banner =
+                                    world.social.guild_ui.status_banner =
                                         Some(guild::format_guild_error(err));
                                 }
                             }

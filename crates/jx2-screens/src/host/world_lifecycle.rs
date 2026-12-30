@@ -12,7 +12,7 @@ impl ScreenHost {
         let Some(world) = self.world.as_mut() else {
             return;
         };
-        world.anti_plug = Some(AntiPlugState {
+        world.sim.anti_plug = Some(AntiPlugState {
             param0,
             param2,
             selected_index: None,
@@ -55,7 +55,7 @@ impl ScreenHost {
             return;
         }
         if let Some(world) = self.world.as_mut() {
-            if let Some(state) = world.anti_plug.as_mut() {
+            if let Some(state) = world.sim.anti_plug.as_mut() {
                 state.selected_index = Some(choice);
             }
         }
@@ -74,7 +74,7 @@ impl ScreenHost {
     }
 
     pub fn confirm_anti_plug(&mut self) {
-        let Some(state) = self.world.as_ref().and_then(|w| w.anti_plug) else {
+        let Some(state) = self.world.as_ref().and_then(|w| w.sim.anti_plug) else {
             return;
         };
         let Some(answer_index) = state.selected_index.filter(|&i| (1..=8).contains(&i)) else {
@@ -89,7 +89,7 @@ impl ScreenHost {
             let _ = self.game_transport.send_frame(bytes.to_vec());
         }
         if let Some(world) = self.world.as_mut() {
-            world.anti_plug = None;
+            world.sim.anti_plug = None;
         }
         let _ = close_screen_by_hash(&mut self.shell, LEGACY_ANTI_PLUG_HASH);
     }
@@ -233,67 +233,83 @@ impl ScreenHost {
             ..Default::default()
         };
         self.world = Some(WorldItems {
-            sys_msg_centre: SysMsgCentreState::default(),
-            anti_plug: None,
-            session,
-            controller,
-            router,
-            camera,
-            tables,
-            skill_ui,
-            book_appendix_ui: skill_screen::BookAppendixUiState::default(),
-            quest_ui: quest_log::QuestLogUiState::default(),
-            chat_ui: chat::ChatUiState::default(),
-            party_ui: party::PartyUiState::default(),
-            guild_ui: guild::GuildUiState::default(),
-            trade_ui: trade::TradeUiState::default(),
-            stall_ui: stall::StallUiState::default(),
-            storage_ui: storage::StorageUiState::default(),
-            shop_ui: shop::ShopUiState::default(),
-            equip_shop_ui: equip_shop_panel::EquipShopUiState::default(),
-            offline_trade_ui: offline_trade_panel::OfflineTradeUiState::default(),
-            protect_ui,
-            lock_op_ext_ui: item_protection::ItemLockOpModalState::default(),
-            last_common_input_prompt: None,
-            last_tick_ms: None,
-            last_ping_sent_ms: None,
-            map_runtime: WorldMapRuntime::new(),
-            last_render_frame: None,
-            sim_clock_base: Instant::now(),
-            sim_elapsed_ms: 0,
-            world_map: crate::world_map::WorldMapOverlay::default(),
-            map_links_by_id,
-            search_catalog,
-            world_map_search: crate::world_map::WorldMapSearchState::default(),
-            minimap_ctrl: crate::minimap::MinimapControlState::default(),
-            input_pos_modal: crate::world_map::InputPosModalState::default(),
-            world_map_tooltips: jx2_ui::TooltipManager::default(),
-            player_menu: None,
-            shortcuts,
-            shortcuts_modified: false,
-            initial_shortcut_bytes,
-            last_automation_outcome: None,
-            left_world_move_held: false,
-            last_hold_move_ms: 0,
-            last_cast_rejection_notice: None,
-            hovered_world_target: None,
-            panel_item_tooltips: jx2_ui::TooltipManager::default(),
-            interactive_bar_expanded: true,
-            role_status_show_bar_text: true,
-            compose_progress: None,
-            f3_preview: RolePreviewState::new(),
-            f3_pet_preview: RolePreviewState::new(),
-            ib_preview: RolePreviewState::new(),
-            dynamic_views: Vec::new(),
-            role_resource,
-            last_role_button_body_type: None,
-            show_coat: true,
-            switch_assist: false,
-            combat_stance: false,
-            last_friend_relation_epoch: 0,
-            last_master_prentice_epoch: 0,
-            cached_chat_view: RefCell::new(None),
-            cached_radar_meta: RefCell::new(None),
+            sim: WorldSimState {
+                sys_msg_centre: SysMsgCentreState::default(),
+                anti_plug: None,
+                session,
+                router,
+                camera,
+                tables,
+                last_tick_ms: None,
+                last_ping_sent_ms: None,
+                last_render_frame: None,
+                sim_clock_base: Instant::now(),
+                sim_elapsed_ms: 0,
+                last_common_input_prompt: None,
+            },
+            map: WorldMapState {
+                map_runtime: WorldMapRuntime::new(),
+                world_map: crate::world_map::WorldMapOverlay::default(),
+                map_links_by_id,
+                search_catalog,
+                minimap_ctrl: crate::minimap::MinimapControlState::default(),
+                input_pos_modal: crate::world_map::InputPosModalState::default(),
+                world_map_search: crate::world_map::WorldMapSearchState::default(),
+                world_map_tooltips: jx2_ui::TooltipManager::default(),
+                cached_radar_meta: RefCell::new(None),
+            },
+            preview: WorldPreviewState {
+                f3_preview: RolePreviewState::new(),
+                f3_pet_preview: RolePreviewState::new(),
+                ib_preview: RolePreviewState::new(),
+                dynamic_views: Vec::new(),
+                role_resource,
+                last_role_button_body_type: None,
+                show_coat: true,
+            },
+            shortcut: WorldShortcutState {
+                shortcuts,
+                shortcuts_modified: false,
+                initial_shortcut_bytes,
+                last_automation_outcome: None,
+            },
+            viewport: WorldViewportState {
+                left_world_move_held: false,
+                last_hold_move_ms: 0,
+                last_cast_rejection_notice: None,
+                hovered_world_target: None,
+                panel_item_tooltips: jx2_ui::TooltipManager::default(),
+            },
+            hud: WorldHudMiscState {
+                interactive_bar_expanded: true,
+                role_status_show_bar_text: true,
+                compose_progress: None,
+                switch_assist: false,
+                combat_stance: false,
+                last_friend_relation_epoch: 0,
+                last_master_prentice_epoch: 0,
+            },
+            economy: WorldEconomyUi {
+                controller,
+                trade_ui: trade::TradeUiState::default(),
+                stall_ui: stall::StallUiState::default(),
+                storage_ui: storage::StorageUiState::default(),
+                shop_ui: shop::ShopUiState::default(),
+                equip_shop_ui: equip_shop_panel::EquipShopUiState::default(),
+                offline_trade_ui: offline_trade_panel::OfflineTradeUiState::default(),
+                protect_ui,
+                lock_op_ext_ui: item_protection::ItemLockOpModalState::default(),
+            },
+            social: WorldSocialSkillUi {
+                skill_ui,
+                book_appendix_ui: skill_screen::BookAppendixUiState::default(),
+                quest_ui: quest_log::QuestLogUiState::default(),
+                chat_ui: chat::ChatUiState::default(),
+                party_ui: party::PartyUiState::default(),
+                guild_ui: guild::GuildUiState::default(),
+                player_menu: None,
+                cached_chat_view: RefCell::new(None),
+            },
             parity: ParityHostStates::default(),
         });
         self.drain_shortcut_runtime_outputs();
@@ -306,10 +322,19 @@ impl ScreenHost {
             .as_deref()
             .or(self.shortcut_ini_path.as_deref());
         if let (Some(path), Some(world)) = (active_path, self.world.as_ref()) {
-            let changed = world.shortcuts_modified
-                || world.initial_shortcut_bytes.as_deref().is_some_and(|init| {
-                    world.shortcuts.export_script_auto_ini_bytes().as_slice() != init
-                });
+            let changed = world.shortcut.shortcuts_modified
+                || world
+                    .shortcut
+                    .initial_shortcut_bytes
+                    .as_deref()
+                    .is_some_and(|init| {
+                        world
+                            .shortcut
+                            .shortcuts
+                            .export_script_auto_ini_bytes()
+                            .as_slice()
+                            != init
+                    });
             if changed || path.exists() {
                 if let Err(err) = self.save_shortcut_ini() {
                     tracing::warn!(
@@ -490,18 +515,18 @@ impl ScreenHost {
                         && self
                             .world
                             .as_ref()
-                            .is_some_and(|w| !w.session.sync_end_received())
+                            .is_some_and(|w| !w.sim.session.sync_end_received())
                     {
                         self.open_loading_overlay();
                     }
                     let prev_active = self
                         .world
                         .as_ref()
-                        .and_then(|world| world.skill_ui.selector.active);
+                        .and_then(|world| world.social.skill_ui.selector.active);
                     let next_selector = self.build_skill_tree_popup_selector(prev_active);
                     if let Some(world) = self.world.as_mut() {
-                        world.skill_ui.selector = next_selector;
-                        let _ = world.session.feed_tcp_frame(&initial_frame);
+                        world.social.skill_ui.selector = next_selector;
+                        let _ = world.sim.session.feed_tcp_frame(&initial_frame);
                         sync_legacy_f5_route_layout(
                             &mut self.shell,
                             world,
@@ -517,7 +542,7 @@ impl ScreenHost {
                 }
                 GameTransportEvent::Frame { payload, .. } => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.feed_tcp_frame(&payload);
+                        let _ = world.sim.session.feed_tcp_frame(&payload);
                         sync_legacy_f5_route_layout(
                             &mut self.shell,
                             world,
@@ -546,36 +571,37 @@ impl ScreenHost {
             let Some(world) = self.world.as_mut() else {
                 return;
             };
-            let refresh_epoch = world.session.guild_base_refresh_epoch();
-            if refresh_epoch != world.guild_ui.last_base_refresh_epoch {
-                world.guild_ui.last_base_refresh_epoch = refresh_epoch;
-                world.guild_ui.status_banner = None;
+            let refresh_epoch = world.sim.session.guild_base_refresh_epoch();
+            if refresh_epoch != world.social.guild_ui.last_base_refresh_epoch {
+                world.social.guild_ui.last_base_refresh_epoch = refresh_epoch;
+                world.social.guild_ui.status_banner = None;
             }
             let dt_ms = world
+                .sim
                 .last_tick_ms
                 .map_or(0, |prev| now_ms.saturating_sub(prev));
-            world.last_tick_ms = Some(now_ms);
+            world.sim.last_tick_ms = Some(now_ms);
             let raw_dt = Duration::from_millis(u64::from(dt_ms));
             let clamped_dt = Duration::from_millis(u64::from(dt_ms.min(250)));
 
             let vfs_ref = active_vfs.as_deref();
-            let subworld_id = world.session.sim.world.subworld.subworld_id;
+            let subworld_id = world.sim.session.sim.world.subworld.subworld_id;
             if subworld_id != 0 {
-                if world.map_runtime.active_map_id() != Some(subworld_id)
-                    || world.session.sim.world.obstacle_grid.is_none()
+                if world.map.map_runtime.active_map_id() != Some(subworld_id)
+                    || world.sim.session.sim.world.obstacle_grid.is_none()
                 {
                     let initial_mps =
-                        local_player_mps(&world.session)
+                        local_player_mps(&world.sim.session)
                             .or_else(|| {
-                                world.session.sim.world.subworld.center_region.map(|r| {
+                                world.sim.session.sim.world.subworld.center_region.map(|r| {
                                     WorldMpsCoord::new_2d(r.rx * 512 + 256, r.ry * 1024 + 512)
                                 })
                             })
                             .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
                     if !self.world_entry_loading
-                        && world.map_runtime.active_map_id() != Some(subworld_id)
+                        && world.map.map_runtime.active_map_id() != Some(subworld_id)
                         && vfs_ref.is_some()
-                        && !world.map_runtime.has_failed_vfs_load(subworld_id)
+                        && !world.map.map_runtime.has_failed_vfs_load(subworld_id)
                     {
                         self.loading.begin_map_transition(subworld_id, "");
                         if !self
@@ -595,13 +621,13 @@ impl ScreenHost {
                             }
                         }
                     }
-                    let _ = world.map_runtime.load_map_if_changed(
+                    let _ = world.map.map_runtime.load_map_if_changed(
                         vfs_ref,
                         subworld_id,
                         initial_mps,
-                        &mut world.session.sim.world,
+                        &mut world.sim.session.sim.world,
                     );
-                    world.last_render_frame = None;
+                    world.sim.last_render_frame = None;
                 }
                 if let Some(audio) = self.audio.as_mut() {
                     if audio.active_map_id() != Some(subworld_id) {
@@ -611,20 +637,22 @@ impl ScreenHost {
                 }
             }
 
-            world.sim_elapsed_ms = world.sim_elapsed_ms.saturating_add(u64::from(dt_ms));
-            let sim_now = world.sim_clock_base + Duration::from_millis(world.sim_elapsed_ms);
-            let frame_dt_ms = world.session.step_simulated(raw_dt, sim_now);
+            world.sim.sim_elapsed_ms = world.sim.sim_elapsed_ms.saturating_add(u64::from(dt_ms));
+            let sim_now =
+                world.sim.sim_clock_base + Duration::from_millis(world.sim.sim_elapsed_ms);
+            let frame_dt_ms = world.sim.session.step_simulated(raw_dt, sim_now);
             sync_shortcut_runtime_context(world);
             // Sync camera to post-tick focus before snapshot collection so frustum culling and
             // entity overlays are computed once against the final viewport.
             sync_world_camera_to_local_player(world);
-            let mut frame = world.last_render_frame.take().unwrap_or_default();
+            let mut frame = world.sim.last_render_frame.take().unwrap_or_default();
             world
+                .sim
                 .session
-                .collect_render_frame_into(&world.camera, frame_dt_ms, &mut frame);
+                .collect_render_frame_into(&world.sim.camera, frame_dt_ms, &mut frame);
             if let Some(audio) = self.audio.as_mut() {
                 // Sync the 2D listener to the post-simulation player position before spatial SFX dispatch.
-                let listener_mps = local_player_visual_mps(&world.session);
+                let listener_mps = local_player_visual_mps(&world.sim.session);
                 audio.tick(clamped_dt, listener_mps);
                 audio.play_missile_events(&frame.missile_audio_events);
                 audio.play_skill_audio_events(&frame.skill_audio_events);
@@ -633,12 +661,12 @@ impl ScreenHost {
                 audio.play_game_audio_events(&frame.game_audio_events);
             }
 
-            let outcome = world.session.take_automation_outcome();
+            let outcome = world.sim.session.take_automation_outcome();
             if !outcome.is_empty() {
-                world.last_automation_outcome = Some(outcome);
+                world.shortcut.last_automation_outcome = Some(outcome);
             }
 
-            world.last_render_frame = Some(frame);
+            world.sim.last_render_frame = Some(frame);
 
             if !self.world_entry_loading && self.loading.active {
                 self.loading.tick(dt_ms);
@@ -650,11 +678,11 @@ impl ScreenHost {
                 {
                     self.loading.sync_widgets(screen);
                 }
-                let map_ready = world.map_runtime.active_map_id() == Some(subworld_id)
-                    && world.map_runtime.region_grid().is_some();
+                let map_ready = world.map.map_runtime.active_map_id() == Some(subworld_id)
+                    && world.map.map_runtime.region_grid().is_some();
                 let map_load_blocked = subworld_id == 0
                     || vfs_ref.is_none()
-                    || world.map_runtime.has_failed_vfs_load(subworld_id);
+                    || world.map.map_runtime.has_failed_vfs_load(subworld_id);
                 if map_ready || map_load_blocked {
                     self.loading.complete();
                     if let Some(id) = self
@@ -669,11 +697,11 @@ impl ScreenHost {
                 }
             }
 
-            if let Some(local_mps) = local_player_mps(&world.session) {
-                let _ = world.map_runtime.update_focus_regions(
+            if let Some(local_mps) = local_player_mps(&world.sim.session) {
+                let _ = world.map.map_runtime.update_focus_regions(
                     vfs_ref,
                     local_mps,
-                    &mut world.session.sim.world,
+                    &mut world.sim.session.sim.world,
                 );
             }
             dt_ms
@@ -684,7 +712,7 @@ impl ScreenHost {
 
         if self.game_transport.is_connected() {
             if let Some(world) = self.world.as_mut() {
-                for packet in world.session.drain_sendable_outbound_packets() {
+                for packet in world.sim.session.drain_sendable_outbound_packets() {
                     match self.protocol_dispatcher.encode_c2s(&packet) {
                         Ok(bytes) => {
                             let (opcode, len) = (packet.opcode(), bytes.len());
@@ -707,10 +735,10 @@ impl ScreenHost {
                 }
                 // Keepalive fires 3s after SyncEnd (`z_unpacked.exe` 0x0048a038).
                 // See `docs/evidence/gameserver-s2c-demux-and-handshake.md` §4.
-                if world.session.sync_end_received() {
-                    match world.last_ping_sent_ms {
+                if world.sim.session.sync_end_received() {
+                    match world.sim.last_ping_sent_ms {
                         None => {
-                            world.last_ping_sent_ms = Some(now_ms);
+                            world.sim.last_ping_sent_ms = Some(now_ms);
                         }
                         Some(last) if now_ms.saturating_sub(last) >= KEEPALIVE_INTERVAL_MS => {
                             if let Ok(bytes) =
@@ -720,7 +748,7 @@ impl ScreenHost {
                                     })
                             {
                                 if self.game_transport.send_frame(bytes.to_vec()) {
-                                    world.last_ping_sent_ms = Some(now_ms);
+                                    world.sim.last_ping_sent_ms = Some(now_ms);
                                 }
                             }
                         }
@@ -744,9 +772,12 @@ impl ScreenHost {
         let Some(world) = self.world.as_mut() else {
             return Ok(false);
         };
-        let applied = world.shortcuts.apply_script_auto_ini_bytes(raw_bytes)?;
+        let applied = world
+            .shortcut
+            .shortcuts
+            .apply_script_auto_ini_bytes(raw_bytes)?;
         if applied {
-            world.shortcuts_modified = true;
+            world.shortcut.shortcuts_modified = true;
         }
         self.drain_shortcut_runtime_outputs();
         Ok(applied)
@@ -759,13 +790,13 @@ impl ScreenHost {
     pub fn export_shortcut_ini(&self) -> Option<String> {
         self.world
             .as_ref()
-            .map(|world| world.shortcuts.export_script_auto_ini())
+            .map(|world| world.shortcut.shortcuts.export_script_auto_ini())
     }
 
     pub fn export_shortcut_ini_bytes(&self) -> Option<Vec<u8>> {
         self.world
             .as_ref()
-            .map(|world| world.shortcuts.export_script_auto_ini_bytes())
+            .map(|world| world.shortcut.shortcuts.export_script_auto_ini_bytes())
     }
 
     /// Persist `[ScriptAuto]` atomically (`.tmp` + rename), preserving non-`[ScriptAuto]` sections verbatim.
@@ -816,7 +847,7 @@ impl ScreenHost {
             return;
         };
         let (say_log, talk_log, local_news, played_sfx) = {
-            let mut ws = world.shortcuts.world_state_mut();
+            let mut ws = world.shortcut.shortcuts.world_state_mut();
             (
                 std::mem::take(&mut ws.say_log),
                 std::mem::take(&mut ws.talk_log),
@@ -825,13 +856,13 @@ impl ScreenHost {
             )
         };
         for msg in say_log {
-            world.session.push_system_message(msg);
+            world.sim.session.push_system_message(msg);
         }
         for pages in talk_log {
-            world.session.push_system_message(pages.join(" | "));
+            world.sim.session.push_system_message(pages.join(" | "));
         }
         for news in local_news {
-            world.session.push_local_news(news);
+            world.sim.session.push_local_news(news);
         }
         if let Some(audio) = self.audio.as_ref() {
             for ev in played_sfx {
@@ -843,14 +874,16 @@ impl ScreenHost {
             }
         }
         world
+            .sim
             .session
-            .set_banned_channels(world.shortcuts.registry().banned_channels());
-        let ui = world.shortcuts.ui_state();
-        world.chat_ui.script_chat_font_size = Some(ui.chat_font_size);
-        world.chat_ui.script_channel_colors.clear();
+            .set_banned_channels(world.shortcut.shortcuts.registry().banned_channels());
+        let ui = world.shortcut.shortcuts.ui_state();
+        world.social.chat_ui.script_chat_font_size = Some(ui.chat_font_size);
+        world.social.chat_ui.script_channel_colors.clear();
         for (channel_name, (fg, _bg)) in &ui.channel_text_colors {
             if let Some(rgb) = chat::parse_script_rgb(fg) {
                 world
+                    .social
                     .chat_ui
                     .script_channel_colors
                     .insert(channel_name.clone(), rgb);
@@ -875,37 +908,45 @@ impl ScreenHost {
 }
 
 pub(super) fn sync_shortcut_runtime_context(world: &mut WorldItems) {
-    let map_id = world.session.sim.world.subworld.subworld_id as i32;
-    if let Some(pos) = local_player_mps(&world.session) {
-        world.shortcuts.set_player_pos(pos.x, pos.y, map_id);
+    let map_id = world.sim.session.sim.world.subworld.subworld_id as i32;
+    if let Some(pos) = local_player_mps(&world.sim.session) {
+        world
+            .shortcut
+            .shortcuts
+            .set_player_pos(pos.x, pos.y, map_id);
     }
-    world.shortcuts.set_player_map_id(map_id);
-    let chat_view = world.session.chat_view();
+    world.shortcut.shortcuts.set_player_map_id(map_id);
+    let chat_view = world.sim.session.chat_view();
     if let Some(w) = chat_view.recent_whispers.first() {
-        world.shortcuts.set_recent_player_name(w.clone());
+        world.shortcut.shortcuts.set_recent_player_name(w.clone());
     }
-    if let Some(ch) = world.chat_ui.resolved_channel(&chat_view) {
-        world.shortcuts.set_current_channel_name(ch.name.clone());
+    if let Some(ch) = world.social.chat_ui.resolved_channel(&chat_view) {
+        world
+            .shortcut
+            .shortcuts
+            .set_current_channel_name(ch.name.clone());
     }
 }
 
 pub(super) fn sync_world_camera_to_local_player(world: &mut WorldItems) {
-    if let Some(visual_mps) = local_player_visual_mps(&world.session) {
+    if let Some(visual_mps) = local_player_visual_mps(&world.sim.session) {
         let local_z = world
+            .sim
             .session
             .sim
             .world
             .local_player
-            .and_then(|key| world.session.sim.world.get(key))
+            .and_then(|key| world.sim.session.sim.world.get(key))
             .map_or(0, |local| local.map_z);
         world
+            .map
             .map_runtime
-            .sync_camera(&mut world.camera, visual_mps, local_z);
+            .sync_camera(&mut world.sim.camera, visual_mps, local_z);
         return;
     }
 
-    let fallback = world.map_runtime.region_grid().map(|grid| {
-        if let Some(r) = world.session.sim.world.subworld.center_region {
+    let fallback = world.map.map_runtime.region_grid().map(|grid| {
+        if let Some(r) = world.sim.session.sim.world.subworld.center_region {
             ((r.rx * 512 + 256) as f32, (r.ry * 1024 + 512) as f32)
         } else {
             let wor = grid.wor();
@@ -917,8 +958,9 @@ pub(super) fn sync_world_camera_to_local_player(world: &mut WorldItems) {
     });
     if let Some(fallback) = fallback {
         world
+            .map
             .map_runtime
-            .sync_camera(&mut world.camera, fallback, 0);
+            .sync_camera(&mut world.sim.camera, fallback, 0);
     }
 }
 
@@ -995,17 +1037,21 @@ pub(super) fn reset_world_on_disconnect(
     world: &mut WorldItems,
     mut f3_screen: Option<&mut OpenScreen>,
 ) {
-    world.guild_ui.initial_sync_sent = false;
+    world.social.guild_ui.initial_sync_sent = false;
     world.parity.reset();
-    world.session.reset_parity_state();
-    world.last_ping_sent_ms = None;
-    world.session.reset_movement_state();
-    world.session.clear_friend_relations();
-    world.session.clear_master_prentice();
-    world.last_friend_relation_epoch = world.session.friend_relation_epoch();
-    world.last_master_prentice_epoch = world.session.master_prentice_epoch();
+    world.sim.session.reset_parity_state();
+    world.sim.last_ping_sent_ms = None;
+    world.sim.session.reset_movement_state();
+    world.sim.session.clear_friend_relations();
+    world.sim.session.clear_master_prentice();
+    world.hud.last_friend_relation_epoch = world.sim.session.friend_relation_epoch();
+    world.hud.last_master_prentice_epoch = world.sim.session.master_prentice_epoch();
     world
+        .economy
         .controller
         .set_f3_master_prentice_enabled(f3_screen.as_deref_mut(), false);
-    world.controller.set_f3_marriage_enabled(f3_screen, false);
+    world
+        .economy
+        .controller
+        .set_f3_marriage_enabled(f3_screen, false);
 }

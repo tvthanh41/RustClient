@@ -201,11 +201,12 @@ impl ScreenHost {
                         .iter_mut()
                         .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
                     {
-                        world.controller.set_f3_tab(screen, tab);
+                        world.economy.controller.set_f3_tab(screen, tab);
                         if tab == 1 {
                             world
+                                .economy
                                 .controller
-                                .sync_f3_tab1_edit_nickname(screen, &world.session);
+                                .sync_f3_tab1_edit_nickname(screen, &world.sim.session);
                         }
                     }
                 }
@@ -216,7 +217,7 @@ impl ScreenHost {
                         .iter_mut()
                         .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
                     {
-                        world.controller.toggle_title_dropdown(screen);
+                        world.economy.controller.toggle_title_dropdown(screen);
                         result.redraw = true;
                     }
                 }
@@ -231,19 +232,19 @@ impl ScreenHost {
                         .iter_mut()
                         .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
                     {
-                        skill_screen::set_f5_tab(&mut world.skill_ui, screen, tab);
+                        skill_screen::set_f5_tab(&mut world.social.skill_ui, screen, tab);
                     }
                     skill_screen::sync_legacy_f5_book_widgets(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         Some(metrics),
                     );
                     if tab == 2 {
                         if open_legacy_book_appendix(
                             &mut self.shell,
                             self.pak_source.as_ref(),
-                            &world.book_appendix_ui,
+                            &world.social.book_appendix_ui,
                         ) {
                             result.opened = Some(skill_screen::LEGACY_BOOK_APPENDIX_HASH);
                         }
@@ -253,20 +254,26 @@ impl ScreenHost {
                             skill_screen::LEGACY_BOOK_APPENDIX_HASH,
                         );
                     }
-                    let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
-                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                    let _ = clear_pending_skill_drag(&mut self.shell, &mut world.social.skill_ui);
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                 }
                 SCRIPT_F3_TURN_LEFT => {
-                    world.f3_preview.turn_left(ROLE_PREVIEW_CLICK_TURN_RAD);
+                    world
+                        .preview
+                        .f3_preview
+                        .turn_left(ROLE_PREVIEW_CLICK_TURN_RAD);
                 }
                 SCRIPT_F3_TURN_RIGHT => {
-                    world.f3_preview.turn_right(ROLE_PREVIEW_CLICK_TURN_RAD);
+                    world
+                        .preview
+                        .f3_preview
+                        .turn_right(ROLE_PREVIEW_CLICK_TURN_RAD);
                 }
                 SCRIPT_F3_TOGGLE_COAT => {
-                    world.show_coat = !world.show_coat;
+                    world.preview.show_coat = !world.preview.show_coat;
                 }
                 role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT => {
-                    world.role_status_show_bar_text = !world.role_status_show_bar_text;
+                    world.hud.role_status_show_bar_text = !world.hud.role_status_show_bar_text;
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
@@ -275,7 +282,7 @@ impl ScreenHost {
                     {
                         role_status_hud::sync_role_status_bar_text_visibility(
                             screen,
-                            world.role_status_show_bar_text,
+                            world.hud.role_status_show_bar_text,
                         );
                     }
                 }
@@ -346,8 +353,11 @@ impl ScreenHost {
                         .find(|s| s.hash == LEGACY_F4_EXT_BAG_HASH)
                         .and_then(|s| ext_bag_visible_rows(&s.tree))
                         .unwrap_or(6);
-                    let pages = world.controller.ext_bag_pages(&world.session, visible_rows);
-                    world.controller.step_ext_bag_page(delta, pages);
+                    let pages = world
+                        .economy
+                        .controller
+                        .ext_bag_pages(&world.sim.session, visible_rows);
+                    world.economy.controller.step_ext_bag_page(delta, pages);
                 }
                 SCRIPT_F4_SORT => {
                     if !self.shell.has_modal() {
@@ -370,8 +380,8 @@ impl ScreenHost {
                                 }
                             }
                             result.opened = Some(modal_hash);
-                            world.skill_ui.hovered_skill = None;
-                            world.skill_ui.hovered_book_appendix = None;
+                            world.social.skill_ui.hovered_skill = None;
+                            world.social.skill_ui.hovered_book_appendix = None;
                         }
                     }
                 }
@@ -379,7 +389,7 @@ impl ScreenHost {
                     if close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH) {
                         result.closed = Some(LEGACY_PROMPT_HASH);
                     }
-                    let _ = world.session.request_bag_sort();
+                    let _ = world.sim.session.request_bag_sort();
                 }
                 SCRIPT_F4_SORT_CANCEL => {
                     if close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH) {
@@ -396,7 +406,7 @@ impl ScreenHost {
                 }
                 SCRIPT_F4_LOCK => {
                     if !self.shell.has_modal() {
-                        let protection_enabled = world.session.item_protection_enabled();
+                        let protection_enabled = world.sim.session.item_protection_enabled();
                         if protection_enabled == Some(true)
                             && self
                                 .shell
@@ -415,21 +425,21 @@ impl ScreenHost {
                                     bind_legacy_f4_lock_op_widgets(screen, protection_enabled);
                                 }
                                 result.opened = Some(LEGACY_F4_LOCK_OP_HASH);
-                                world.skill_ui.hovered_skill = None;
-                                world.skill_ui.hovered_book_appendix = None;
+                                world.social.skill_ui.hovered_skill = None;
+                                world.social.skill_ui.hovered_book_appendix = None;
                             }
                         } else {
-                            let owner = skill_screen::local_player_dw_id(&world.session);
+                            let owner = skill_screen::local_player_dw_id(&world.sim.session);
                             if item_protection::open_f4_protection_modal(
                                 &mut self.shell,
-                                &mut world.protect_ui,
-                                &world.session,
+                                &mut world.economy.protect_ui,
+                                &world.sim.session,
                                 owner,
                                 now_ms,
                             ) {
                                 result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
-                                world.skill_ui.hovered_skill = None;
-                                world.skill_ui.hovered_book_appendix = None;
+                                world.social.skill_ui.hovered_skill = None;
+                                world.social.skill_ui.hovered_book_appendix = None;
                             }
                         }
                     }
@@ -441,16 +451,16 @@ impl ScreenHost {
                 }
                 SCRIPT_F4_LOCK_OP_UNLOCK => {
                     let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_LOCK_OP_HASH);
-                    let owner = skill_screen::local_player_dw_id(&world.session);
+                    let owner = skill_screen::local_player_dw_id(&world.sim.session);
                     if item_protection::open_f4_protection_modal(
                         &mut self.shell,
-                        &mut world.protect_ui,
-                        &world.session,
+                        &mut world.economy.protect_ui,
+                        &world.sim.session,
                         owner,
                         now_ms,
                     ) {
                         result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
-                        world.skill_ui.hovered_skill = None;
+                        world.social.skill_ui.hovered_skill = None;
                     }
                 }
                 SCRIPT_F3_FORCE_UNLOCK
@@ -458,7 +468,7 @@ impl ScreenHost {
                 | SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK
                 | SCRIPT_F4_PASSWORD
                     if token != SCRIPT_F4_PASSWORD
-                        || world.session.item_protection_enabled() == Some(true) =>
+                        || world.sim.session.item_protection_enabled() == Some(true) =>
                 {
                     let action = match token.as_str() {
                         SCRIPT_F3_FORCE_UNLOCK => {
@@ -476,27 +486,27 @@ impl ScreenHost {
                     if !self.shell.has_modal()
                         && item_protection::open_item_lock_op_modal(
                             &mut self.shell,
-                            &mut world.lock_op_ext_ui,
+                            &mut world.economy.lock_op_ext_ui,
                             action,
                             now_ms,
                         )
                     {
                         result.opened = Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH);
-                        world.skill_ui.hovered_skill = None;
+                        world.social.skill_ui.hovered_skill = None;
                     }
                 }
                 SCRIPT_F4_PASSWORD => {
                     if !self.shell.has_modal() {
-                        let owner = skill_screen::local_player_dw_id(&world.session);
+                        let owner = skill_screen::local_player_dw_id(&world.sim.session);
                         if item_protection::open_f4_protection_modal(
                             &mut self.shell,
-                            &mut world.protect_ui,
-                            &world.session,
+                            &mut world.economy.protect_ui,
+                            &world.sim.session,
                             owner,
                             now_ms,
                         ) {
                             result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
-                            world.skill_ui.hovered_skill = None;
+                            world.social.skill_ui.hovered_skill = None;
                         }
                     }
                 }
@@ -507,18 +517,19 @@ impl ScreenHost {
                         result.closed = Some(skill_screen::F5_SKILLS_HASH);
                     }
                     if result.closed.is_some() {
-                        world.skill_ui.learn_mode = false;
-                        world.skill_ui.scroll_offset = 0;
-                        world.skill_ui.live_skill_page = 0;
-                        world.skill_ui.book_scroll_offset = [0, 0];
-                        world.skill_ui.hovered_book_appendix = None;
+                        world.social.skill_ui.learn_mode = false;
+                        world.social.skill_ui.scroll_offset = 0;
+                        world.social.skill_ui.live_skill_page = 0;
+                        world.social.skill_ui.book_scroll_offset = [0, 0];
+                        world.social.skill_ui.hovered_book_appendix = None;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         let _ = close_screen_by_hash(
                             &mut self.shell,
                             skill_screen::LEGACY_BOOK_APPENDIX_HASH,
                         );
-                        world.skill_ui.info_target = None;
-                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                        world.social.skill_ui.info_target = None;
+                        let _ =
+                            close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                     }
                 }
                 skill_screen::SCRIPT_F5_BGBTN_10 | skill_screen::SCRIPT_F5_BGBTN_11 => {
@@ -535,16 +546,17 @@ impl ScreenHost {
                         .and_then(|s| {
                             skill_screen::resolve_f5_bg_btn_info(
                                 s,
-                                &world.session.sim.world.skills,
+                                &world.sim.session.sim.world.skills,
                                 btn_name,
                             )
                         });
-                    if let (Some(info), Some(local_dw_id)) =
-                        (resolved, skill_screen::local_player_dw_id(&world.session))
-                    {
+                    if let (Some(info), Some(local_dw_id)) = (
+                        resolved,
+                        skill_screen::local_player_dw_id(&world.sim.session),
+                    ) {
                         if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
-                            world.skill_ui.hovered_skill = None;
-                            world.skill_ui.info_target = Some((local_dw_id, info.skill_id));
+                            world.social.skill_ui.hovered_skill = None;
+                            world.social.skill_ui.info_target = Some((local_dw_id, info.skill_id));
                             result.opened = Some(skill_screen::F5_INFO_HASH);
                             result.redraw = true;
                         }
@@ -565,8 +577,8 @@ impl ScreenHost {
                         "TabPage_1_btnSkill4"
                     };
                     if let Some(open) = skill_screen::resolve_live_skill_recipe_open(
-                        &world.session,
-                        world.skill_ui.live_skill_page,
+                        &world.sim.session,
+                        world.social.skill_ui.live_skill_page,
                         widget_name,
                     ) {
                         let vfs = Self::resolve_world_vfs(
@@ -575,7 +587,7 @@ impl ScreenHost {
                         );
                         let mut parity_ctx = make_parity_ctx(
                             &mut self.shell,
-                            &mut world.session,
+                            &mut world.sim.session,
                             self.pak_source.as_ref(),
                             vfs,
                             self.audio.as_ref(),
@@ -594,12 +606,14 @@ impl ScreenHost {
                 }
                 skill_screen::SCRIPT_F5_LIVE_FORWARD => {
                     let max_page = world
+                        .sim
                         .session
                         .life_skills()
                         .len()
                         .div_ceil(4)
                         .saturating_sub(1);
-                    world.skill_ui.live_skill_page = world
+                    world.social.skill_ui.live_skill_page = world
+                        .social
                         .skill_ui
                         .live_skill_page
                         .min(max_page)
@@ -607,28 +621,30 @@ impl ScreenHost {
                 }
                 skill_screen::SCRIPT_F5_LIVE_BACK => {
                     let max_page = world
+                        .sim
                         .session
                         .life_skills()
                         .len()
                         .div_ceil(4)
                         .saturating_sub(1);
-                    world.skill_ui.live_skill_page = world
+                    world.social.skill_ui.live_skill_page = world
+                        .social
                         .skill_ui
                         .live_skill_page
                         .saturating_add(1)
                         .min(max_page);
                 }
                 skill_screen::SCRIPT_F5_BOOK_ADD_POINT => {
-                    let _ = world.session.request_book_add_point(0x0b, 0, 1);
+                    let _ = world.sim.session.request_book_add_point(0x0b, 0, 1);
                 }
                 skill_screen::SCRIPT_F5_SUB_BOOK_ADD_POINT => {
-                    let _ = world.session.request_book_add_point(0x09, 0, 1);
+                    let _ = world.sim.session.request_book_add_point(0x09, 0, 1);
                 }
                 skill_screen::SCRIPT_F5_BOOK_UP => {
                     skill_screen::step_book_scroll(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         2,
                         false,
                         metrics,
@@ -637,8 +653,8 @@ impl ScreenHost {
                 skill_screen::SCRIPT_F5_BOOK_DOWN => {
                     skill_screen::step_book_scroll(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         2,
                         true,
                         metrics,
@@ -647,8 +663,8 @@ impl ScreenHost {
                 skill_screen::SCRIPT_F5_SUB_BOOK_UP => {
                     skill_screen::step_book_scroll(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         3,
                         false,
                         metrics,
@@ -657,8 +673,8 @@ impl ScreenHost {
                 skill_screen::SCRIPT_F5_SUB_BOOK_DOWN => {
                     skill_screen::step_book_scroll(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         3,
                         true,
                         metrics,
@@ -687,35 +703,36 @@ impl ScreenHost {
                         .find(|s| s.hash == skill_screen::LEGACY_BOOK_APPENDIX_HASH)
                     {
                         if skill_screen::handle_book_appendix_script(
-                            &mut world.book_appendix_ui,
+                            &mut world.social.book_appendix_ui,
                             screen,
                             t,
                         ) {
                             if t == skill_screen::SCRIPT_BOOK_APPENDIX_ADD_POINT {
-                                let _ = world.session.request_book_add_point(0x0b, 0, 1);
+                                let _ = world.sim.session.request_book_add_point(0x0b, 0, 1);
                             }
                             result.redraw = true;
                         }
                     }
                 }
                 skill_screen::SCRIPT_LEVEL_PICKER_CLOSE => {
-                    if close_skill_level_picker(&mut self.shell, &mut world.skill_ui) {
+                    if close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui) {
                         result.closed = Some(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH);
                         result.redraw = true;
                     }
                 }
                 skill_screen::SCRIPT_QB_PREV_PAGE | skill_screen::SCRIPT_QB_NEXT_PAGE => {
                     let pages = (0u8..8)
-                        .take_while(|&p| !world.session.quickbar_page_views(p).is_empty())
+                        .take_while(|&p| !world.sim.session.quickbar_page_views(p).is_empty())
                         .count()
                         .max(1) as u8;
-                    let cur = world.skill_ui.quickbar_page % pages;
-                    world.skill_ui.quickbar_page = if token == skill_screen::SCRIPT_QB_NEXT_PAGE {
-                        (cur + 1) % pages
-                    } else {
-                        (cur + pages - 1) % pages
-                    };
-                    world.skill_ui.hovered_skill = None;
+                    let cur = world.social.skill_ui.quickbar_page % pages;
+                    world.social.skill_ui.quickbar_page =
+                        if token == skill_screen::SCRIPT_QB_NEXT_PAGE {
+                            (cur + 1) % pages
+                        } else {
+                            (cur + pages - 1) % pages
+                        };
+                    world.social.skill_ui.hovered_skill = None;
                 }
                 skill_screen::SCRIPT_QB_EXPAND => {
                     if let Some(screen) = self
@@ -724,8 +741,11 @@ impl ScreenHost {
                         .iter_mut()
                         .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
                     {
-                        skill_screen::toggle_legacy_quickbar_expand(&mut world.skill_ui, screen);
-                        world.skill_ui.hovered_skill = None;
+                        skill_screen::toggle_legacy_quickbar_expand(
+                            &mut world.social.skill_ui,
+                            screen,
+                        );
+                        world.social.skill_ui.hovered_skill = None;
                         result.redraw = true;
                     }
                 }
@@ -738,7 +758,7 @@ impl ScreenHost {
                         .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
                     {
                         skill_screen::set_legacy_quickbar_locked(
-                            &mut world.skill_ui,
+                            &mut world.social.skill_ui,
                             screen,
                             locked,
                         );
@@ -764,13 +784,14 @@ impl ScreenHost {
                         &mut self.shell,
                         crate::world_map::LEGACY_WORLD_MAP_HASH,
                     ) {
-                        world.world_map_search = crate::world_map::WorldMapSearchState::default();
-                        world.world_map_tooltips.hide();
+                        world.map.world_map_search =
+                            crate::world_map::WorldMapSearchState::default();
+                        world.map.world_map_tooltips.hide();
                         result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
                     }
                 }
                 crate::world_map::SCRIPT_WORLD_MAP_OPTIONS => {
-                    world.world_map_search.toggle_options();
+                    world.map.world_map_search.toggle_options();
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
@@ -779,8 +800,8 @@ impl ScreenHost {
                     {
                         crate::world_map::sync_world_map_search_widgets(
                             screen,
-                            &world.world_map_search,
-                            &world.search_catalog,
+                            &world.map.world_map_search,
+                            &world.map.search_catalog,
                         );
                     }
                 }
@@ -788,7 +809,7 @@ impl ScreenHost {
                 | crate::world_map::SCRIPT_WORLD_MAP_OPTION_2
                 | crate::world_map::SCRIPT_WORLD_MAP_OPTION_3 => {
                     // TODO(FEAT-15-45-02): wire locus filter options.
-                    world.world_map_search.options_open = false;
+                    world.map.world_map_search.options_open = false;
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
@@ -797,20 +818,22 @@ impl ScreenHost {
                     {
                         crate::world_map::sync_world_map_search_widgets(
                             screen,
-                            &world.world_map_search,
-                            &world.search_catalog,
+                            &world.map.world_map_search,
+                            &world.map.search_catalog,
                         );
                     }
                 }
                 crate::minimap::SCRIPT_MINIMAP_FLAG => {
-                    world.minimap_ctrl.toggle_flag_mode();
+                    world.map.minimap_ctrl.toggle_flag_mode();
                     let has_flag = world
+                        .map
                         .minimap_ctrl
                         .flag_mps
                         .or_else(|| {
                             world
+                                .map
                                 .world_map
-                                .last_dest_mps(world.session.sim.world.subworld.subworld_id)
+                                .last_dest_mps(world.sim.session.sim.world.subworld.subworld_id)
                                 .map(|m| (m.x, m.y))
                         })
                         .is_some();
@@ -820,21 +843,21 @@ impl ScreenHost {
                     }) {
                         crate::minimap::sync_minimap_control_chrome(
                             screen,
-                            &world.minimap_ctrl,
+                            &world.map.minimap_ctrl,
                             has_flag,
                         );
                     }
                 }
                 crate::minimap::SCRIPT_MINIMAP_PAN => {
-                    world.minimap_ctrl.toggle_pan();
-                    let has_flag = world.minimap_ctrl.flag_mps.is_some();
+                    world.map.minimap_ctrl.toggle_pan();
+                    let has_flag = world.map.minimap_ctrl.flag_mps.is_some();
                     for screen in self.shell.screens_mut().iter_mut().filter(|s| {
                         s.hash == crate::minimap::LEGACY_MINIMAP_HASH
                             || s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH
                     }) {
                         crate::minimap::sync_minimap_control_chrome(
                             screen,
-                            &world.minimap_ctrl,
+                            &world.map.minimap_ctrl,
                             has_flag,
                         );
                     }
@@ -850,12 +873,12 @@ impl ScreenHost {
                         crate::world_map::SCRIPT_REGIONAL_PAN_LEFT => (-step, 0),
                         _ => (step, 0),
                     };
-                    world.minimap_ctrl.step_pan(dx, dy);
+                    world.map.minimap_ctrl.step_pan(dx, dy);
                 }
                 crate::minimap::SCRIPT_MINIMAP_DES_POS => {
-                    if world.minimap_ctrl.toggle_des_pos() {
+                    if world.map.minimap_ctrl.toggle_des_pos() {
                         let cur_map_id =
-                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                            u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
                                 .unwrap_or(0);
                         open_legacy_input_pos(
                             &mut self.shell,
@@ -869,14 +892,17 @@ impl ScreenHost {
                     }
                 }
                 crate::world_map::SCRIPT_WORLD_MAP_INPUT_POS => {
-                    if world.input_pos_modal.open {
+                    if world.map.input_pos_modal.open {
                         close_legacy_input_pos(&mut self.shell, world, result);
                     } else {
                         let cur_map_id =
-                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                            u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
                                 .unwrap_or(0);
-                        let target_map_id =
-                            world.world_map_search.selected_map_id.unwrap_or(cur_map_id);
+                        let target_map_id = world
+                            .map
+                            .world_map_search
+                            .selected_map_id
+                            .unwrap_or(cur_map_id);
                         open_legacy_input_pos(
                             &mut self.shell,
                             world,
@@ -893,58 +919,68 @@ impl ScreenHost {
                         .iter()
                         .find(|s| s.hash == LEGACY_INPUT_POS_HASH)
                     {
-                        crate::world_map::poll_input_pos_edits(screen, &mut world.input_pos_modal);
+                        crate::world_map::poll_input_pos_edits(
+                            screen,
+                            &mut world.map.input_pos_modal,
+                        );
                     }
-                    if let Some((target_map_id, mps)) = world.input_pos_modal.parse_target_mps() {
+                    if let Some((target_map_id, mps)) = world.map.input_pos_modal.parse_target_mps()
+                    {
                         let dest = (mps.x, mps.y);
-                        let _ = world.session.start_cross_map_auto_move(target_map_id, dest);
-                        world.world_map.set_last_dest(Some((target_map_id, dest)));
-                        world.minimap_ctrl.set_flag_mps(Some(dest));
+                        let _ = world
+                            .sim
+                            .session
+                            .start_cross_map_auto_move(target_map_id, dest);
+                        world
+                            .map
+                            .world_map
+                            .set_last_dest(Some((target_map_id, dest)));
+                        world.map.minimap_ctrl.set_flag_mps(Some(dest));
                         close_legacy_input_pos(&mut self.shell, world, result);
                     }
                 }
                 quest_log::SCRIPT_QUEST_CLOSE => {
                     if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_F11_QUEST_FRAME_HASH)
                     {
-                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        world.social.quest_ui = quest_log::QuestLogUiState::default();
                         result.closed = Some(quest_log::LEGACY_F11_QUEST_FRAME_HASH);
                     } else if close_screen_by_hash(&mut self.shell, quest_log::F11_QUEST_LOG_HASH) {
-                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        world.social.quest_ui = quest_log::QuestLogUiState::default();
                         result.closed = Some(quest_log::F11_QUEST_LOG_HASH);
                     }
                 }
                 quest_log::SCRIPT_QUEST_SCROLL_UP => {
-                    let quest_view = world.session.quest_log_view();
+                    let quest_view = world.sim.session.quest_log_view();
                     quest_log::step_quest_log_scroll(
                         &self.shell,
                         &quest_view,
-                        &mut world.quest_ui.scroll_offset,
+                        &mut world.social.quest_ui.scroll_offset,
                         false,
                     );
                 }
                 quest_log::SCRIPT_QUEST_SCROLL_DOWN => {
-                    let quest_view = world.session.quest_log_view();
+                    let quest_view = world.sim.session.quest_log_view();
                     quest_log::step_quest_log_scroll(
                         &self.shell,
                         &quest_view,
-                        &mut world.quest_ui.scroll_offset,
+                        &mut world.social.quest_ui.scroll_offset,
                         true,
                     );
                 }
                 quest_log::SCRIPT_QUEST_HELP => {
-                    world.quest_ui.toggle_help();
+                    world.social.quest_ui.toggle_help();
                 }
                 quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP => {
-                    world.quest_ui.step_detail_scroll(false, 8);
+                    world.social.quest_ui.step_detail_scroll(false, 8);
                 }
                 quest_log::SCRIPT_QUEST_DETAIL_SCROLL_DOWN
                 | quest_log::SCRIPT_QUEST_STEP_SCROLL => {
-                    world.quest_ui.step_detail_scroll(true, 8);
+                    world.social.quest_ui.step_detail_scroll(true, 8);
                 }
                 quest_log::SCRIPT_QUEST_SCROLL_INDEX => {
-                    world.quest_ui.toggle_acceptable_tab();
-                    world.quest_ui.reset_detail_scroll();
-                    let can_view = world.session.acceptable_quests_view();
+                    world.social.quest_ui.toggle_acceptable_tab();
+                    world.social.quest_ui.reset_detail_scroll();
+                    let can_view = world.sim.session.acceptable_quests_view();
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
@@ -954,16 +990,16 @@ impl ScreenHost {
                         quest_log::sync_task_can_widgets(
                             screen,
                             &can_view,
-                            world.quest_ui.show_acceptable_tab,
+                            world.social.quest_ui.show_acceptable_tab,
                         );
                     }
                 }
                 quest_log::SCRIPT_QUEST_LIST_SCROLL => {
-                    let quest_view = world.session.quest_log_view();
+                    let quest_view = world.sim.session.quest_log_view();
                     quest_log::step_quest_log_scroll(
                         &self.shell,
                         &quest_view,
-                        &mut world.quest_ui.scroll_offset,
+                        &mut world.social.quest_ui.scroll_offset,
                         true,
                     );
                 }
@@ -971,15 +1007,15 @@ impl ScreenHost {
                     if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_TASK_CANCEL_HASH) {
                         result.closed = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
                     }
-                    if let Some(task_id) = world.quest_ui.pending_cancel_task_id.take() {
-                        let _ = world.session.request_cancel_quest(task_id);
+                    if let Some(task_id) = world.social.quest_ui.pending_cancel_task_id.take() {
+                        let _ = world.sim.session.request_cancel_quest(task_id);
                     }
                 }
                 quest_log::SCRIPT_QUEST_CANCEL_DISMISS => {
                     if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_TASK_CANCEL_HASH) {
                         result.closed = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
                     }
-                    world.quest_ui.pending_cancel_task_id = None;
+                    world.social.quest_ui.pending_cancel_task_id = None;
                 }
                 s => self.handle_world_social_script(
                     s,
