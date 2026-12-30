@@ -2181,7 +2181,7 @@ mod tests {
                 .find(|s| s.hash == LEGACY_FACE_SELECTOR_HASH)
                 .expect("face selector screen");
             let mut fs_draw = DrawList::default();
-            draw_face_selector_overlay(&fs, &mut fs_draw, (800, 600), &catalog, &ui);
+            draw_face_selector_overlay(fs, &mut fs_draw, (800, 600), &catalog, &ui);
             assert!(fs_draw
                 .texts()
                 .any(|t| t.text.as_ref() == catalog.faces[42].text.as_str()));

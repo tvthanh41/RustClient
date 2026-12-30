@@ -595,8 +595,21 @@ impl ConnectedWorldHarness {
                 .await
                 .expect("send S2cSyncWorld");
 
+            let heartbeat = encode_s2c(&ServerPacket::SyncTime {
+                server_tick: 0,
+                client_tick: 0,
+            });
+            let mut heartbeat_interval = tokio::time::interval(Duration::from_secs(3));
+            heartbeat_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            heartbeat_interval.tick().await;
+
             loop {
                 tokio::select! {
+                    _ = heartbeat_interval.tick() => {
+                        if peer_writer.write_packet(BytesMut::from(&heartbeat[..])).await.is_err() {
+                            break;
+                        }
+                    }
                     read_res = peer_reader.read_packet() => {
                         match read_res {
                             Ok(frame) => {

@@ -162,3 +162,74 @@ Combined scope: **`81,491` prod lines = `35.7%` of `228,179` prod lines in `crat
 - **`U-24-3`:** Bidirectional intra-crate import `jx2_world::world` ↔ `jx2_world::render_bridge` (`MissileAudioEvent` ↔ `SkillAudioCommand`/`WorldState`); see [jx2-world-simulation-decomposition.md](jx2-world-simulation-decomposition.md).
 - **`U-24-4`:** Visibility/re-export boundary for `host/tests.rs` vs `106/122` integration test targets and `open_external_url`'s 16L `#[cfg(test)]` branch; see [screen-host-decomposition.md](screen-host-decomposition.md).
 - **`U-24-5`:** `OfflineTradeState::pending_s2c_sync` and 3-way economy-panel reset convergence pending wire observation; see [game-session-decomposition.md](game-session-decomposition.md).
+
+
+## Addendum — 2026-12-30 (Post-Refactor Audit)
+
+- **Reference:** `feat/TASK-24-29` at `e753f5af` compared with the §4 baseline at `79681bd39797fcdd40226f5d02b527ba169f97f0`. All 14 prerequisite task rows were marked Completed in the FEAT-24 index.
+- **Confidence:** Observed command results, file counts, and name coverage. The production-line counts use the lexical scan described below.
+
+### Workspace verification
+
+| Command | Result |
+| :--- | :--- |
+| `cargo nextest --version` | `cargo-nextest 0.9.152` |
+| `cargo nextest run --workspace --no-fail-fast -j 4` | Exit 0. 3,286 passed, 0 failed, and 9 skipped across 436 binaries. Nextest flagged 2 passing tests as slow. Run time 2,227.024 seconds. |
+| `cargo test --workspace --doc` | Exit 0. 6 passed, 0 failed, and 0 ignored. |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Exit 0 with zero warnings or errors. |
+| `cargo fmt --all -- --check` | Exit 1. Windows returned `The filename or extension is too long. (os error 206)` while invoking rustfmt with the workspace-wide arguments. |
+| `cargo fmt -p $pkg -- --check` for each package below | All 18 commands exited 0 with zero formatting differences. |
+
+The package-level invocation shortens the rustfmt argument list while covering every workspace package. This follows the [prior Windows reproduction](social-friends-mail-chat-and-emotes-parity.md#addendum-2026-12-28--task-17-12-02-implementation-notes) and the formatting precedent in Task-17-12-02/03. The exact package loop was:
+
+```powershell
+$packages = 'jx2-app','jx2-audio','jx2-combat','jx2-data','jx2-item','jx2-nav','jx2-net','jx2-protocol','jx2-quest','jx2-render','jx2-screens','jx2-script','jx2-social','jx2-text','jx2-ui','jx2-vfs','jx2-world','jx2-xtask'
+foreach ($pkg in $packages) {
+    cargo fmt -p $pkg -- --check
+    Write-Output "FMT $pkg EXIT $LASTEXITCODE"
+}
+```
+
+The three preceding repair commits, `e537f0b4`, `a12c647d`, and `e753f5af`, addressed successive batches of 23, 7, and 4 failing workspace test fixtures. `a12c647d` also addressed four Clippy diagnostics.
+
+### Production line counts
+
+The original inventory records the PowerShell/C# method without a runnable script. This audit used an equivalent Node.js brace-depth scan executed inline over `git show <baseline>:<path>` and `git ls-files crates` (filtered to `^crates/[^/]+/src/.*\.rs$`, 464 files). It masks comments and literals while preserving physical line breaks, subtracts lines covered by `#[cfg(test)]` items (files declared with `#[cfg(test)] mod …;` count as zero production lines), and uses `git ls-tree -r --name-only <baseline> -- crates` plus `git diff --no-renames --diff-filter=A` / `--diff-filter=M` to distinguish new paths and threshold crossings.
+
+The `Before` column uses the recorded §4 counts. The substitute scan reproduced 17 of 18 baseline counts and measured the old `host.rs` at 18,578 production lines. It excluded the four physical lines of the nested `#[cfg(test)]` branch in `open_external_url`, compared with the 16-line adjustment recorded in §1. The difference has no effect on the post-refactor threshold check.
+
+Each façade is the corresponding folder's `mod.rs`. Submodule counts exclude the façade. The `host.rs` row counts its own extraction files and excludes the separately tracked skill, guild, and party trees, the existing host siblings, and the shared `ui_helpers.rs` extraction.
+
+| Baseline file under `crates/` | Before, prod | Façade after, prod | Submodules, prod + test | Largest submodule by prod lines | Largest submodule by physical lines |
+| :--- | ---: | ---: | :--- | :--- | :--- |
+| `jx2-screens/src/host.rs` | 18,566 | 2,418 | 20 + 1 | `input_pre_shell.rs` (1,326) | `tests.rs` (1,724) |
+| `jx2-app/src/game_session.rs` | 10,645 | 537 | 14 + 1 | `navigation.rs` (1,250) | `navigation.rs` (1,250) |
+| `jx2-ui/src/item_screen.rs` | 5,527 | 48 | 11 + 1 | `controller.rs` (982) | `controller.rs` (982) |
+| `jx2-screens/src/host/skill_screen.rs` | 5,048 | 433 | 8 + 1 | `f5_book.rs` (959) | `f5_book.rs` (959) |
+| `jx2-world/src/world.rs` | 4,775 | 244 | 7 + 1 | `fsm.rs` (1,041) | `fsm.rs` (1,041) |
+| `jx2-protocol/src/item.rs` | 4,070 | 158 | 6 + 0 | `inventory.rs` (1,101) | `inventory.rs` (1,101) |
+| `jx2-protocol/src/social.rs` | 3,809 | 109 | 7 + 0 | `notify.rs` (772) | `notify.rs` (772) |
+| `jx2-render/src/entity_pipeline.rs` | 3,460 | 401 | 7 + 1 | `scene_pass.rs` (962) | `scene_pass.rs` (962) |
+| `jx2-screens/src/host/guild.rs` | 3,429 | 596 | 5 + 1 | `synthetic_panel.rs` (1,184) | `synthetic_panel.rs` (1,184) |
+| `jx2-screens/src/world_renderer.rs` | 3,156 | 622 | 6 + 1 | `vfx_3e.rs` (781) | `tests.rs` (1,130) |
+| `jx2-world/src/sync.rs` | 3,134 | 399 | 5 + 0 | `entity_sync.rs` (1,196) | `entity_sync.rs` (1,196) |
+| `jx2-world/src/render_bridge.rs` | 3,050 | 233 | 6 + 1 | `reconcile.rs` (904) | `reconcile.rs` (904) |
+| `jx2-render/src/npcres.rs` | 2,713 | 126 | 4 + 1 | `resolve.rs` (964) | `resolve.rs` (964) |
+| `jx2-protocol/src/chat.rs` | 2,705 | 121 | 4 + 0 | `tong_s2c.rs` (1,306) | `tong_s2c.rs` (1,306) |
+| `jx2-screens/src/host/party.rs` | 2,371 | 139 | 5 + 1 | `panel_synthetic.rs` (946) | `panel_synthetic.rs` (946) |
+| `jx2-ui/src/shell/mod.rs` | 2,007 | 782 | 6 + 1 | `dispatch.rs` (851) | `dispatch.rs` (851) |
+| `jx2-ui/src/render/draw_list.rs` | 1,520 | 538 | 2 + 0 | `emit.rs` (620) | `emit.rs` (620) |
+| `jx2-script/src/runtime.rs` | 1,506 | 227 | 4 + 1 | `bindings_kluascript.rs` (593) | `bindings_kluascript.rs` (593) |
+| **Total** | **81,491** | **8,131** | **127 + 13** | | |
+
+No newly extracted production submodule exceeds 1,500 lines, and no modified existing source crossed that threshold. The sole added path over 1,500 lines, `host/mod.rs`, is the retained `host.rs` façade. Its 2,418 production lines and 2,420 physical lines fit the [documented 2,140–2,440-line range](screen-host-decomposition.md#addendum-2026-12-29--task-24-10-host-size). The [documented single-enum Tong codec exception](render-protocol-script-decomposition.md#14-cratesjx2-protocolsrcchat-task-24-25) measures 1,306 production lines.
+
+### Public façade coverage
+
+The scan compared public module-scope declarations and the exported names of `pub use` trees, including aliases. It expanded the two post-refactor local globs in `entity_pipeline` and `render_bridge`. All 656 baseline module-scope public names, including 176 explicitly re-exported names, appear at their corresponding façade paths across all 18 modules. Zero re-exported names were dropped. `game_session::LocalStatAllocationState` now forwards through `character_and_pets`, which still re-exports the original `jx2_world` type. This comparison covers names and re-export paths at module scope.
+
+### Tracked unknowns
+
+- **`U-24-1`** remains open under `TASK-24-04`. `host/party/hud_menu.rs` isolates the menu. The source scan found one unit test exercising the entry points and no production callers outside the isolated menu implementation. The decision to wire or retire it remains deferred. [Host submodules evidence](host-submodules-and-ui-helpers.md#4-open-unknowns)
+- **`U-24-2`** adopted Option A under `TASK-24-16`. `jx2-ui/src/lib.rs` still exposes `item_screen` from `jx2-ui`, with the implementation under `item_screen/`. A crate relocation remains deferred. [Item screen evidence](jx2-ui-item-screen-and-core-decomposition.md#2-crate-boundary-evaluation-u-24-2)
+- **`U-24-3`** remains tracked under `TASK-24-19` and `TASK-24-21`. `world` still uses `render_bridge::MissileAudioEvent`, and `render_bridge` still imports `world::{SkillAudioCommand, WorldState}`. [World simulation evidence](jx2-world-simulation-decomposition.md#2-public-api--cross-module-contracts-u-24-3)

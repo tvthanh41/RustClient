@@ -244,13 +244,44 @@ pub fn spawn_mock_game_server_recording(rt: &Runtime) -> (u16, mpsc::Receiver<Cl
             reserved: [0u8; 4],
         });
         let bytes = dispatcher.encode_s2c(&sync_world).unwrap();
-        let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
-        while let Ok(frame) = peer_reader.read_packet().await {
-            if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
-                if matches!(pkt, ClientPacket::SyncTime { .. }) {
-                    continue;
+        if peer_writer
+            .write_packet(BytesMut::from(&bytes[..]))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let heartbeat = dispatcher
+            .encode_s2c(&ServerPacket::SyncTime {
+                server_tick: 0,
+                client_tick: 0,
+            })
+            .expect("encode SyncTime");
+        let mut heartbeat_interval = tokio::time::interval(Duration::from_secs(3));
+        heartbeat_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        heartbeat_interval.tick().await;
+
+        loop {
+            tokio::select! {
+                _ = heartbeat_interval.tick() => {
+                    if peer_writer.write_packet(BytesMut::from(&heartbeat[..])).await.is_err() {
+                        break;
+                    }
                 }
-                let _ = c2s_tx.send(pkt);
+                read_result = peer_reader.read_packet() => {
+                    let Ok(frame) = read_result else {
+                        break;
+                    };
+                    let Ok(pkt) = dispatcher.decode_c2s(&frame) else {
+                        continue;
+                    };
+                    if matches!(pkt, ClientPacket::SyncTime { .. }) {
+                        continue;
+                    }
+                    if c2s_tx.send(pkt).is_err() {
+                        break;
+                    }
+                }
             }
         }
     });

@@ -730,9 +730,11 @@ fn npc_target_applies_to_selected_non_combat_npc() {
     world.recenter_region_window(jx2_render::coords::RegionCoord::new(3, 3));
     let key = spawn_test_entity(&mut world, 4099, NpcKind::Dialoger, 1);
 
-    let mut palette = NameColorPalette::default();
-    palette.npc_default = 0xFF00_FF00;
-    palette.npc_target = 0xFFAA_BBCC;
+    let palette = NameColorPalette {
+        npc_default: 0xFF00_FF00,
+        npc_target: 0xFFAA_BBCC,
+        ..NameColorPalette::default()
+    };
     assert_eq!(palette.npc_target_color(), 0xFFAA_BBCC);
     assert_eq!(palette.resolve_name_color(&world, None, key), 0xFF00_FF00);
 

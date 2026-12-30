@@ -1,3 +1,8 @@
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
+
+use game_heartbeat::GameHeartbeat;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
@@ -344,11 +349,21 @@ impl ConnectedWorldHarness {
                 .await
                 .expect("send S2cSyncWorld");
 
+            let mut heartbeat = GameHeartbeat::new().await;
+            let mut dispatcher = ProtocolDispatcher::new();
             loop {
                 tokio::select! {
+                    frame = heartbeat.tick() => {
+                        if peer_writer.write_packet(frame).await.is_err() {
+                            break;
+                        }
+                    }
                     read_res = peer_reader.read_packet() => {
                         match read_res {
                             Ok(frame) => {
+                                if matches!(dispatcher.decode_c2s(&frame), Ok(ClientPacket::SyncTime { .. })) {
+                                    continue;
+                                }
                                 if c2s_tx.send(frame.to_vec()).is_err() {
                                     break;
                                 }

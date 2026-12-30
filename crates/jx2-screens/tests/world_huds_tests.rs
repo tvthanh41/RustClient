@@ -1,3 +1,7 @@
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
+
+use game_heartbeat::GameHeartbeat;
 use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -480,8 +484,14 @@ fn spawn_mock_game_server(
         let _ = peer_writer
             .write_packet(BytesMut::from(&sync_end_bytes[..]))
             .await;
+        let mut heartbeat = GameHeartbeat::new().await;
         loop {
             tokio::select! {
+                frame = heartbeat.tick() => {
+                    if peer_writer.write_packet(frame).await.is_err() {
+                        break;
+                    }
+                }
                 read_res = peer_reader.read_packet() => {
                     match read_res {
                         Ok(frame) => {

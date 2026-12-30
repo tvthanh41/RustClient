@@ -1,3 +1,7 @@
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
+
+use game_heartbeat::GameHeartbeat;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc};
@@ -299,7 +303,7 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
     let live_game_port = game_listener.local_addr().expect("game addr").port();
 
     let (enter_tx, enter_rx) = mpsc::channel::<String>();
-    let (first_inbound_seen_tx, first_inbound_seen_rx) = tokio::sync::oneshot::channel::<()>();
+    let (first_inbound_seen_tx, mut first_inbound_seen_rx) = tokio::sync::oneshot::channel::<()>();
     let (received_both_tx, received_both_rx) = mpsc::channel::<()>();
     let bishop_listener = rt
         .block_on(TcpListener::bind("127.0.0.1:0"))
@@ -406,9 +410,18 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
             .await
             .expect("send QuickBarSync 1");
 
-        first_inbound_seen_rx
-            .await
-            .expect("client observed first inbound QuickBarSync");
+        let mut heartbeat = GameHeartbeat::new().await;
+        loop {
+            tokio::select! {
+                result = &mut first_inbound_seen_rx => {
+                    result.expect("client observed first inbound QuickBarSync");
+                    break;
+                }
+                frame = heartbeat.tick() => {
+                    peer_writer.write_packet(frame).await.expect("send SyncTime heartbeat");
+                }
+            }
+        }
 
         for skill_id in [7002u32, 7003u32] {
             let qb_pkt = ServerPacket::QuickBarSync(S2cQuickBarSync::new(qb_slot, skill_id));
@@ -427,18 +440,32 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
             .await
             .expect("send SyncEnd");
 
-        for _ in 0..39 {
-            let _ = read_non_keepalive_frame(&mut peer_reader)
-                .await
-                .expect("drain initial SyncEnd/SubscribeChannel C2S frame");
-        }
+        let (frame1, frame2) = {
+            let read_outbound = async {
+                for _ in 0..39 {
+                    read_non_keepalive_frame(&mut peer_reader)
+                        .await
+                        .expect("drain initial SyncEnd/SubscribeChannel C2S frame");
+                }
 
-        let frame1 = read_non_keepalive_frame(&mut peer_reader)
-            .await
-            .expect("read outbound 1");
-        let frame2 = read_non_keepalive_frame(&mut peer_reader)
-            .await
-            .expect("read outbound 2");
+                let frame1 = read_non_keepalive_frame(&mut peer_reader)
+                    .await
+                    .expect("read outbound 1");
+                let frame2 = read_non_keepalive_frame(&mut peer_reader)
+                    .await
+                    .expect("read outbound 2");
+                (frame1, frame2)
+            };
+            tokio::pin!(read_outbound);
+            loop {
+                tokio::select! {
+                    frames = &mut read_outbound => break frames,
+                    frame = heartbeat.tick() => {
+                        peer_writer.write_packet(frame).await.expect("send SyncTime heartbeat");
+                    }
+                }
+            }
+        };
         received_both_tx
             .send(())
             .expect("signal outbound frames received");

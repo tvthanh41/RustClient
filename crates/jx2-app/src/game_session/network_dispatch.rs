@@ -158,12 +158,16 @@ impl GameSession {
     pub fn feed_tcp_frame(&mut self, frame: &[u8]) -> TcpFrameSummary {
         let split = jx2_protocol::split_s2c_tcp_frame(frame);
         let unconsumed_bytes = frame.len().saturating_sub(split.unconsumed_offset);
-        if let Some(err) = split.error {
-            tracing::warn!(
+        match split.error {
+            Some(jx2_protocol::ProtocolError::UnknownS2cOpcode(opcode)) => {
+                self.warn_unknown_s2c(opcode, unconsumed_bytes);
+            }
+            Some(err) => tracing::warn!(
                 unconsumed = unconsumed_bytes,
                 error = ?err,
                 "S2C TCP burst split error"
-            );
+            ),
+            None => {}
         }
 
         let mut summary = TcpFrameSummary {
@@ -202,17 +206,21 @@ impl GameSession {
         self.feed_network_frame_inner(frame).unwrap_or(false)
     }
 
+    fn warn_unknown_s2c(&mut self, opcode: u8, len: usize) {
+        if self.warned_unknown_s2c.insert(opcode) {
+            tracing::warn!(
+                opcode = format_args!("{opcode:#04x}"),
+                len,
+                "S2C opcode has no parser"
+            );
+        }
+    }
+
     // Traffic stays at debug; transitions are info; an unparsed opcode warns once per session.
     fn trace_s2c_packet(&mut self, packet: &ServerPacket, frame_len: usize) {
         match packet {
             ServerPacket::RawUnknown { opcode, payload } => {
-                if self.warned_unknown_s2c.insert(*opcode) {
-                    tracing::warn!(
-                        opcode = format_args!("{opcode:#04x}"),
-                        len = payload.len() + 1,
-                        "S2C opcode has no parser"
-                    );
-                }
+                self.warn_unknown_s2c(*opcode, payload.len() + 1);
             }
             ServerPacket::SyncWorld(p) => tracing::info!(
                 subworld_id = p.subworld_id,

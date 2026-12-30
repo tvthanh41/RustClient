@@ -63,19 +63,27 @@ fn unknown_s2c_opcode_warns_once_per_session_and_names_the_opcode() {
     let capture = Capture::default();
     let sub = build_subscriber(
         BoxMakeWriter::new(capture.clone()),
-        build_log_filter(None, None, None).targets,
+        build_log_filter(Some("warn"), None, None).targets,
     );
     let mut session = session();
+    let frame = [0xff, 1, 2, 3, 4, 5, 6];
     tracing::subscriber::with_default(sub, || {
         for _ in 0..2 {
-            let summary = session.feed_tcp_frame(&[0x30u8, 1, 2, 3, 4, 5, 6]);
-            assert_eq!((summary.packets_split, summary.packets_failed), (1, 0));
+            let summary = session.feed_tcp_frame(&frame);
+            assert_eq!(
+                (
+                    summary.packets_split,
+                    summary.packets_failed,
+                    summary.unconsumed_bytes
+                ),
+                (0, 0, frame.len())
+            );
         }
     });
     let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     let warns: Vec<_> = log.lines().filter(|l| l.contains("WARN")).collect();
     assert_eq!(warns.len(), 1, "log was: {log}");
-    assert!(warns[0].contains("0x30"), "{}", warns[0]);
+    assert!(warns[0].contains("0xff"), "{}", warns[0]);
 }
 
 #[test]
