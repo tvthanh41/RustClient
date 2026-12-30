@@ -1,3 +1,7 @@
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
+
+use game_heartbeat::GameHeartbeat;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -468,7 +472,21 @@ fn spawn_mock_game_server(rt: &Runtime) -> u16 {
         });
         let bytes = dispatcher.encode_s2c(&sync_world).unwrap();
         let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
-        std::future::pending::<()>().await;
+        let mut heartbeat = GameHeartbeat::new().await;
+        loop {
+            tokio::select! {
+                frame = heartbeat.tick() => {
+                    if peer_writer.write_packet(frame).await.is_err() {
+                        break;
+                    }
+                }
+                result = peer_reader.read_packet() => {
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
     });
     port
 }
