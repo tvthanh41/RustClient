@@ -24,13 +24,13 @@ impl ScreenHost {
                         || get_string_edit_id == Some(*widget)
             )
         });
-        match world.controller.take_stat_action() {
+        match world.economy.controller.take_stat_action() {
             StatAllocationAction::Confirm { deltas } => {
-                let _ = world.session.request_add_property(deltas);
+                let _ = world.sim.session.request_add_property(deltas);
                 shell_result.redraw = true;
             }
             StatAllocationAction::Cancel => {
-                let _ = world.session.request_stat_resync();
+                let _ = world.sim.session.request_stat_resync();
                 shell_result.redraw = true;
             }
             StatAllocationAction::FatigueBlocked => {
@@ -114,7 +114,7 @@ impl ScreenHost {
         let dropdown_was_open = self
             .world
             .as_ref()
-            .is_some_and(|w| w.controller.title_dropdown_open());
+            .is_some_and(|w| w.economy.controller.title_dropdown_open());
         self.handle_world_ui_scripts(
             result,
             now_ms,
@@ -131,7 +131,7 @@ impl ScreenHost {
                     ..
                 } = event
                 {
-                    if world.controller.title_dropdown_open() {
+                    if world.economy.controller.title_dropdown_open() {
                         let pos = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
                         let f3_is_topmost_at_pos = self
                             .shell
@@ -149,18 +149,21 @@ impl ScreenHost {
                             .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
                         {
                             if !f3_is_topmost_at_pos {
-                                world.controller.set_title_dropdown_open(screen, false);
-                            } else if world.controller.handle_f3_tab1_title_list_click(
+                                world
+                                    .economy
+                                    .controller
+                                    .set_title_dropdown_open(screen, false);
+                            } else if world.economy.controller.handle_f3_tab1_title_list_click(
                                 screen,
                                 pos,
-                                &mut world.session,
+                                &mut world.sim.session,
                             ) {
                                 result.consumed = true;
                             }
                         }
                     }
                 }
-                if !world.controller.title_dropdown_open() {
+                if !world.economy.controller.title_dropdown_open() {
                     result.redraw = true;
                 }
             }
@@ -189,13 +192,15 @@ impl ScreenHost {
                             .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
                         {
                             world
+                                .economy
                                 .controller
-                                .sync_f3_tab1_edit_nickname(screen, &world.session);
+                                .sync_f3_tab1_edit_nickname(screen, &world.sim.session);
                         }
                         result.redraw = true;
-                    } else if is_fresh_enter || text != world.session.local_nickname().unwrap_or("")
+                    } else if is_fresh_enter
+                        || text != world.sim.session.local_nickname().unwrap_or("")
                     {
-                        let _ = world.session.set_player_nickname(&text);
+                        let _ = world.sim.session.set_player_nickname(&text);
                         if is_fresh_enter {
                             if let Some(screen) = self
                                 .shell
@@ -226,9 +231,10 @@ impl ScreenHost {
                         true
                     } else if let Some(pkt) = item_protection::submit_item_lock_op_modal(
                         &self.shell,
-                        &mut world.lock_op_ext_ui,
+                        &mut world.economy.lock_op_ext_ui,
                     ) {
                         world
+                            .sim
                             .session
                             .queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)));
                         true
@@ -238,7 +244,7 @@ impl ScreenHost {
                     if should_close
                         && item_protection::close_item_lock_op_modal(
                             &mut self.shell,
-                            &mut world.lock_op_ext_ui,
+                            &mut world.economy.lock_op_ext_ui,
                         )
                     {
                         result.closed = Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH);
@@ -258,7 +264,7 @@ impl ScreenHost {
                 && self.world.as_mut().is_some_and(|world| {
                     item_protection::close_f4_protection_modal(
                         &mut self.shell,
-                        &mut world.protect_ui,
+                        &mut world.economy.protect_ui,
                     )
                 })
             {
@@ -278,7 +284,7 @@ impl ScreenHost {
                             .filter(|&h| npc_dialog_panel::is_get_string_hash(h))
                     });
                 if let Some(hash) = get_string_hash {
-                    self.reconcile_closed_world_screen(hash);
+                    self.reconcile_escape_close(hash);
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -293,7 +299,7 @@ impl ScreenHost {
                     && self
                         .world
                         .as_ref()
-                        .is_some_and(|world| world.session.npc_dialog_view().is_some())))
+                        .is_some_and(|world| world.sim.session.npc_dialog_view().is_some())))
             {
                 if let Some(closed) = self.dismiss_npc_dialog_escape_state() {
                     result.closed = Some(closed);
@@ -351,7 +357,7 @@ impl ScreenHost {
                 ) || ib_shop::is_ib_frame_hash(*h)
                     || ib_shop::is_ib_child_pad_hash(*h)
             }) {
-                self.reconcile_closed_world_screen(hash);
+                self.reconcile_escape_close(hash);
             }
         }
         if let Some(world) = self.world.as_mut() {
@@ -401,7 +407,7 @@ impl ScreenHost {
                                 result.redraw = true;
                             }
                         } else if let Some(recalled) =
-                            world.chat_ui.step_recall(delta).map(str::to_string)
+                            world.social.chat_ui.step_recall(delta).map(str::to_string)
                         {
                             if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
                                 self.shell.screens_mut()[screen_idx]
@@ -427,7 +433,7 @@ impl ScreenHost {
             );
             let mut parity_ctx = make_parity_ctx(
                 &mut self.shell,
-                &mut world.session,
+                &mut world.sim.session,
                 self.pak_source.as_ref(),
                 vfs,
                 self.audio.as_ref(),
@@ -454,7 +460,14 @@ impl ScreenHost {
             {
                 if *code != KeyCode::Escape {
                     if let Some(sk) = key_event_to_shortcut(*code, modifiers) {
-                        let cmds = match self.world.as_mut().unwrap().shortcuts.trigger_key(sk) {
+                        let cmds = match self
+                            .world
+                            .as_mut()
+                            .unwrap()
+                            .shortcut
+                            .shortcuts
+                            .trigger_key(sk)
+                        {
                             Ok(cmds) => cmds,
                             Err(err) => {
                                 tracing::warn!(
@@ -478,27 +491,27 @@ impl ScreenHost {
 
         if let Some(world) = self.world.as_mut() {
             if self.shell.has_modal() {
-                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
-                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
-                world.skill_ui.hovered_book_appendix = None;
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.social.skill_ui);
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
+                world.social.skill_ui.hovered_book_appendix = None;
             }
-            if result.closed == Some(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH) {
-                world.skill_ui.level_picker = None;
-                world.skill_ui.hovered_skill = None;
+        }
+        let closed_panel = result
+            .closed
+            .map(|hash| (hash, self.reconcile_closed_world_screen(hash)));
+        let closed_skills = matches!(closed_panel, Some((_, options_menu::ClosedPanel::Skills)));
+        if let Some(world) = self.world.as_mut() {
+            let opened_skills = result.opened.is_some_and(skill_screen::is_f5_skills_hash);
+            if opened_skills {
+                world.social.reset_skill_page(&mut self.shell);
             }
-            if result.closed.is_some_and(skill_screen::is_f5_skills_hash)
-                || result.opened.is_some_and(skill_screen::is_f5_skills_hash)
-            {
-                world.skill_ui.scroll_offset = 0;
-                world.skill_ui.learn_mode = false;
-                world.skill_ui.live_skill_page = 0;
-                world.skill_ui.book_scroll_offset = [0, 0];
-                world.skill_ui.hovered_book_appendix = None;
-                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+            if opened_skills || closed_skills {
+                world.social.skill_ui.book_scroll_offset = [0, 0];
+                world.social.skill_ui.hovered_book_appendix = None;
                 skill_screen::sync_legacy_f5_book_widgets(
                     &mut self.shell,
-                    &world.session,
-                    &mut world.skill_ui,
+                    &world.sim.session,
+                    &mut world.social.skill_ui,
                     Some(metrics),
                 );
             }
@@ -509,8 +522,8 @@ impl ScreenHost {
                     | InputEvent::MouseUp { .. }
             ) && skill_screen::sync_book_scroll_from_scrollbar(
                 &mut self.shell,
-                &world.session,
-                &mut world.skill_ui,
+                &world.sim.session,
+                &mut world.social.skill_ui,
                 metrics,
             ) {
                 result.redraw = true;
@@ -518,14 +531,14 @@ impl ScreenHost {
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
             {
-                world.quest_ui = quest_log::QuestLogUiState::default();
+                world.social.quest_ui = quest_log::QuestLogUiState::default();
             } else if result.closed == Some(quest_log::LEGACY_TASK_CANCEL_HASH) {
-                world.quest_ui.pending_cancel_task_id = None;
+                world.social.quest_ui.pending_cancel_task_id = None;
             }
             if result.closed.is_some_and(party::is_party_panel_hash)
                 || result.opened.is_some_and(party::is_party_panel_hash)
             {
-                world.party_ui = party::PartyUiState::default();
+                world.social.party_ui = party::PartyUiState::default();
             }
             if !result.consumed
                 && !had_modal
@@ -558,165 +571,34 @@ impl ScreenHost {
             if result.closed.is_some_and(guild::is_guild_panel_hash)
                 || result.opened.is_some_and(guild::is_guild_panel_hash)
             {
-                world.guild_ui.reset_panel_state();
+                world.social.guild_ui.reset_panel_state();
             }
-            if result.closed.is_some_and(trade::is_trade_panel_hash) {
-                let closed_hash = result.closed.unwrap();
-                if self.game_transport.is_connected() {
-                    let _ = world.session.trade_cancel();
-                    world.trade_ui = trade::TradeUiState::default();
-                } else {
-                    world.trade_ui = trade::TradeUiState::default();
-                    world.trade_ui.dismissed_screen_hash = Some(closed_hash);
-                }
-            }
-            if result.closed.is_some_and(trade::is_trade_invite_hash) {
-                let closed_hash = result.closed.unwrap();
-                if self.game_transport.is_connected() {
-                    let _ = world.session.reply_trade(false);
-                    world.trade_ui = trade::TradeUiState::default();
-                } else {
-                    world.trade_ui = trade::TradeUiState::default();
-                    world.trade_ui.dismissed_screen_hash = Some(closed_hash);
-                }
-            }
-            if result.closed.is_some_and(stall::is_stall_price_modal_hash) {
-                world.stall_ui.mark_price_target_item_id = None;
-                world.stall_ui.mark_price_draft_copper = 0;
-                world.stall_ui.price_modal_edits_synced = None;
-                world.stall_ui.status_banner = None;
-            }
-            if result.closed == Some(skill_screen::F5_INFO_HASH) {
-                world.skill_ui.info_target = None;
-            }
-            if result.closed.is_some_and(skill_screen::is_f5_skills_hash) {
-                let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
-                let _ =
-                    close_screen_by_hash(&mut self.shell, skill_screen::LEGACY_BOOK_APPENDIX_HASH);
-                world.skill_ui.info_target = None;
-                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
-            }
-            if result.closed.is_some_and(stall::is_stall_buy_confirm_hash) {
-                world.stall_ui.buy_confirm_item_id = None;
-                world.stall_ui.buy_confirm_price_copper = 0;
-                world.stall_ui.status_banner = None;
-            }
-            if result.closed.is_some_and(stall::is_stall_buy_hash) {
-                let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_BUY_CONFIRM_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, stall::STALL_BUY_CONFIRM_MODAL_HASH);
-                world.session.stall_close_buyer();
-                world.stall_ui.buy_confirm_item_id = None;
-                world.stall_ui.buy_confirm_price_copper = 0;
-                world.stall_ui.status_banner = None;
-            }
-            if result.closed.is_some_and(stall::is_stall_manage_hash) {
-                let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_PRICE_MODAL_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, stall::STALL_PRICE_MODAL_HASH);
-                world.session.stall_close_manage();
-                world.stall_ui.mark_price_target_item_id = None;
-                world.stall_ui.mark_price_draft_copper = 0;
-                world.stall_ui.price_modal_edits_synced = None;
-                world.stall_ui.status_banner = None;
-            }
-            if result
-                .closed
-                .is_some_and(storage::is_storage_silver_modal_hash)
-            {
-                world.storage_ui.silver_modal_mode = None;
-                world.storage_ui.silver_draft_copper = 0;
-                world.storage_ui.modal_status_banner = None;
-            }
-            if result
-                .closed
-                .is_some_and(storage::is_storage_password_modal_hash)
-            {
-                world.storage_ui.modal_status_banner = None;
-            }
-            if result.closed == Some(storage::STORAGE_SEPARATE_MODAL_HASH) {
-                world.storage_ui.pending_separate = None;
-            }
-            if result.closed.is_some_and(storage::is_storage_panel_hash) {
-                close_all_storage_modals(&mut self.shell);
-                world.session.close_storage_local();
-                world.storage_ui.reset_closed();
-            }
-            if result.closed.is_some_and(shop::is_shop_buy_modal_hash) {
-                world.shop_ui.pending_buy = None;
-                world.shop_ui.modal_status_banner = None;
-            }
-            if result.closed.is_some_and(shop::is_shop_sell_modal_hash) {
-                world.shop_ui.pending_sell = None;
-                world.shop_ui.modal_status_banner = None;
-            }
-            if result.closed.is_some_and(shop::is_shop_repair_modal_hash) {
-                world.shop_ui.pending_repair = None;
-                world.shop_ui.pending_repair_cost_copper = None;
-                world.shop_ui.modal_status_banner = None;
-            }
-            if result.closed == Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH)
-                || result.closed.is_some_and(is_f4_primary_hash)
-            {
-                item_protection::close_item_lock_op_modal(
-                    &mut self.shell,
-                    &mut world.lock_op_ext_ui,
-                );
-            }
-            if result.closed == Some(item_protection::F4_PROTECTION_MODAL_HASH) {
-                let _ = item_protection::close_f4_protection_modal(
-                    &mut self.shell,
-                    &mut world.protect_ui,
-                );
-            }
-            if result.closed.is_some_and(is_f4_primary_hash) {
-                let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, F4_SORT_CONFIRM_MODAL_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH);
-                let _ =
-                    item_protection::close_f4_protection_ui(&mut self.shell, &mut world.protect_ui);
-            }
-            if result.closed.is_some_and(shop::is_shop_panel_hash)
-                || (result.closed.is_some_and(is_f4_primary_hash)
-                    && world.session.merchant_shop_view().is_open)
-            {
-                close_shop_with_f4(&mut self.shell, world);
-            }
-            if result
-                .closed
-                .is_some_and(equip_shop_panel::is_equip_shop_hash)
-            {
-                world.session.close_equip_shop_local();
-                world.equip_shop_ui.reset_selection();
-                world.equip_shop_ui.prev_is_open = false;
-                world.equip_shop_ui.prev_shop_id = None;
-            }
-            if result
-                .closed
-                .is_some_and(offline_trade_panel::is_offline_trade_hash)
-            {
-                world.session.offline_trade_reset_local();
-                world.offline_trade_ui.reset();
-            }
+        }
+        if let Some((hash, panel)) = closed_panel {
+            self.reconcile_input_panel_close(hash, panel);
+        }
+        if let Some(world) = self.world.as_mut() {
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 let f5_scrolled = skill_screen::handle_f5_scroll(
                     &self.shell,
-                    &world.session,
+                    &world.sim.session,
                     self.last_cursor,
                     *delta_y,
-                    &mut world.skill_ui,
+                    &mut world.social.skill_ui,
                     metrics,
                 );
                 if f5_scrolled {
                     skill_screen::sync_legacy_f5_book_widgets(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         Some(metrics),
                     );
                 }
                 if (npc_dialog_panel::msg_sel_contains(&self.shell, self.last_cursor)
                     && npc_dialog_panel::apply_msg_sel_scroll(
                         &self.shell,
-                        &mut world.session,
+                        &mut world.sim.session,
                         metrics,
                         npc_dialog_panel::MsgSelScroll::By(if *delta_y > 0.0 { -1 } else { 1 }),
                     ))
@@ -725,48 +607,48 @@ impl ScreenHost {
                     result.consumed = true;
                     result.redraw = true;
                 } else {
-                    let quest_view = world.session.quest_log_view();
+                    let quest_view = world.sim.session.quest_log_view();
                     if quest_log::handle_quest_log_scroll(
                         &self.shell,
                         &quest_view,
                         self.last_cursor,
                         *delta_y,
-                        &mut world.quest_ui.scroll_offset,
+                        &mut world.social.quest_ui.scroll_offset,
                     ) {
                         result.consumed = true;
                         result.redraw = true;
                     } else {
-                        let chat_view = world.session.chat_view();
+                        let chat_view = world.sim.session.chat_view();
                         if chat::handle_chat_scroll(
                             &self.shell,
                             &chat_view,
-                            world.chat_ui.active_tab,
+                            world.social.chat_ui.active_tab,
                             self.last_cursor,
                             *delta_y,
-                            &mut world.chat_ui.scroll_offset,
-                            world.chat_ui.status_banner.is_some(),
+                            &mut world.social.chat_ui.scroll_offset,
+                            world.social.chat_ui.status_banner.is_some(),
                         ) {
                             result.consumed = true;
                             result.redraw = true;
                         } else {
-                            let guild_view = world.session.guild_view();
+                            let guild_view = world.sim.session.guild_view();
                             if guild::handle_guild_scroll(
                                 &self.shell,
                                 &guild_view,
                                 self.last_cursor,
                                 *delta_y,
-                                &mut world.guild_ui,
+                                &mut world.social.guild_ui,
                             ) {
                                 result.consumed = true;
                                 result.redraw = true;
                             } else {
-                                let party_view = world.session.party_view();
+                                let party_view = world.sim.session.party_view();
                                 if party::handle_party_scroll(
                                     &self.shell,
                                     &party_view,
                                     self.last_cursor,
                                     *delta_y,
-                                    &mut world.party_ui,
+                                    &mut world.social.party_ui,
                                 ) {
                                     result.consumed = true;
                                     result.redraw = true;
@@ -778,24 +660,25 @@ impl ScreenHost {
                                         world,
                                         self.last_cursor,
                                     )
-                                    && world.player_menu.is_none()
+                                    && world.social.player_menu.is_none()
                                     && !self.shell.is_input_consumed_at(self.last_cursor)
                                 {
-                                    let prev_zoom = world.camera.zoom;
+                                    let prev_zoom = world.sim.camera.zoom;
                                     if *delta_y > 0.0 {
                                         world
+                                            .map
                                             .map_runtime
                                             .camera_controller_mut()
-                                            .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                            .zoom_in(&mut world.sim.camera, WORLD_CAMERA_ZOOM_STEP);
                                         result.consumed = true;
                                     } else if *delta_y < 0.0 {
-                                        world
-                                            .map_runtime
-                                            .camera_controller_mut()
-                                            .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                        world.map.map_runtime.camera_controller_mut().zoom_out(
+                                            &mut world.sim.camera,
+                                            WORLD_CAMERA_ZOOM_STEP,
+                                        );
                                         result.consumed = true;
                                     }
-                                    if world.camera.zoom != prev_zoom {
+                                    if world.sim.camera.zoom != prev_zoom {
                                         result.redraw = true;
                                     }
                                 }
@@ -806,13 +689,13 @@ impl ScreenHost {
             }
 
             if matches!(event, InputEvent::WindowFocusChanged(false)) {
-                world.chat_ui.active_item_link_tooltip = None;
-                world.panel_item_tooltips.hide();
-                world.world_map_tooltips.hide();
-                world.left_world_move_held = false;
-                world.hovered_world_target = None;
-                world.skill_ui.hovered_skill = None;
-                world.skill_ui.hovered_book_appendix = None;
+                world.social.chat_ui.active_item_link_tooltip = None;
+                world.viewport.panel_item_tooltips.hide();
+                world.map.world_map_tooltips.hide();
+                world.viewport.left_world_move_held = false;
+                world.viewport.hovered_world_target = None;
+                world.social.skill_ui.hovered_skill = None;
+                world.social.skill_ui.hovered_book_appendix = None;
             }
             if matches!(
                 event,
@@ -820,19 +703,19 @@ impl ScreenHost {
                     | InputEvent::MouseUp { .. }
                     | InputEvent::KeyDown { .. }
             ) {
-                world.panel_item_tooltips.hide();
-                world.world_map_tooltips.hide();
+                world.viewport.panel_item_tooltips.hide();
+                world.map.world_map_tooltips.hide();
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
-                || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
+                || closed_skills
                 || !self
                     .shell
                     .screens()
                     .iter()
                     .any(|screen| skill_screen::is_f5_skills_hash(screen.hash))
             {
-                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
-                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.social.skill_ui);
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
             }
             if matches!(
                 event,
@@ -844,7 +727,7 @@ impl ScreenHost {
                     .iter()
                     .any(|screen| storage::is_storage_panel_hash(screen.hash))
             {
-                world.storage_ui.pending_drag = None;
+                world.economy.storage_ui.pending_drag = None;
             }
         }
     }
@@ -870,19 +753,19 @@ impl ScreenHost {
         } = pending;
         if let Some(world) = self.world.as_mut() {
             if self.shell.has_modal() {
-                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
-                world.storage_ui.pending_drag = None;
-                world.panel_item_tooltips.hide();
-                world.world_map_tooltips.hide();
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.social.skill_ui);
+                world.economy.storage_ui.pending_drag = None;
+                world.viewport.panel_item_tooltips.hide();
+                world.map.world_map_tooltips.hide();
             }
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
             {
-                world.left_world_move_held = false;
-                world.hovered_world_target = None;
+                world.viewport.left_world_move_held = false;
+                world.viewport.hovered_world_target = None;
             }
-            guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
-            let prev_overlay = world.guild_ui.active_overlay;
+            guild::sync_legacy_online_checkbox(&mut self.shell, world.social.guild_ui.online_only);
+            let prev_overlay = world.social.guild_ui.active_overlay;
             if matches!(
                 prev_overlay,
                 guild::GuildSubOverlay::Create
@@ -895,7 +778,7 @@ impl ScreenHost {
                     _ => guild::LEGACY_TONG_ATTRIBUTES_HASH,
                 };
                 if open_tong_subscreen_inner(&mut self.shell, sub_hash) {
-                    world.guild_ui.active_overlay = guild::GuildSubOverlay::None;
+                    world.social.guild_ui.active_overlay = guild::GuildSubOverlay::None;
                 }
             }
             if let Some(screen) = self
@@ -906,12 +789,12 @@ impl ScreenHost {
             {
                 if crate::world_map::poll_world_map_search_edits(
                     screen,
-                    &mut world.world_map_search,
+                    &mut world.map.world_map_search,
                 ) {
                     crate::world_map::sync_world_map_search_widgets(
                         screen,
-                        &world.world_map_search,
-                        &world.search_catalog,
+                        &world.map.world_map_search,
+                        &world.map.search_catalog,
                     );
                     result.redraw = true;
                 }
@@ -929,13 +812,15 @@ impl ScreenHost {
         if let Some(seller_dw_id) = pending_stall_inspect {
             let inspect_res = self.inspect_stalling_entity(seller_dw_id);
             if let Some(world) = self.world.as_mut() {
-                world.party_ui.status_banner = inspect_res.err().map(stall::format_stall_error);
+                world.social.party_ui.status_banner =
+                    inspect_res.err().map(stall::format_stall_error);
             }
         }
         if let Some(target_dw_id) = pending_trade_invite {
             let trade_res = self.request_trade_with_target(target_dw_id);
             if let Some(world) = self.world.as_mut() {
-                world.party_ui.status_banner = trade_res.err().map(trade::format_trade_error);
+                world.social.party_ui.status_banner =
+                    trade_res.err().map(trade::format_trade_error);
             }
         }
 
@@ -973,7 +858,7 @@ impl ScreenHost {
                 }
                 let cmds = match self.world.as_mut().map(|world| {
                     sync_shortcut_runtime_context(world);
-                    world.shortcuts.exec_script(&script)
+                    world.shortcut.shortcuts.exec_script(&script)
                 }) {
                     Some(Ok(cmds)) => cmds,
                     Some(Err(err)) => {
@@ -1010,8 +895,8 @@ impl ScreenHost {
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
             {
-                world.left_world_move_held = false;
-                world.hovered_world_target = None;
+                world.viewport.left_world_move_held = false;
+                world.viewport.hovered_world_target = None;
             }
         }
         result

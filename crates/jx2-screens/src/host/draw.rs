@@ -51,7 +51,7 @@ impl ScreenHost {
         let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
         draw_world_overhead_overlays(list, world, viewport);
         if !has_legacy_minimap {
-            list.extend(crate::minimap::draw_minimap(&world.session, viewport));
+            list.extend(crate::minimap::draw_minimap(&world.sim.session, viewport));
         }
         let has_legacy_quickbar = self
             .shell
@@ -59,7 +59,10 @@ impl ScreenHost {
             .iter()
             .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
         if !has_legacy_quickbar {
-            list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
+            list.extend(skill_screen::draw_quickbar_hud(
+                viewport,
+                &world.sim.session,
+            ));
         }
         if self
             .shell
@@ -67,43 +70,44 @@ impl ScreenHost {
             .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
             .is_none()
         {
-            list.extend(world.world_map.draw(&world.session, viewport));
+            list.extend(world.map.world_map.draw(&world.sim.session, viewport));
         }
         if !has_legacy_minimap {
             crate::minimap::append_map_button(
                 list,
-                &world.session,
+                &world.sim.session,
                 viewport,
-                world.world_map.is_open(),
+                world.map.world_map.is_open(),
             );
         }
         list.extend(stall::draw_stall_notice_hud(
             viewport,
-            world.session.buyer_stall_idle_notice(),
+            world.sim.session.buyer_stall_idle_notice(),
         ));
         let buyer_stall_view = self
             .shell
             .screens()
             .iter()
             .any(|s| stall::is_stall_buy_hash(s.hash))
-            .then(|| world.session.buyer_stall_view());
+            .then(|| world.sim.session.buyer_stall_view());
         let quest_view = self
             .shell
             .screens()
             .iter()
             .any(|s| quest_log::is_quest_log_hash(s.hash))
-            .then(|| world.session.quest_log_view());
+            .then(|| world.sim.session.quest_log_view());
         let quest_can_view = quest_view
             .is_some()
-            .then(|| world.session.acceptable_quests_view());
+            .then(|| world.sim.session.acceptable_quests_view());
         let chat_view = world.chat_view_arc();
-        let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+        let local_dw_id = skill_screen::local_player_dw_id(&world.sim.session);
         let has_legacy_party_hud = self
             .shell
             .screens()
             .iter()
             .any(|s| s.hash == party::LEGACY_PARTY_HUD_HASH);
         let has_party_hud_members = world
+            .sim
             .session
             .has_party_hud_members(has_legacy_party_hud.then_some(local_dw_id).flatten());
         let hide_party_hud =
@@ -114,9 +118,9 @@ impl ScreenHost {
             .iter()
             .any(|screen| party::is_party_panel_hash(screen.hash));
         let party_hud_members =
-            (!party_panel_open && !hide_party_hud).then(|| world.session.party_hud_members());
+            (!party_panel_open && !hide_party_hud).then(|| world.sim.session.party_hud_members());
         let party_view = if party_panel_open {
-            Some(world.session.party_view())
+            Some(world.sim.session.party_view())
         } else {
             if let (false, Some(members)) = (has_legacy_party_hud, party_hud_members.as_ref()) {
                 list.extend(party::draw_party_hud(viewport, members));
@@ -159,22 +163,22 @@ impl ScreenHost {
             .screens()
             .iter()
             .any(|s| guild::is_guild_panel_hash(s.hash) || guild::is_tong_subscreen_hash(s.hash))
-            .then(|| world.session.guild_view());
+            .then(|| world.sim.session.guild_view());
         let totem_view = guild_view
             .is_some()
-            .then(|| world.session.guild_totem_view());
+            .then(|| world.sim.session.guild_totem_view());
         let trade_view = self
             .shell
             .screens()
             .iter()
             .any(|s| trade::is_trade_panel_hash(s.hash) || trade::is_trade_invite_hash(s.hash))
-            .then(|| world.session.trade_view());
+            .then(|| world.sim.session.trade_view());
         let has_stall_manage = self
             .shell
             .screens()
             .iter()
             .any(|s| stall::is_stall_manage_hash(s.hash));
-        let seller_stall_view = has_stall_manage.then(|| world.session.seller_stall_view());
+        let seller_stall_view = has_stall_manage.then(|| world.sim.session.seller_stall_view());
         let storage_view = self
             .shell
             .screens()
@@ -184,7 +188,7 @@ impl ScreenHost {
                     || storage::is_storage_silver_modal_hash(s.hash)
                     || storage::is_storage_password_modal_hash(s.hash)
             })
-            .then(|| world.session.storage_panel_view());
+            .then(|| world.sim.session.storage_panel_view());
         let shop_view = self
             .shell
             .screens()
@@ -195,13 +199,13 @@ impl ScreenHost {
                     || shop::is_shop_sell_modal_hash(s.hash)
                     || shop::is_shop_repair_modal_hash(s.hash)
             })
-            .then(|| world.session.merchant_shop_view());
+            .then(|| world.sim.session.merchant_shop_view());
         let equip_shop_view = self
             .shell
             .screens()
             .iter()
             .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash))
-            .then(|| world.session.equip_shop_view());
+            .then(|| world.sim.session.equip_shop_view());
         let sort_modal_open = self
             .shell
             .screens()
@@ -215,16 +219,16 @@ impl ScreenHost {
             crate::minimap::RadarMapOverlay {
                 jpg_hash,
                 jpg_size,
-                active_wor: world.map_runtime.active_wor(),
-                lt_region: world.map_runtime.minimap_lt_region(),
-                pan_offset_px: world.minimap_ctrl.pan_offset_px,
+                active_wor: world.map.map_runtime.active_wor(),
+                lt_region: world.map.map_runtime.minimap_lt_region(),
+                pan_offset_px: world.map.minimap_ctrl.pan_offset_px,
             }
         };
-        let npc_dialog_view = world.session.npc_dialog_view();
-        world.controller.draw_list_with_screen_overlay(
+        let npc_dialog_view = world.sim.session.npc_dialog_view();
+        world.economy.controller.draw_list_with_screen_overlay(
             &self.shell,
-            &world.session,
-            world.tables.as_ref(),
+            &world.sim.session,
+            world.sim.tables.as_ref(),
             now_ms,
             metrics,
             |screen, part| {
@@ -234,20 +238,20 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        world.session.item_protection_enabled(),
+                        world.sim.session.item_protection_enabled(),
                     );
                     draw_f4_sort_button(
                         screen,
                         part,
                         viewport,
-                        world.session.is_bag_sort_active() || sort_modal_open,
+                        world.sim.session.is_bag_sort_active() || sort_modal_open,
                     );
                     draw_f4_protect_button(
                         screen,
                         part,
                         viewport,
-                        world.session.item_protection_enabled(),
-                        world.session.pending_item_protection().is_some() || protect_modal_open,
+                        world.sim.session.item_protection_enabled(),
+                        world.sim.session.pending_item_protection().is_some() || protect_modal_open,
                     );
                 } else if screen.hash == F4_SORT_CONFIRM_MODAL_HASH {
                     draw_f4_sort_confirm_modal(screen, part, viewport);
@@ -256,32 +260,32 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        &world.session,
-                        &world.protect_ui,
+                        &world.sim.session,
+                        &world.economy.protect_ui,
                     );
                 } else if screen.hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH {
                     item_protection::draw_item_lock_op_modal(
                         screen,
                         part,
                         viewport,
-                        &world.lock_op_ext_ui,
+                        &world.economy.lock_op_ext_ui,
                     );
                 } else if skill_screen::is_f5_skills_hash(screen.hash) {
                     skill_screen::draw_f5_overlay(
                         screen,
                         part,
                         viewport,
-                        &world.session,
-                        &world.skill_ui,
+                        &world.sim.session,
+                        &world.social.skill_ui,
                         metrics,
                     );
                 } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
-                    if let Some(picker) = world.skill_ui.level_picker {
+                    if let Some(picker) = world.social.skill_ui.level_picker {
                         skill_screen::draw_f5_level_picker_overlay(
                             screen,
                             part,
                             viewport,
-                            &world.session,
+                            &world.sim.session,
                             picker,
                         );
                     }
@@ -290,29 +294,30 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        &world.session,
-                        world.skill_ui.quickbar_page,
+                        &world.sim.session,
+                        world.social.skill_ui.quickbar_page,
                     );
                 } else if screen.hash == skill_screen::LEGACY_SKILL_BAR_HASH {
-                    skill_screen::draw_legacy_skill_bar_overlay(screen, &world.session, part);
+                    skill_screen::draw_legacy_skill_bar_overlay(screen, &world.sim.session, part);
                 } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
-                    if let Some((pct, label)) = world.session.gather_progress() {
+                    if let Some((pct, label)) = world.sim.session.gather_progress() {
                         world_huds::draw_gather_progress_overlay(screen, pct, &label, part);
                     }
                 } else if screen.hash == world_huds::LEGACY_COMPOSE_PROGRESS_HASH {
-                    if let Some((cur, max, label)) = world.compose_progress.as_ref() {
+                    if let Some((cur, max, label)) = world.hud.compose_progress.as_ref() {
                         world_huds::draw_compose_progress_overlay(screen, *cur, *max, label, part);
                     }
                 } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
                     world_huds::draw_interactive_bar_overlay(screen, part);
                 } else if screen.hash == skill_screen::F5_INFO_HASH {
-                    if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
-                        if skill_screen::local_player_dw_id(&world.session) == Some(owner_dw_id) {
+                    if let Some((owner_dw_id, skill_id)) = world.social.skill_ui.info_target {
+                        if skill_screen::local_player_dw_id(&world.sim.session) == Some(owner_dw_id)
+                        {
                             skill_screen::draw_f5_info_overlay(
                                 screen,
                                 part,
                                 viewport,
-                                &world.session,
+                                &world.sim.session,
                                 skill_id,
                             );
                         }
@@ -322,14 +327,16 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        &world.book_appendix_ui,
-                        &world.session,
+                        &world.social.book_appendix_ui,
+                        &world.sim.session,
                     );
                 } else if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
                     let cur_map_id =
-                        u16::try_from(world.session.sim.world.subworld.subworld_id).unwrap_or(0);
-                    let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                        u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
+                            .unwrap_or(0);
+                    let traffic = world.map.search_catalog.traffic_for_map(cur_map_id);
                     let hotspots = world
+                        .map
                         .map_links_by_id
                         .get(&cur_map_id)
                         .map(Vec::as_slice)
@@ -337,7 +344,7 @@ impl ScreenHost {
                     crate::minimap::draw_legacy_minimap_overlay(
                         screen,
                         part,
-                        &world.session,
+                        &world.sim.session,
                         viewport,
                         radar_overlay,
                         traffic,
@@ -345,9 +352,11 @@ impl ScreenHost {
                     );
                 } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
                     let cur_map_id =
-                        u16::try_from(world.session.sim.world.subworld.subworld_id).unwrap_or(0);
-                    let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                        u16::try_from(world.sim.session.sim.world.subworld.subworld_id)
+                            .unwrap_or(0);
+                    let traffic = world.map.search_catalog.traffic_for_map(cur_map_id);
                     let hotspots = world
+                        .map
                         .map_links_by_id
                         .get(&cur_map_id)
                         .map(Vec::as_slice)
@@ -355,8 +364,8 @@ impl ScreenHost {
                     crate::world_map::draw_legacy_regional_map_overlay(
                         screen,
                         part,
-                        &world.world_map,
-                        &world.session,
+                        &world.map.world_map,
+                        &world.sim.session,
                         viewport,
                         radar_overlay,
                         traffic,
@@ -367,11 +376,12 @@ impl ScreenHost {
                         screen,
                         part,
                         world
+                            .map
                             .map_links_by_id
                             .get(&0)
                             .map(Vec::as_slice)
                             .unwrap_or(&[]),
-                        world.search_catalog.traffic_for_map(0),
+                        world.map.search_catalog.traffic_for_map(0),
                     );
                 } else if quest_log::is_quest_log_hash(screen.hash) {
                     if let Some(quest_view) = quest_view.as_ref() {
@@ -381,7 +391,7 @@ impl ScreenHost {
                             viewport,
                             quest_view,
                             quest_can_view.as_ref(),
-                            &world.quest_ui,
+                            &world.social.quest_ui,
                         );
                     }
                 } else if screen.hash == quest_log::LEGACY_TASK_CANCEL_HASH {
@@ -392,8 +402,8 @@ impl ScreenHost {
                         part,
                         viewport,
                         chat_view,
-                        world.session.emote_catalog(),
-                        &world.chat_ui,
+                        world.sim.session.emote_catalog(),
+                        &world.social.chat_ui,
                         metrics,
                     );
                 } else if screen.hash == chat::LEGACY_FACE_SELECTOR_HASH {
@@ -401,8 +411,8 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        world.session.emote_catalog(),
-                        &world.chat_ui,
+                        world.sim.session.emote_catalog(),
+                        &world.social.chat_ui,
                     );
                 } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
                     if !hide_party_hud {
@@ -418,13 +428,14 @@ impl ScreenHost {
                     }
                 } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
                     let local_statuses = world
+                        .sim
                         .last_render_frame
                         .as_ref()
                         .map(|frame| frame.local_statuses.as_slice())
                         .unwrap_or(&[]);
                     role_status_hud::draw_legacy_role_status_overlay(
                         screen,
-                        &world.session,
+                        &world.sim.session,
                         local_statuses,
                         part,
                         viewport,
@@ -437,7 +448,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             party_view,
-                            &world.party_ui,
+                            &world.social.party_ui,
                         );
                     }
                 } else if guild::is_guild_panel_hash(screen.hash) {
@@ -450,7 +461,7 @@ impl ScreenHost {
                             viewport,
                             guild_view,
                             totem_view,
-                            &world.guild_ui,
+                            &world.social.guild_ui,
                         );
                     }
                 } else if guild::is_tong_subscreen_hash(screen.hash) {
@@ -463,7 +474,7 @@ impl ScreenHost {
                             viewport,
                             guild_view,
                             totem_view,
-                            &world.guild_ui,
+                            &world.social.guild_ui,
                         );
                     }
                 } else if trade::is_trade_panel_hash(screen.hash) {
@@ -473,8 +484,8 @@ impl ScreenHost {
                             part,
                             viewport,
                             trade_view,
-                            &world.trade_ui,
-                            world.session.item_catalog(),
+                            &world.economy.trade_ui,
+                            world.sim.session.item_catalog(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     }
@@ -485,7 +496,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             trade_view,
-                            &world.trade_ui,
+                            &world.economy.trade_ui,
                         );
                     }
                 } else if stall::is_stall_manage_hash(screen.hash) {
@@ -495,13 +506,18 @@ impl ScreenHost {
                             part,
                             viewport,
                             seller_view,
-                            &world.stall_ui,
-                            world.session.item_catalog(),
+                            &world.economy.stall_ui,
+                            world.sim.session.item_catalog(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     }
                 } else if stall::is_stall_price_modal_hash(screen.hash) {
-                    stall::draw_stall_price_modal_overlay(screen, part, viewport, &world.stall_ui);
+                    stall::draw_stall_price_modal_overlay(
+                        screen,
+                        part,
+                        viewport,
+                        &world.economy.stall_ui,
+                    );
                 } else if stall::is_stall_buy_hash(screen.hash) {
                     if let Some(buyer_view) = buyer_stall_view.as_ref() {
                         stall::draw_stall_buy_overlay(
@@ -509,13 +525,18 @@ impl ScreenHost {
                             part,
                             viewport,
                             buyer_view,
-                            &world.stall_ui,
-                            world.session.item_catalog(),
+                            &world.economy.stall_ui,
+                            world.sim.session.item_catalog(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     }
                 } else if stall::is_stall_buy_confirm_hash(screen.hash) {
-                    stall::draw_stall_buy_confirm_overlay(screen, part, viewport, &world.stall_ui);
+                    stall::draw_stall_buy_confirm_overlay(
+                        screen,
+                        part,
+                        viewport,
+                        &world.economy.stall_ui,
+                    );
                 } else if storage::is_storage_panel_hash(screen.hash) {
                     if let Some(storage_view) = storage_view.as_ref() {
                         storage::draw_storage_overlay(
@@ -523,8 +544,8 @@ impl ScreenHost {
                             part,
                             viewport,
                             storage_view,
-                            &world.storage_ui,
-                            world.session.item_catalog(),
+                            &world.economy.storage_ui,
+                            world.sim.session.item_catalog(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     }
@@ -535,7 +556,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             storage_view,
-                            &world.storage_ui,
+                            &world.economy.storage_ui,
                         );
                     }
                 } else if storage::is_storage_password_modal_hash(screen.hash) {
@@ -545,7 +566,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             storage_view,
-                            &world.storage_ui,
+                            &world.economy.storage_ui,
                         );
                     }
                 } else if screen.hash == storage::STORAGE_SEPARATE_MODAL_HASH {
@@ -553,7 +574,7 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        world.storage_ui.pending_separate.as_ref(),
+                        world.economy.storage_ui.pending_separate.as_ref(),
                     );
                 } else if shop::is_shop_panel_hash(screen.hash) {
                     if let Some(shop_view) = shop_view.as_ref() {
@@ -562,8 +583,8 @@ impl ScreenHost {
                             part,
                             viewport,
                             shop_view,
-                            &world.shop_ui,
-                            world.session.item_catalog(),
+                            &world.economy.shop_ui,
+                            world.sim.session.item_catalog(),
                             |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     }
@@ -574,13 +595,13 @@ impl ScreenHost {
                             part,
                             viewport,
                             shop_view,
-                            &world.shop_ui,
+                            &world.economy.shop_ui,
                         );
                     }
                 } else if shop::is_shop_sell_modal_hash(screen.hash) {
-                    shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
+                    shop::draw_sell_modal_overlay(screen, part, viewport, &world.economy.shop_ui);
                 } else if shop::is_shop_repair_modal_hash(screen.hash) {
-                    shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
+                    shop::draw_repair_modal_overlay(screen, part, viewport, &world.economy.shop_ui);
                 } else if screen.hash == equip_shop_panel::EQUIP_SHOP_PANEL_HASH {
                     if let Some(view) = equip_shop_view.as_ref() {
                         equip_shop_panel::draw_equip_shop_overlay(
@@ -588,7 +609,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             view,
-                            &world.equip_shop_ui,
+                            &world.economy.equip_shop_ui,
                         );
                     }
                 } else if npc_dialog_panel::is_npc_msg_sel_hash(screen.hash) {
@@ -609,7 +630,7 @@ impl ScreenHost {
                         screen,
                         part,
                         viewport,
-                        &world.session,
+                        &world.sim.session,
                         self.last_cursor,
                         metrics,
                     );
@@ -635,16 +656,16 @@ impl ScreenHost {
         } = *views;
         world.parity.draw_post_shell_overlay(
             &self.shell,
-            &world.session,
+            &world.sim.session,
             self.last_cursor,
             now_ms,
             metrics,
             list,
         );
-        if !self.shell.has_modal() && world.skill_ui.selector.active.is_some() {
+        if !self.shell.has_modal() && world.social.skill_ui.selector.active.is_some() {
             skill_screen::draw_skill_tree_popup_overlay(
-                &world.skill_ui.selector,
-                &world.session,
+                &world.social.skill_ui.selector,
+                &world.sim.session,
                 viewport,
                 list,
             );
@@ -662,25 +683,26 @@ impl ScreenHost {
             }
         }
         let role_statuses = world
+            .sim
             .last_render_frame
             .as_ref()
             .map(|f| f.local_statuses.as_slice())
             .unwrap_or(&[]);
         role_status_hud::draw_role_status_tooltip_overlay(
             &self.shell,
-            &world.session,
+            &world.sim.session,
             role_statuses,
-            world.role_status_show_bar_text,
+            world.hud.role_status_show_bar_text,
             self.last_cursor,
             metrics,
             list,
         );
-        if let Some((anchor, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
+        if let Some((anchor, lines)) = world.social.chat_ui.active_item_link_tooltip.as_ref() {
             chat::draw_item_link_tooltip(list, viewport, *anchor, lines, metrics);
         }
         let panel_item_tooltip_drawn = !self.shell.has_modal()
-            && world.chat_ui.active_item_link_tooltip.is_none()
-            && world.controller.visible_tooltip(now_ms).is_none()
+            && world.social.chat_ui.active_item_link_tooltip.is_none()
+            && world.economy.controller.visible_tooltip(now_ms).is_none()
             && draw_panel_item_tooltip_overlay(
                 &self.shell,
                 world,
@@ -690,7 +712,7 @@ impl ScreenHost {
                 metrics,
             );
         if !self.shell.has_modal() {
-            if let Some(hovered_id) = world.world_map_tooltips.visible(now_ms) {
+            if let Some(hovered_id) = world.map.world_map_tooltips.visible(now_ms) {
                 if let Some((screen_root, (_, label))) = self
                     .shell
                     .screens()
@@ -701,6 +723,7 @@ impl ScreenHost {
                     .filter(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
                     .and_then(|s| {
                         let hotspots = world
+                            .map
                             .map_links_by_id
                             .get(&0)
                             .map(Vec::as_slice)
@@ -708,7 +731,7 @@ impl ScreenHost {
                         crate::world_map::hit_legacy_world_map_hover_tooltip(
                             s,
                             hotspots,
-                            &world.search_catalog,
+                            &world.map.search_catalog,
                             self.last_cursor,
                         )
                         .filter(|(id, _)| *id == hovered_id)
@@ -729,20 +752,20 @@ impl ScreenHost {
             }
         }
         if !self.shell.has_modal()
-            && world.chat_ui.active_item_link_tooltip.is_none()
-            && world.controller.visible_tooltip(now_ms).is_none()
+            && world.social.chat_ui.active_item_link_tooltip.is_none()
+            && world.economy.controller.visible_tooltip(now_ms).is_none()
             && !panel_item_tooltip_drawn
-            && world.skill_ui.hovered_skill.is_some()
+            && world.social.skill_ui.hovered_skill.is_some()
         {
             if let Some(hovered) = skill_screen::resolve_hovered_skill(
                 &self.shell,
-                &world.session,
-                &world.skill_ui,
+                &world.sim.session,
+                &world.social.skill_ui,
                 self.last_cursor,
             ) {
                 let vfs = self.active_world_vfs().map(|v| v.as_ref());
                 skill_screen::draw_skill_tooltip_overlay(
-                    &world.session,
+                    &world.sim.session,
                     vfs,
                     hovered,
                     self.last_cursor,
@@ -753,16 +776,16 @@ impl ScreenHost {
             }
         }
         if !self.shell.has_modal()
-            && world.chat_ui.active_item_link_tooltip.is_none()
-            && world.controller.visible_tooltip(now_ms).is_none()
+            && world.social.chat_ui.active_item_link_tooltip.is_none()
+            && world.economy.controller.visible_tooltip(now_ms).is_none()
             && !panel_item_tooltip_drawn
-            && world.skill_ui.hovered_skill.is_none()
-            && world.skill_ui.hovered_book_appendix.is_some()
+            && world.social.skill_ui.hovered_skill.is_none()
+            && world.social.skill_ui.hovered_book_appendix.is_some()
         {
             if let Some(hovered) = skill_screen::resolve_hovered_book_appendix(
                 &self.shell,
-                &world.session,
-                &world.skill_ui,
+                &world.sim.session,
+                &world.social.skill_ui,
                 self.last_cursor,
             ) {
                 skill_screen::draw_book_appendix_tooltip_overlay(
@@ -775,25 +798,26 @@ impl ScreenHost {
             }
         }
         if !self.shell.has_modal() {
-            if let Some(menu) = world.player_menu.as_ref() {
+            if let Some(menu) = world.social.player_menu.as_ref() {
                 player_interact::draw_extended_player_social_menu(list, viewport, menu);
             }
-            if let Some(pending) = world.skill_ui.pending_drag {
+            if let Some(pending) = world.social.skill_ui.pending_drag {
                 skill_screen::draw_pending_skill_drag_cursor(
                     list,
                     viewport,
-                    &world.session,
+                    &world.sim.session,
                     pending,
                     self.last_cursor,
                 );
             }
-            if let Some(req) = world.session.interactive_request_view() {
+            if let Some(req) = world.sim.session.interactive_request_view() {
                 let requester = world
+                    .sim
                     .session
                     .sim
                     .world
                     .get_by_dw_id(req.requester_id)
-                    .and_then(|key| world.session.sim.world.get(key))
+                    .and_then(|key| world.sim.session.sim.world.get(key))
                     .map(|entity| entity.name.clone())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| format!("#{}", req.requester_id));
@@ -909,26 +933,27 @@ impl ScreenHost {
     }
 }
 fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
-    if let Some(frame) = world.last_render_frame.as_ref() {
+    if let Some(frame) = world.sim.last_render_frame.as_ref() {
         world_overlays::emit_world_overhead_overlays(
             list,
             viewport,
-            &world.camera,
-            &world.session,
+            &world.sim.camera,
+            &world.sim.session,
             Some(frame),
-            world.hovered_world_target,
+            world.viewport.hovered_world_target,
         );
         return;
     }
 
-    let mut camera = world.camera.clone();
-    if let Some(pos) = local_player_mps(&world.session) {
+    let mut camera = world.sim.camera.clone();
+    if let Some(pos) = local_player_mps(&world.sim.session) {
         let local_z = world
+            .sim
             .session
             .sim
             .world
             .local_player
-            .and_then(|key| world.session.sim.world.get(key))
+            .and_then(|key| world.sim.session.sim.world.get(key))
             .map_or(0, |local| local.map_z);
         camera.look_at(pos.x, pos.y, None);
         camera.focus_z = local_z;
@@ -937,9 +962,9 @@ fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewpor
         list,
         viewport,
         &camera,
-        &world.session,
+        &world.sim.session,
         None,
-        world.hovered_world_target,
+        world.viewport.hovered_world_target,
     );
 }
 

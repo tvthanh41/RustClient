@@ -940,6 +940,7 @@ impl ScreenHost {
                 .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
             reset_world_on_disconnect(world, f3_screen);
             world
+                .sim
                 .session
                 .push_system_message(format!("Disconnected: {reason}"));
         }

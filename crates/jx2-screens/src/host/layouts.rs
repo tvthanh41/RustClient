@@ -676,8 +676,8 @@ pub(super) fn open_storage_lock_modal(
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     audio: Option<&WorldAudioDirector>,
 ) {
-    world.storage_ui.modal_status_banner = None;
-    let storage_view = world.session.storage_panel_view();
+    world.economy.storage_ui.modal_status_banner = None;
+    let storage_view = world.sim.session.storage_panel_view();
     let legacy_hash = if !storage_view.has_password() {
         storage::LEGACY_STORAGE_PW_SET_HASH
     } else {
@@ -788,7 +788,7 @@ pub(super) fn open_legacy_regional_map(
         {
             bind_legacy_world_screen(screen, pak_source);
         }
-        world.world_map.set_open(true);
+        world.map.world_map.set_open(true);
         sync_legacy_minimap_visibility(shell);
         result.opened = Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
     }
@@ -799,9 +799,9 @@ pub(super) fn close_legacy_regional_map(
     world: &mut WorldItems,
     result: &mut ShellResult,
 ) -> bool {
-    world.minimap_ctrl.reset_pan();
+    world.map.minimap_ctrl.reset_pan();
     if close_screen_by_hash(shell, crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
-        world.world_map.set_open(false);
+        world.map.world_map.set_open(false);
         sync_legacy_minimap_visibility(shell);
         result.closed = Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
         true
@@ -818,15 +818,15 @@ pub(super) fn open_legacy_input_pos(
     result: &mut ShellResult,
 ) {
     if shell.open_full(LEGACY_INPUT_POS_HASH, true, true) {
-        world.input_pos_modal.open_for_map(map_id);
-        world.minimap_ctrl.des_pos_input_open = true;
+        world.map.input_pos_modal.open_for_map(map_id);
+        world.map.minimap_ctrl.des_pos_input_open = true;
         if let Some(screen) = shell
             .screens_mut()
             .iter_mut()
             .find(|s| s.hash == LEGACY_INPUT_POS_HASH)
         {
             bind_legacy_world_screen(screen, pak_source);
-            crate::world_map::sync_input_pos_widgets(screen, &world.input_pos_modal);
+            crate::world_map::sync_input_pos_widgets(screen, &world.map.input_pos_modal);
         }
         result.opened = Some(LEGACY_INPUT_POS_HASH);
     }
@@ -838,8 +838,8 @@ pub(super) fn close_legacy_input_pos(
     result: &mut ShellResult,
 ) {
     if close_screen_by_hash(shell, LEGACY_INPUT_POS_HASH) {
-        world.input_pos_modal.close();
-        world.minimap_ctrl.des_pos_input_open = false;
+        world.map.input_pos_modal.close();
+        world.map.minimap_ctrl.des_pos_input_open = false;
         result.closed = Some(LEGACY_INPUT_POS_HASH);
     }
 }
@@ -897,13 +897,14 @@ pub(super) fn sync_legacy_f5_route_layout(
         return;
     };
     let route = world
+        .sim
         .session
         .sim
         .world
         .local_equip_context()
         .map(|ctx| ctx.route)
         .unwrap_or(0);
-    if world.skill_ui.active_f5_route == Some(route) {
+    if world.social.skill_ui.active_f5_route == Some(route) {
         return;
     }
     let branch_hash = SkillTable::branch_layout_hash(route);
@@ -925,18 +926,18 @@ pub(super) fn sync_legacy_f5_route_layout(
         ],
     );
     shell.loader_mut().upsert(doc);
-    world.skill_ui.active_f5_route = Some(route);
+    world.social.skill_ui.active_f5_route = Some(route);
     if shell.reload_open_screen(skill_screen::LEGACY_F5_FRAME_HASH) {
-        let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
-        let _ = close_skill_level_picker(shell, &mut world.skill_ui);
+        let _ = clear_pending_skill_drag(shell, &mut world.social.skill_ui);
+        let _ = close_skill_level_picker(shell, &mut world.social.skill_ui);
         if let Some(screen) = shell
             .screens_mut()
             .iter_mut()
             .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
         {
             bind_legacy_world_screen(screen, pak_source);
-            let active_tab = world.skill_ui.active_tab;
-            skill_screen::set_f5_tab(&mut world.skill_ui, screen, active_tab);
+            let active_tab = world.social.skill_ui.active_tab;
+            skill_screen::set_f5_tab(&mut world.social.skill_ui, screen, active_tab);
         }
     }
 }

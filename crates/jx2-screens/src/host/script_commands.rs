@@ -8,6 +8,7 @@ impl ScreenHost {
             return;
         };
         let cmds: Vec<ScriptHostCommand> = world
+            .sim
             .session
             .drain_do_script_actions()
             .into_iter()
@@ -52,7 +53,7 @@ impl ScreenHost {
                         action,
                         display_text: String::new(),
                     };
-                    let _ = world.session.navigate_to_quest_action_point(&point);
+                    let _ = world.sim.session.navigate_to_quest_action_point(&point);
                 }
             }
             RichTextLinkCommand::InspectItem {
@@ -66,7 +67,7 @@ impl ScreenHost {
                         detail,
                         particular,
                     };
-                    if let Some(catalog) = world.session.item_catalog() {
+                    if let Some(catalog) = world.sim.session.item_catalog() {
                         if let Some(template) = catalog.get(key) {
                             let lines =
                                 jx2_ui::build_item_tooltip_lines(&jx2_ui::ItemTooltipInput {
@@ -76,15 +77,15 @@ impl ScreenHost {
                                     equipped: false,
                                     tables: None,
                                     item_catalog: Some(catalog),
-                                    book_appendices: world.session.book_appendix_catalog(),
+                                    book_appendices: world.sim.session.book_appendix_catalog(),
                                     player: None,
                                     permission_ctx: None,
                                     skill_name: None,
                                     panel_price: None,
                                     book_affinity_bonus: None,
-                                    enhance_catalog: world.session.enhance_catalog(),
+                                    enhance_catalog: world.sim.session.enhance_catalog(),
                                 });
-                            world.chat_ui.active_item_link_tooltip =
+                            world.social.chat_ui.active_item_link_tooltip =
                                 Some((self.last_cursor, lines));
                         }
                     }
@@ -127,15 +128,15 @@ impl ScreenHost {
                         let tabs = ChatTabFilter::ALL;
                         let idx = tabs
                             .iter()
-                            .position(|&tab| tab == world.chat_ui.active_tab)
+                            .position(|&tab| tab == world.social.chat_ui.active_tab)
                             .unwrap_or(0);
                         let next_idx = if delta == 0 {
                             (idx + 1) % tabs.len()
                         } else {
                             (idx + tabs.len() - 1) % tabs.len()
                         };
-                        world.chat_ui.active_tab = tabs[next_idx];
-                        world.chat_ui.scroll_offset = 0;
+                        world.social.chat_ui.active_tab = tabs[next_idx];
+                        world.social.chat_ui.scroll_offset = 0;
                         result.redraw = true;
                     }
                 }
@@ -155,8 +156,8 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::ClearMessage => {
                     if let Some(world) = self.world.as_mut() {
-                        world.chat_ui.status_banner = None;
-                        world.chat_ui.scroll_offset = 0;
+                        world.social.chat_ui.status_banner = None;
+                        world.social.chat_ui.scroll_offset = 0;
                         result.redraw = true;
                     }
                 }
@@ -169,7 +170,7 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::PickNearest => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.request_pick_nearest_obj();
+                        let _ = world.sim.session.request_pick_nearest_obj();
                     }
                 }
                 ScriptHostCommand::SocialAction { fn_name, target } => {
@@ -177,26 +178,28 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::ZoomIn => {
                     if let Some(world) = self.world.as_mut() {
-                        let prev_zoom = world.camera.zoom;
+                        let prev_zoom = world.sim.camera.zoom;
                         world
+                            .map
                             .map_runtime
                             .camera_controller_mut()
-                            .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                            .zoom_in(&mut world.sim.camera, WORLD_CAMERA_ZOOM_STEP);
                         result.consumed = true;
-                        if world.camera.zoom != prev_zoom {
+                        if world.sim.camera.zoom != prev_zoom {
                             result.redraw = true;
                         }
                     }
                 }
                 ScriptHostCommand::ZoomOut => {
                     if let Some(world) = self.world.as_mut() {
-                        let prev_zoom = world.camera.zoom;
+                        let prev_zoom = world.sim.camera.zoom;
                         world
+                            .map
                             .map_runtime
                             .camera_controller_mut()
-                            .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                            .zoom_out(&mut world.sim.camera, WORLD_CAMERA_ZOOM_STEP);
                         result.consumed = true;
-                        if world.camera.zoom != prev_zoom {
+                        if world.sim.camera.zoom != prev_zoom {
                             result.redraw = true;
                         }
                     }
@@ -205,6 +208,7 @@ impl ScreenHost {
                     let is_connected = self.game_transport.is_connected();
                     if let Some(world) = self.world.as_mut() {
                         if let Some(text) = world
+                            .shortcut
                             .shortcuts
                             .registry()
                             .phrase(usize::from(idx))
@@ -215,23 +219,24 @@ impl ScreenHost {
                             let send_result = if !is_connected {
                                 Err(ChatSendError::Disconnected)
                             } else {
-                                let chat_view = world.session.chat_view();
+                                let chat_view = world.sim.session.chat_view();
                                 world
+                                    .social
                                     .chat_ui
                                     .resolved_channel(&chat_view)
                                     .map(|c| c.channel_id)
                                     .ok_or(ChatSendError::ChannelNotSubscribed)
                                     .and_then(|channel_id| {
-                                        world.session.request_chat_send(
+                                        world.sim.session.request_chat_send(
                                             &ChatSendRequest::Channel { channel_id, text },
                                             now_ms,
                                         )
                                     })
                             };
                             match send_result {
-                                Ok(()) => world.chat_ui.status_banner = None,
+                                Ok(()) => world.social.chat_ui.status_banner = None,
                                 Err(err) => {
-                                    world.chat_ui.status_banner =
+                                    world.social.chat_ui.status_banner =
                                         Some(chat::ChatUiState::format_error(err));
                                 }
                             }
@@ -257,7 +262,7 @@ impl ScreenHost {
                         );
                         let mut ctx = make_parity_ctx(
                             &mut self.shell,
-                            &mut world.session,
+                            &mut world.sim.session,
                             self.pak_source.as_ref(),
                             vfs,
                             self.audio.as_ref(),
@@ -331,13 +336,14 @@ impl ScreenHost {
                     if f3_hash == LEGACY_F3_FRAME_HASH {
                         if let Some(world) = self.world.as_mut() {
                             sync_f3_secondary_tab_gating(world, Some(screen));
-                            if !world.session.is_master_prentice_enabled() {
-                                world.session.request_master_prentice_sync();
+                            if !world.sim.session.is_master_prentice_enabled() {
+                                world.sim.session.request_master_prentice_sync();
                                 world
+                                    .economy
                                     .controller
                                     .set_f3_master_prentice_enabled(Some(screen), true);
                             }
-                            world.controller.set_f3_tab(screen, 3);
+                            world.economy.controller.set_f3_tab(screen, 3);
                         }
                     }
                 }
@@ -379,23 +385,25 @@ impl ScreenHost {
                             .find(|s| s.hash == f5_hash)
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
-                            skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
+                            skill_screen::set_f5_tab(&mut world.social.skill_ui, screen, 0);
                         }
-                        world.skill_ui.scroll_offset = 0;
-                        world.skill_ui.learn_mode = false;
-                        world.skill_ui.live_skill_page = 0;
-                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                        world.social.skill_ui.scroll_offset = 0;
+                        world.social.skill_ui.learn_mode = false;
+                        world.social.skill_ui.live_skill_page = 0;
+                        let _ =
+                            close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                     } else if result.closed == Some(f5_hash) {
-                        world.skill_ui.scroll_offset = 0;
-                        world.skill_ui.learn_mode = false;
-                        world.skill_ui.live_skill_page = 0;
+                        world.social.skill_ui.scroll_offset = 0;
+                        world.social.skill_ui.learn_mode = false;
+                        world.social.skill_ui.live_skill_page = 0;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         let _ = close_screen_by_hash(
                             &mut self.shell,
                             skill_screen::LEGACY_BOOK_APPENDIX_HASH,
                         );
-                        world.skill_ui.info_target = None;
-                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                        world.social.skill_ui.info_target = None;
+                        let _ =
+                            close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                     }
                 }
             }
@@ -408,11 +416,11 @@ impl ScreenHost {
                 let prev_active = self
                     .world
                     .as_ref()
-                    .and_then(|world| world.skill_ui.selector.active);
+                    .and_then(|world| world.social.skill_ui.selector.active);
                 let mut next_selector = self.build_skill_tree_popup_selector(prev_active);
                 if let Some(world) = self.world.as_mut() {
                     let has_candidates = skill_screen::SkillBarSelectorState::has_candidates(
-                        &world.session,
+                        &world.sim.session,
                         target_mode,
                     );
                     next_selector.active = if !has_candidates || prev_active == Some(target_mode) {
@@ -420,8 +428,8 @@ impl ScreenHost {
                     } else {
                         Some(target_mode)
                     };
-                    world.skill_ui.selector = next_selector;
-                    world.skill_ui.hovered_skill = None;
+                    world.social.skill_ui.selector = next_selector;
+                    world.social.skill_ui.hovered_skill = None;
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -442,9 +450,9 @@ impl ScreenHost {
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                         }
-                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        world.social.quest_ui = quest_log::QuestLogUiState::default();
                     } else if result.closed == Some(quest_hash) {
-                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        world.social.quest_ui = quest_log::QuestLogUiState::default();
                     }
                 }
             }
@@ -462,11 +470,11 @@ impl ScreenHost {
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                         }
-                        let party_view = world.session.party_view();
+                        let party_view = world.sim.session.party_view();
                         party::sync_legacy_party_widgets(&mut self.shell, &party_view);
                     }
                     if result.opened == Some(party_hash) || result.closed == Some(party_hash) {
-                        world.party_ui = party::PartyUiState::default();
+                        world.social.party_ui = party::PartyUiState::default();
                     }
                 }
             }
@@ -499,7 +507,7 @@ impl ScreenHost {
                     );
                     let mut ctx = make_parity_ctx(
                         &mut self.shell,
-                        &mut world.session,
+                        &mut world.sim.session,
                         self.pak_source.as_ref(),
                         vfs,
                         self.audio.as_ref(),
@@ -542,6 +550,7 @@ impl ScreenHost {
                     let next_mode = match mode {
                         None | Some(-1) => {
                             let cur = world
+                                .sim
                                 .session
                                 .sim
                                 .world
@@ -553,12 +562,13 @@ impl ScreenHost {
                         Some(explicit) => (explicit as u8) & 0x0f,
                     };
                     world
+                        .sim
                         .session
                         .send_pk_command(jx2_world::build_pk_mode_packet(next_mode, 0));
                     result.redraw = true;
                 }
                 SwitchTarget::Run => {
-                    let session = &mut world.session;
+                    let session = &mut world.sim.session;
                     match mode {
                         Some(0) => {
                             let _ = session.set_run_mode_synced(false);
@@ -575,13 +585,13 @@ impl ScreenHost {
                 SwitchTarget::Sit => {
                     match mode {
                         Some(0) => {
-                            let _ = world.session.set_sit_mode(false);
+                            let _ = world.sim.session.set_sit_mode(false);
                         }
                         Some(1) => {
-                            let _ = world.session.set_sit_mode(true);
+                            let _ = world.sim.session.set_sit_mode(true);
                         }
                         _ => {
-                            let _ = world.session.toggle_sit();
+                            let _ = world.sim.session.toggle_sit();
                         }
                     }
                     result.redraw = true;
@@ -589,48 +599,48 @@ impl ScreenHost {
                 SwitchTarget::Horse => {
                     match mode {
                         Some(0) => {
-                            let _ = world.session.set_mount_mode(false);
+                            let _ = world.sim.session.set_mount_mode(false);
                         }
                         Some(1) => {
-                            let _ = world.session.set_mount_mode(true);
+                            let _ = world.sim.session.set_mount_mode(true);
                         }
                         _ => {
-                            let _ = world.session.toggle_mount();
+                            let _ = world.sim.session.toggle_mount();
                         }
                     }
                     result.redraw = true;
                 }
                 SwitchTarget::TradeAutoReject => {
-                    let next = next_bool(world.session.trade_auto_reject());
-                    world.session.set_trade_auto_reject(next);
+                    let next = next_bool(world.sim.session.trade_auto_reject());
+                    world.sim.session.set_trade_auto_reject(next);
                     result.redraw = true;
                 }
                 SwitchTarget::ShowPlayerName => {
-                    let o = &mut world.session.sim.overhead_options;
+                    let o = &mut world.sim.session.sim.overhead_options;
                     o.show_player_name = next_bool(o.show_player_name);
                     result.redraw = true;
                 }
                 SwitchTarget::ShowPlayerLife => {
-                    let o = &mut world.session.sim.overhead_options;
+                    let o = &mut world.sim.session.sim.overhead_options;
                     o.show_player_life = next_bool(o.show_player_life);
                     result.redraw = true;
                 }
                 SwitchTarget::ShowPlayerMana => {
-                    let o = &mut world.session.sim.overhead_options;
+                    let o = &mut world.sim.session.sim.overhead_options;
                     o.show_player_mana = next_bool(o.show_player_mana);
                     result.redraw = true;
                 }
                 SwitchTarget::ShowPlayerNumber => {
-                    let o = &mut world.session.sim.overhead_options;
+                    let o = &mut world.sim.session.sim.overhead_options;
                     o.show_player_number = next_bool(o.show_player_number);
                     result.redraw = true;
                 }
                 SwitchTarget::SwitchAssist => {
-                    world.switch_assist = next_bool(world.switch_assist);
+                    world.hud.switch_assist = next_bool(world.hud.switch_assist);
                     result.redraw = true;
                 }
                 SwitchTarget::Combat => {
-                    world.combat_stance = next_bool(world.combat_stance);
+                    world.hud.combat_stance = next_bool(world.hud.combat_stance);
                     result.redraw = true;
                 }
                 other @ SwitchTarget::Unsupported => {
@@ -641,7 +651,7 @@ impl ScreenHost {
                     );
                     let mut ctx = make_parity_ctx(
                         &mut self.shell,
-                        &mut world.session,
+                        &mut world.sim.session,
                         self.pak_source.as_ref(),
                         vfs,
                         self.audio.as_ref(),
@@ -663,9 +673,9 @@ impl ScreenHost {
         match cmd {
             ScriptHostCommand::ShortcutSkill(slot) => {
                 if let Some(world) = self.world.as_mut() {
-                    let outcome = world.session.handle_combat_action(
+                    let outcome = world.sim.session.handle_combat_action(
                         CombatAction::ShortcutSkill(slot),
-                        &world.camera,
+                        &world.sim.camera,
                         None,
                         None,
                     );
@@ -676,9 +686,9 @@ impl ScreenHost {
             }
             ScriptHostCommand::DirectShortcutSkill(slot) => {
                 if let Some(world) = self.world.as_mut() {
-                    let outcome = world.session.handle_combat_action(
+                    let outcome = world.sim.session.handle_combat_action(
                         CombatAction::DirectShortcutSkill(slot),
-                        &world.camera,
+                        &world.sim.camera,
                         None,
                         None,
                     );
@@ -689,20 +699,21 @@ impl ScreenHost {
             }
             ScriptHostCommand::ShortcutUseItem(slot) => {
                 if let Some(world) = self.world.as_mut() {
-                    if let Some(pending) = world.skill_ui.pending_drag.take() {
+                    if let Some(pending) = world.social.skill_ui.pending_drag.take() {
                         if !self.shell.has_modal()
                             && self.shell.accepts_input(pending.screen_id)
-                            && skill_screen::local_player_dw_id(&world.session)
+                            && skill_screen::local_player_dw_id(&world.sim.session)
                                 == Some(pending.local_dw_id)
                             && world
+                                .sim
                                 .session
                                 .effective_skill_level(pending.skill_id)
                                 .is_some()
                             && slot < 8
-                            && !world.skill_ui.quickbar_locked
+                            && !world.social.skill_ui.quickbar_locked
                         {
-                            let _ = world.session.assign_quickbar(
-                                world.skill_ui.quickbar_page,
+                            let _ = world.sim.session.assign_quickbar(
+                                world.social.skill_ui.quickbar_page,
                                 slot,
                                 4,
                                 pending.chosen_level,
@@ -719,13 +730,13 @@ impl ScreenHost {
                         }
                         result.redraw = true;
                     } else {
-                        let active_page = world.skill_ui.quickbar_page.saturating_add(1);
-                        let outcome = world.session.handle_combat_action(
+                        let active_page = world.social.skill_ui.quickbar_page.saturating_add(1);
+                        let outcome = world.sim.session.handle_combat_action(
                             CombatAction::ShortcutUseItemByPage {
                                 slot,
                                 page: active_page,
                             },
-                            &world.camera,
+                            &world.sim.camera,
                             None,
                             None,
                         );
@@ -742,9 +753,9 @@ impl ScreenHost {
             }
             ScriptHostCommand::ShortcutUseItemByPage { slot, page } => {
                 if let Some(world) = self.world.as_mut() {
-                    let outcome = world.session.handle_combat_action(
+                    let outcome = world.sim.session.handle_combat_action(
                         CombatAction::ShortcutUseItemByPage { slot, page },
-                        &world.camera,
+                        &world.sim.camera,
                         None,
                         None,
                     );
@@ -779,7 +790,7 @@ impl ScreenHost {
             );
             let mut ctx = make_parity_ctx(
                 &mut self.shell,
-                &mut world.session,
+                &mut world.sim.session,
                 self.pak_source.as_ref(),
                 vfs,
                 self.audio.as_ref(),
@@ -817,6 +828,7 @@ impl ScreenHost {
             };
             target.and_then(|name| {
                 world
+                    .sim
                     .session
                     .sim
                     .world
@@ -832,7 +844,7 @@ impl ScreenHost {
         if fn_name == "Trade" {
             if !connected {
                 if let Some(world) = self.world.as_mut() {
-                    world.trade_ui.status_banner =
+                    world.economy.trade_ui.status_banner =
                         Some(trade::format_trade_error(TradeError::Disconnected));
                     result.redraw = true;
                 }
@@ -841,7 +853,7 @@ impl ScreenHost {
             if let Some(dw_id) = target_dw_id {
                 let _ = self.request_trade_with_target(dw_id);
             } else if let Some(world) = self.world.as_mut() {
-                world.trade_ui.status_banner =
+                world.economy.trade_ui.status_banner =
                     Some(trade::format_trade_error(TradeError::InvalidTarget));
             }
             result.redraw = true;
@@ -864,21 +876,21 @@ impl ScreenHost {
         };
 
         if !connected {
-            world.party_ui.status_banner = Some(party::format_party_error(
+            world.social.party_ui.status_banner = Some(party::format_party_error(
                 jx2_social::PartyActionError::Disconnected,
             ));
             result.redraw = true;
             return;
         }
         match party_req {
-            Some(req) => match world.session.request_party_action(req) {
-                Ok(_) => world.party_ui.status_banner = None,
+            Some(req) => match world.sim.session.request_party_action(req) {
+                Ok(_) => world.social.party_ui.status_banner = None,
                 Err(err) => {
-                    world.party_ui.status_banner = Some(party::format_party_error(err));
+                    world.social.party_ui.status_banner = Some(party::format_party_error(err));
                 }
             },
             None => {
-                world.party_ui.status_banner = Some(party::format_party_error(
+                world.social.party_ui.status_banner = Some(party::format_party_error(
                     jx2_social::PartyActionError::InvalidTarget,
                 ));
             }

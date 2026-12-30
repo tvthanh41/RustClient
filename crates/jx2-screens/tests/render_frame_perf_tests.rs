@@ -1238,8 +1238,8 @@ fn record_world_defers_then_resolves_masked_textures() {
     );
     let char_types_txt = concat!(
         "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
-        "masked_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
-        "far_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
+        "masked_npc\t普通\t\\image\\passby\\029\t0\t130\t100\t\t\t\t\t\t\n",
+        "far_npc\t普通\t\\image\\passby\\029\t0\t130\t100\t\t\t\t\t\t\n",
     );
     let normal_npcs_txt = concat!(
         "Npc显示类型\t模型\t贴图\t动画\n",

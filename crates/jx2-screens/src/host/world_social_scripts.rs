@@ -149,10 +149,10 @@ impl ScreenHost {
             }
             guild::SCRIPT_GUILD_CLOSE => {
                 if close_screen_by_hash(&mut self.shell, guild::LEGACY_GUILD_PANEL_HASH) {
-                    world.guild_ui.reset_panel_state();
+                    world.social.guild_ui.reset_panel_state();
                     result.closed = Some(guild::LEGACY_GUILD_PANEL_HASH);
                 } else if close_screen_by_hash(&mut self.shell, guild::GUILD_PANEL_HASH) {
-                    world.guild_ui.reset_panel_state();
+                    world.social.guild_ui.reset_panel_state();
                     result.closed = Some(guild::GUILD_PANEL_HASH);
                 }
             }
@@ -166,16 +166,19 @@ impl ScreenHost {
                     guild::SCRIPT_GUILD_TAB_2 => 2,
                     _ => 3,
                 };
-                world.guild_ui.active_tab = guild::GuildMainTab::from_index(tab_idx);
+                world.social.guild_ui.active_tab = guild::GuildMainTab::from_index(tab_idx);
                 guild::sync_guild_edit_visibility(
                     &mut self.shell,
                     matches!(
-                        world.session.guild_view(),
+                        world.sim.session.guild_view(),
                         jx2_social::GuildPanelView::MemberSummary { .. }
                     ),
-                    world.guild_ui.active_tab,
+                    world.social.guild_ui.active_tab,
                 );
-                guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
+                guild::sync_legacy_online_checkbox(
+                    &mut self.shell,
+                    world.social.guild_ui.online_only,
+                );
             }
             chat::SCRIPT_CHAT_TOGGLE_PARTY => {
                 let party_hash = if self
@@ -198,41 +201,43 @@ impl ScreenHost {
                     {
                         bind_legacy_world_screen(screen, self.pak_source.as_ref());
                     }
-                    let party_view = world.session.party_view();
+                    let party_view = world.sim.session.party_view();
                     party::sync_legacy_party_widgets(&mut self.shell, &party_view);
                 }
                 if result.closed.is_some_and(party::is_party_panel_hash)
                     || result.opened.is_some_and(party::is_party_panel_hash)
                 {
-                    world.party_ui = party::PartyUiState::default();
+                    world.social.party_ui = party::PartyUiState::default();
                 }
             }
             party::SCRIPT_PARTY_CLOSE => {
                 if close_screen_by_hash(&mut self.shell, party::LEGACY_PARTY_PANEL_HASH) {
-                    world.party_ui = party::PartyUiState::default();
+                    world.social.party_ui = party::PartyUiState::default();
                     result.closed = Some(party::LEGACY_PARTY_PANEL_HASH);
                 } else if close_screen_by_hash(&mut self.shell, party::PARTY_PANEL_HASH) {
-                    world.party_ui = party::PartyUiState::default();
+                    world.social.party_ui = party::PartyUiState::default();
                     result.closed = Some(party::PARTY_PANEL_HASH);
                 }
             }
             chat::SCRIPT_CHAT_SCROLL_UP => {
-                let chat_view = world.session.chat_view();
-                let limit = chat::visible_line_limit(world.chat_ui.status_banner.is_some());
+                let chat_view = world.sim.session.chat_view();
+                let limit = chat::visible_line_limit(world.social.chat_ui.status_banner.is_some());
                 let filtered_len =
-                    chat::filtered_message_count(&chat_view, world.chat_ui.active_tab);
+                    chat::filtered_message_count(&chat_view, world.social.chat_ui.active_tab);
                 let max_scroll = filtered_len.saturating_sub(limit);
-                world.chat_ui.scroll_offset = world
+                world.social.chat_ui.scroll_offset = world
+                    .social
                     .chat_ui
                     .scroll_offset
                     .saturating_add(1)
                     .min(max_scroll);
             }
             chat::SCRIPT_CHAT_SCROLL_DOWN => {
-                world.chat_ui.scroll_offset = world.chat_ui.scroll_offset.saturating_sub(1);
+                world.social.chat_ui.scroll_offset =
+                    world.social.chat_ui.scroll_offset.saturating_sub(1);
             }
             chat::SCRIPT_CHAT_SCROLL_BOTTOM => {
-                world.chat_ui.scroll_offset = 0;
+                world.social.chat_ui.scroll_offset = 0;
             }
             chat::SCRIPT_CHAT_TOGGLE_F3 => {
                 let f3_hash = if self.shell.loader().by_hash(LEGACY_F3_FRAME_HASH).is_some() {
@@ -304,33 +309,33 @@ impl ScreenHost {
                         .find(|s| s.hash == f5_hash)
                     {
                         bind_legacy_world_screen(screen, self.pak_source.as_ref());
-                        skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
+                        skill_screen::set_f5_tab(&mut world.social.skill_ui, screen, 0);
                     }
-                    world.skill_ui.scroll_offset = 0;
-                    world.skill_ui.learn_mode = false;
-                    world.skill_ui.live_skill_page = 0;
-                    world.skill_ui.book_scroll_offset = [0, 0];
-                    world.skill_ui.hovered_book_appendix = None;
-                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                    world.social.skill_ui.scroll_offset = 0;
+                    world.social.skill_ui.learn_mode = false;
+                    world.social.skill_ui.live_skill_page = 0;
+                    world.social.skill_ui.book_scroll_offset = [0, 0];
+                    world.social.skill_ui.hovered_book_appendix = None;
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                     skill_screen::sync_legacy_f5_book_widgets(
                         &mut self.shell,
-                        &world.session,
-                        &mut world.skill_ui,
+                        &world.sim.session,
+                        &mut world.social.skill_ui,
                         Some(metrics),
                     );
                 } else if result.closed == Some(f5_hash) {
-                    world.skill_ui.scroll_offset = 0;
-                    world.skill_ui.learn_mode = false;
-                    world.skill_ui.live_skill_page = 0;
-                    world.skill_ui.book_scroll_offset = [0, 0];
-                    world.skill_ui.hovered_book_appendix = None;
+                    world.social.skill_ui.scroll_offset = 0;
+                    world.social.skill_ui.learn_mode = false;
+                    world.social.skill_ui.live_skill_page = 0;
+                    world.social.skill_ui.book_scroll_offset = [0, 0];
+                    world.social.skill_ui.hovered_book_appendix = None;
                     let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                     let _ = close_screen_by_hash(
                         &mut self.shell,
                         skill_screen::LEGACY_BOOK_APPENDIX_HASH,
                     );
-                    world.skill_ui.info_target = None;
-                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                    world.social.skill_ui.info_target = None;
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.social.skill_ui);
                 }
             }
             chat::SCRIPT_CHAT_TOGGLE_F11 => {
@@ -377,7 +382,7 @@ impl ScreenHost {
                         bind_legacy_screen_widgets(screen);
                     }
                     result.opened = Some(system_menu_hash);
-                    world.skill_ui.hovered_skill = None;
+                    world.social.skill_ui.hovered_skill = None;
                 }
             }
             t if matches!(
@@ -402,12 +407,12 @@ impl ScreenHost {
                     | chat::SCRIPT_CHAT_MOTION_SIT
             ) || t.starts_with(chat::SCRIPT_CHAT_FIGHT_MODE_PREFIX) =>
             {
-                let chat_view = world.session.chat_view();
+                let chat_view = world.sim.session.chat_view();
                 let action = chat::handle_chat_script_action(
                     token,
-                    &mut world.chat_ui,
+                    &mut world.social.chat_ui,
                     &chat_view,
-                    world.session.emote_catalog(),
+                    world.sim.session.emote_catalog(),
                 );
                 if let Some(action) = action {
                     match action {
@@ -431,7 +436,7 @@ impl ScreenHost {
                                 }
                                 result.opened = Some(chat::LEGACY_FACE_SELECTOR_HASH);
                             } else {
-                                world.chat_ui.face_selector_open = false;
+                                world.social.chat_ui.face_selector_open = false;
                             }
                         }
                         chat::ChatButtonAction::ToggleFaceSelector(false) => {
@@ -457,6 +462,7 @@ impl ScreenHost {
                         }
                         chat::ChatButtonAction::InteractiveCancel => {
                             world
+                                .sim
                                 .session
                                 .send_interactive_clean(jx2_protocol::C2sInteractiveClean);
                             close_screen_by_hash(
@@ -465,7 +471,7 @@ impl ScreenHost {
                             );
                         }
                         chat::ChatButtonAction::Consumed => {
-                            if !world.chat_ui.face_selector_open {
+                            if !world.social.chat_ui.face_selector_open {
                                 close_screen_by_hash(
                                     &mut self.shell,
                                     chat::LEGACY_FACE_SELECTOR_HASH,
@@ -479,7 +485,7 @@ impl ScreenHost {
                                 now_ms,
                                 &text,
                             );
-                            if !world.chat_ui.face_selector_open {
+                            if !world.social.chat_ui.face_selector_open {
                                 close_screen_by_hash(
                                     &mut self.shell,
                                     chat::LEGACY_FACE_SELECTOR_HASH,
@@ -507,15 +513,15 @@ impl ScreenHost {
                 let _ = submit_get_string_input(&mut self.shell, world);
             }
             npc_dialog_panel::SCRIPT_GET_STRING_CANCEL => {
-                world.session.cancel_common_input_local();
-                world.last_common_input_prompt = None;
+                world.sim.session.cancel_common_input_local();
+                world.sim.last_common_input_prompt = None;
                 let _ =
                     close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
                 let _ = close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
             }
             npc_dialog_panel::SCRIPT_COUNTDOWN_FIRST | npc_dialog_panel::SCRIPT_COUNTDOWN_CLOSE => {
                 let choice = u8::from(token == npc_dialog_panel::SCRIPT_COUNTDOWN_FIRST);
-                let _ = world.session.confirm_countdown_choice(choice);
+                let _ = world.sim.session.confirm_countdown_choice(choice);
                 let _ = close_screen_by_hash(
                     &mut self.shell,
                     npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
@@ -524,7 +530,7 @@ impl ScreenHost {
                     close_screen_by_hash(&mut self.shell, npc_dialog_panel::COUNTDOWN_DIALOG_HASH);
             }
             world_huds::SCRIPT_INTERACTIVE_EXPAND | world_huds::SCRIPT_INTERACTIVE_UNEXPAND => {
-                world.interactive_bar_expanded = token == world_huds::SCRIPT_INTERACTIVE_EXPAND;
+                world.hud.interactive_bar_expanded = token == world_huds::SCRIPT_INTERACTIVE_EXPAND;
                 if let Some(screen) = self
                     .shell
                     .screens_mut()
@@ -533,18 +539,18 @@ impl ScreenHost {
                 {
                     world_huds::bind_legacy_interactive_bar_widgets(
                         screen,
-                        world.interactive_bar_expanded,
+                        world.hud.interactive_bar_expanded,
                     );
                     world_huds::sync_interactive_bar_battlefield_button(
                         screen,
                         world.parity.battlefield.is_battlefield_active(),
-                        world.interactive_bar_expanded,
+                        world.hud.interactive_bar_expanded,
                     );
                     let show_counter = world_huds::interactive_bar_show_counter(screen);
                     world_huds::sync_interactive_bar_life_energy(
                         screen,
-                        world.session.life_energy(),
-                        world.interactive_bar_expanded,
+                        world.sim.session.life_energy(),
+                        world.hud.interactive_bar_expanded,
                         show_counter,
                     );
                 }
@@ -556,17 +562,17 @@ impl ScreenHost {
             }
             world_huds::SCRIPT_INTERACTIVE_PARTY => {
                 if let Some(dw_id) = selected_other_player(world).map(|ent| ent.dw_id) {
-                    let party_role = world.session.party_view().role;
+                    let party_role = world.sim.session.party_view().role;
                     if let Some(req) = player_interact::party_action_for_target(party_role, dw_id) {
                         if !self.game_transport.is_connected() {
-                            world.party_ui.status_banner = Some(party::format_party_error(
+                            world.social.party_ui.status_banner = Some(party::format_party_error(
                                 jx2_social::PartyActionError::Disconnected,
                             ));
                         } else {
-                            match world.session.request_party_action(req) {
-                                Ok(_) => world.party_ui.status_banner = None,
+                            match world.sim.session.request_party_action(req) {
+                                Ok(_) => world.social.party_ui.status_banner = None,
                                 Err(err) => {
-                                    world.party_ui.status_banner =
+                                    world.social.party_ui.status_banner =
                                         Some(party::format_party_error(err));
                                 }
                             }
@@ -593,16 +599,18 @@ impl ScreenHost {
                 }
             }
             stall::SCRIPT_STALL_VIEW_MESSAGE => {
-                world.stall_ui.status_banner = Some("Stall messages: see chat log".to_owned());
+                world.economy.stall_ui.status_banner =
+                    Some("Stall messages: see chat log".to_owned());
                 let _ = focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms);
             }
             stall::SCRIPT_STALL_LEFT_MESSAGE => {
                 let seller_name = world
+                    .sim
                     .session
                     .buyer_stall_view()
                     .seller_dw_id
-                    .and_then(|dw_id| world.session.sim.world.get_by_dw_id(dw_id))
-                    .and_then(|key| world.session.sim.world.get(key))
+                    .and_then(|dw_id| world.sim.session.sim.world.get_by_dw_id(dw_id))
+                    .and_then(|key| world.sim.session.sim.world.get(key))
                     .map(|ent| ent.name.trim().to_owned())
                     .filter(|name| !name.is_empty());
                 if let Some(name) = seller_name {
@@ -617,14 +625,15 @@ impl ScreenHost {
                 }
             }
             world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK => {
-                let secs = world_huds::local_anti_addiction(&world.session).value_lo;
+                let secs = world_huds::local_anti_addiction(&world.sim.session).value_lo;
                 world
+                    .sim
                     .session
                     .push_system_message(world_huds::anti_enthrallment_stage_message(secs));
             }
             world_huds::SCRIPT_INTERACTIVE_FOLLOW => {
                 if let Some(dw_id) = selected_other_player(world).map(|ent| ent.dw_id) {
-                    let _ = world.session.start_follow_player(dw_id);
+                    let _ = world.sim.session.start_follow_player(dw_id);
                 }
             }
             ib_shop::SCRIPT_IB_LOCK_STORE => {

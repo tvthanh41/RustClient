@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `10` | In Progress: `0` | Planned: `19`
+- **Aggregate Counts:** Total: `29` | Completed: `11` | In Progress: `0` | Planned: `18`
 
 ## Execution Queue & Task Status
 
@@ -18,7 +18,7 @@
 | [TASK-24-08](Task-24-08.md) | `WS-B` | `P0` | Extract `world_lifecycle` and `world_panel_sync` from `host/mod.rs` | `High` | `[x]` Completed | [TASK-24-07](Task-24-07.md) |
 | [TASK-24-09](Task-24-09.md) | `WS-B` | `P0` | Extract `script_commands`, `world_panel_openers`, `world_ui_scripts`, and `world_social_scripts` | `High` | `[x]` Completed | [TASK-24-08](Task-24-08.md) |
 | [TASK-24-10](Task-24-10.md) | `WS-B` | `P0` | Decompose `handle_input_inner` into 6 focused input-phase modules | `High` | `[x]` Completed | [TASK-24-09](Task-24-09.md) |
-| [TASK-24-11](Task-24-11.md) | `WS-B` | `P1` | Group `WorldItems` into 8 private state components and unify screen-close reconciliation | `High` | `[ ]` Planned | [TASK-24-10](Task-24-10.md) |
+| [TASK-24-11](Task-24-11.md) | `WS-B` | `P1` | Group `WorldItems` into 8 private state components and unify screen-close reconciliation | `High` | `[x]` Completed | [TASK-24-10](Task-24-10.md) |
 | [TASK-24-12](Task-24-12.md) | `WS-C` | `P0` | Pivot `game_session.rs` to `game_session/mod.rs` and extract pure-type & test submodules | `High` | `[ ]` Planned | — |
 | [TASK-24-13](Task-24-13.md) | `WS-C` | `P0` | Extract 8 domain `impl GameSession` modules from `game_session/mod.rs` | `High` | `[ ]` Planned | [TASK-24-12](Task-24-12.md) |
 | [TASK-24-14](Task-24-14.md) | `WS-C` | `P0` | Extract and decompose `feed_network_frame_inner` into `network_dispatch` and `network_reconcile` | `High` | `[ ]` Planned | [TASK-24-13](Task-24-13.md) |

@@ -106,10 +106,10 @@ fn options_stage2_wiring() {
             game_help: false,
         }
     );
-    assert!(!host.world.as_ref().unwrap().show_coat);
-    host.world.as_mut().unwrap().show_coat = true;
+    assert!(!host.world.as_ref().unwrap().preview.show_coat);
+    host.world.as_mut().unwrap().preview.show_coat = true;
     let _ = click(&mut host, "BtnHideNearPlayer", 80); // unrelated toggle must not overwrite F3 show_coat
-    assert!(host.world.as_ref().unwrap().show_coat);
+    assert!(host.world.as_ref().unwrap().preview.show_coat);
     let _ = click(&mut host, "BtnHelp", 90);
     assert!(host
         .shell
@@ -1524,21 +1524,22 @@ fn initial_topmost_hit_screen_hash_blocks_click_through_after_close() {
         logical,
     };
     let world = host.world.as_mut().unwrap();
-    world.cached_radar_meta.take();
-    let _ = world.session.drain_outbound_packets();
+    world.map.cached_radar_meta.take();
+    let _ = world.sim.session.drain_outbound_packets();
     let result = host.handle_input(&click, 2, &metrics);
     assert_eq!(result.closed, Some(F4_SORT_CONFIRM_MODAL_HASH));
     assert!(result.consumed);
     let world = host.world.as_mut().unwrap();
-    assert!(!world.left_world_move_held);
-    assert!(world.session.drain_outbound_packets().is_empty());
-    assert!(world.cached_radar_meta.borrow().is_none());
+    assert!(!world.viewport.left_world_move_held);
+    assert!(world.sim.session.drain_outbound_packets().is_empty());
+    assert!(world.map.cached_radar_meta.borrow().is_none());
     // An uncovered regional map click resolves radar metadata even without a loaded map.
     host.handle_input(&click, 3, &metrics);
     assert!(host
         .world
         .as_ref()
         .unwrap()
+        .map
         .cached_radar_meta
         .borrow()
         .is_some());
@@ -1547,7 +1548,7 @@ fn initial_topmost_hit_screen_hash_blocks_click_through_after_close() {
         crate::world_map::LEGACY_REGIONAL_MAP_HASH
     ));
     host.handle_input(&click, 4, &metrics);
-    assert!(host.world.as_ref().unwrap().left_world_move_held);
+    assert!(host.world.as_ref().unwrap().viewport.left_world_move_held);
 }
 
 #[test]
@@ -1578,16 +1579,17 @@ fn ime_preedit_snapshot_prevents_submit_or_close() {
                 flag: 0,
             });
             assert!(world
+                .sim
                 .session
                 .feed_network_frame(&dispatcher.encode_s2c(&channel).unwrap()));
-            world.chat_ui.push_recall("older".into());
+            world.social.chat_ui.push_recall("older".into());
             assert!(host.shell.open_full(hash, false, false));
             assert!(prefill_chat_input(&mut host.shell, None, now, "draft"));
             find_chat_edit(&host.shell).unwrap().1
         } else if hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH {
             assert!(item_protection::open_item_lock_op_modal(
                 &mut host.shell,
-                &mut world.lock_op_ext_ui,
+                &mut world.economy.lock_op_ext_ui,
                 item_protection::ItemLockOpAction::ConfirmPerItemUnlock,
                 now
             ));
@@ -1601,6 +1603,7 @@ fn ime_preedit_snapshot_prevents_submit_or_close() {
                 16,
             )));
             assert!(world
+                .sim
                 .session
                 .feed_network_frame(&dispatcher.encode_s2c(&prompt).unwrap()));
             assert!(host.shell.open_modal(hash));
@@ -1625,7 +1628,7 @@ fn ime_preedit_snapshot_prevents_submit_or_close() {
                 .unwrap()
                 .set_edit_text(edit, draft);
         }
-        let _ = world.session.drain_outbound_packets();
+        let _ = world.sim.session.drain_outbound_packets();
         host.handle_input(
             &InputEvent::ImePreedit("ni".into(), Some((2, 2))),
             now + 1,
@@ -1642,7 +1645,7 @@ fn ime_preedit_snapshot_prevents_submit_or_close() {
         for (time, code) in [(now + 3, KeyCode::Enter), (now + 4, KeyCode::Escape)] {
             assert!(host.shell.has_active_ime_preedit());
             let result = input_key(&mut host, code, time);
-            let session = &mut host.world.as_mut().unwrap().session;
+            let session = &mut host.world.as_mut().unwrap().sim.session;
             assert!(session.drain_outbound_packets().is_empty());
             if hash == npc_dialog_panel::GET_STRING_HASH {
                 assert!(session.common_input_view().is_some());
@@ -1661,7 +1664,7 @@ fn ime_preedit_snapshot_prevents_submit_or_close() {
         }
         assert!(!host.shell.has_active_ime_preedit());
         assert!(input_key(&mut host, KeyCode::Enter, now + 5).consumed);
-        let session = &mut host.world.as_mut().unwrap().session;
+        let session = &mut host.world.as_mut().unwrap().sim.session;
         let packets = session.drain_outbound_packets();
         if hash == chat::CHAT_PANEL_HASH {
             assert!(
@@ -1693,10 +1696,10 @@ fn escape_prioritizes_transient_then_shell_then_panel_below_hud_then_system() {
     assert!(host.shell.open(F3_EQUIPMENT_HASH));
     assert!(host.shell.open_full(chat::CHAT_PANEL_HASH, false, false));
     assert!(host.shell.open(F4_INVENTORY_HASH));
-    host.world.as_mut().unwrap().chat_ui.action_menu_open = true;
+    host.world.as_mut().unwrap().social.chat_ui.action_menu_open = true;
     let transient = input_key(&mut host, KeyCode::Escape, 1);
     assert!(transient.consumed);
-    assert!(!host.world.as_ref().unwrap().chat_ui.action_menu_open);
+    assert!(!host.world.as_ref().unwrap().social.chat_ui.action_menu_open);
     assert_eq!(transient.closed, None);
     assert_eq!(
         input_key(&mut host, KeyCode::Escape, 2).closed,
