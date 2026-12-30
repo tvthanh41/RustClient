@@ -16,23 +16,20 @@ fn test_default_config() {
 
 #[test]
 fn test_parse_real_kingsoft_config_ini() {
-    let real_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\config.ini");
-    if real_path.exists() {
-        let config = AppConfig::from_file(real_path).expect("Failed to parse real config.ini");
-        assert_eq!(config.mode, WindowMode::ExclusiveFullscreen);
-        assert_eq!(config.paint_fps, 100);
-        assert!(config.prerender_ground);
-        assert!(config.dynamic_light);
-        assert_eq!(config.cap_path, "screenshot");
-        assert_eq!(config.represent, 3);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kingsoft_config.ini");
+    let config = AppConfig::from_file(&fixture).expect("Failed to parse Kingsoft config fixture");
+    assert_eq!(config.mode, WindowMode::ExclusiveFullscreen);
+    assert_eq!(config.paint_fps, 100);
+    assert!(config.prerender_ground);
+    assert!(config.dynamic_light);
+    assert_eq!(config.cap_path, "screenshot");
+    assert_eq!(config.represent, 3);
 
-        // Check extra section [TIMEAMBIENT]
-        let midnight = config.get_extra_value("timeambient", "midnight");
-        assert_eq!(midnight, Some("0,120,150,180"));
+    let midnight = config.get_extra_value("timeambient", "midnight");
+    assert_eq!(midnight, Some("0,120,150,180"));
 
-        let gameserv_port = config.get_extra_value("server", "gameservport");
-        assert_eq!(gameserv_port, Some("32489"));
-    }
+    let gameserv_port = config.get_extra_value("server", "gameservport");
+    assert_eq!(gameserv_port, Some("32489"));
 }
 
 #[test]
