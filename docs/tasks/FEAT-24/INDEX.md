@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `27` | In Progress: `0` | Planned: `2`
+- **Aggregate Counts:** Total: `29` | Completed: `28` | In Progress: `0` | Planned: `1`
 
 ## Execution Queue & Task Status
 
@@ -35,7 +35,7 @@
 | [TASK-24-25](Task-24-25.md) | `WS-F` | `P2` | Split Tong protocol out of `jx2-protocol/src/chat.rs` into `chat/` folder-module | `Medium` | `[x]` Completed | — |
 | [TASK-24-26](Task-24-26.md) | `WS-F` | `P2` | Decompose multi-domain `jx2-protocol/src/social.rs` into `social/` folder-module | `Medium` | `[x]` Completed | — |
 | [TASK-24-27](Task-24-27.md) | `WS-F` | `P2` | Decompose multi-domain `jx2-protocol/src/item.rs` into `item/` folder-module | `Medium` | `[x]` Completed | — |
-| [TASK-24-28](Task-24-28.md) | `WS-F` | `P2` | Decompose `jx2-script/src/runtime.rs` into `runtime/` folder-module | `Medium` | `[ ]` Planned | — |
+| [TASK-24-28](Task-24-28.md) | `WS-F` | `P2` | Decompose `jx2-script/src/runtime.rs` into `runtime/` folder-module | `Medium` | `[x]` Completed | — |
 | [TASK-24-29](Task-24-29.md) | `GATE` | `P0` | Run `FEAT-24` full workspace verification gate and post-refactor line-count audit | `Medium` | `[ ]` Planned | `TASK-24-05, 11, 15, 16, 17, 18, 20, 21, 22, 24, 25, 26, 27, 28` |
 
 ## Exclusive File Ownership Quick-Reference
