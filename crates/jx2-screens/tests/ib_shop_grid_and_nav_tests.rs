@@ -56,6 +56,9 @@ fn expect_request(h: &mut LegacyEconomyHarness, request: C2sNotify) {
     );
 }
 fn sync(h: &mut LegacyEconomyHarness, active: &[usize]) {
+    sync_pages(h, active, 2);
+}
+fn sync_pages(h: &mut LegacyEconomyHarness, active: &[usize], page_count: u32) {
     let sorts = NAMES
         .iter()
         .enumerate()
@@ -65,7 +68,7 @@ fn sync(h: &mut LegacyEconomyHarness, active: &[usize]) {
             } else if i == 0 {
                 1
             } else {
-                2
+                page_count
             },
             name: (*name).into(),
             desc: format!("Category {i}"),
@@ -225,4 +228,234 @@ fn ib_frame_txt_result_renders_rich_text_without_literal_tags() {
     assert!(text.contains("(-0)"), "balance: {text:?}");
     assert!(colors.contains(&[0, 255, 255]));
     assert!(colors.contains(&[255, 0, 0]));
+}
+
+use jx2_protocol::{IbShopWireComponent, S2cIbShopPageEntry, S2cIbShopPageSync};
+use jx2_screens::host::{
+    format_ib_last_pay_ini, IbLastPayEntry, LEGACY_IB_OTHER_TYPE_HASH as GRID,
+    LEGACY_IB_SILVER_HASH as SILVER,
+};
+use jx2_ui::render::SpriteKey;
+
+fn feed_page(h: &mut LegacyEconomyHarness, sort: u8, page: u8, count: u8) -> SpriteKey {
+    let (key, sprite) = economy_legacy_common::find_real_spr_item_key(&mut h.host, &h.source);
+    let entries = (0..count)
+        .map(|i| S2cIbShopPageEntry {
+            label_type: i / 4 + 1,
+            flag_b: i % 4 + 1,
+            name: format!("Product {page}-{i}"),
+            desc: format!("<color=red>{} Xu<color>", 30 + i),
+            wants: vec![IbShopWireComponent::Currency {
+                kind: 10,
+                count: u32::from(30 + i),
+            }],
+            gives: vec![IbShopWireComponent::Item {
+                genre: key.genre,
+                detail: key.detail,
+                particular: key.particular,
+                count: 1,
+                param: 0,
+                time_limit: 0,
+                exp_mul: 2,
+                jinjuan_mul: 3,
+            }],
+        })
+        .collect();
+    let frame = ProtocolDispatcher::new()
+        .encode_s2c(&ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            sort,
+            page,
+            entries,
+        }))
+        .unwrap();
+    assert!(h
+        .host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&frame));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    sprite
+}
+fn open_grid() -> Option<(LegacyEconomyHarness, SpriteKey)> {
+    let mut h = open()?;
+    sync_pages(&mut h, &[1], 4);
+    click(&mut h, FRAME, "BtnInfoPad_0");
+    expect_request(&mut h, C2sNotify::ib_shop_request_page(1, 1));
+    let sprite = feed_page(&mut h, 1, 1, 12);
+    Some((h, sprite))
+}
+fn text(h: &LegacyEconomyHarness, hash: u32, name: &str) -> String {
+    widget(h, hash, name)
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned()
+}
+fn hidden(h: &LegacyEconomyHarness, name: &str) -> bool {
+    widget(h, GRID, name).flags.contains(WidgetFlags::HIDDEN)
+}
+#[test]
+fn ib_other_type_renders_12_cards_in_xy_order_with_icons_and_rich_prices() {
+    let Some((h, sprite)) = open_grid() else {
+        return;
+    };
+    assert_eq!(text(&h, GRID, "txtPage"), "1/3");
+    assert_eq!(text(&h, GRID, "txtCaption"), "Category 1");
+    assert_eq!(text(&h, GRID, "txtExpMp_0"), "E2");
+    assert_eq!(text(&h, GRID, "txtJJMp_0"), "C3");
+    assert_eq!(text(&h, GRID, "BigExpMp"), "Exp x 2");
+    assert_eq!(text(&h, GRID, "BigJJMp"), "Coin x 3");
+    assert!(hidden(&h, "ImgBig"));
+    let tree = &h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == GRID)
+        .unwrap()
+        .tree;
+    let list = h.host.draw_list(h.now_ms, &FontMetrics::new(&h.fonts));
+    let origin = widget(&h, GRID, "imgTrade_0").absolute;
+    for i in 0..12 {
+        let slot = i % 4 * 3 + i / 4;
+        let card = format!("imgTrade_{slot}");
+        assert!(!hidden(&h, &card));
+        let rect = widget(&h, GRID, &card).absolute;
+        assert_eq!(
+            (rect.x, rect.y),
+            (origin.x + i / 4 * 200, origin.y + i % 4 * 82)
+        );
+        let title = format!("txtItemType_{slot}");
+        assert_eq!(text(&h, GRID, &title), format!("Product 1-{i}"));
+        assert!(!widget(&h, GRID, &title)
+            .flags
+            .contains(WidgetFlags::INTERACTIVE));
+        let icon = tree.find(&format!("ItemImg_{slot}")).unwrap();
+        assert!(
+            list.items
+                .iter()
+                .any(|item| matches!(item,DrawItem::Quad(q) if q.widget==icon && q.key==sprite)),
+            "missing icon {slot}"
+        );
+        let price = tree.find(&format!("txtPrice_{slot}")).unwrap();
+        let mut displayed = String::new();
+        for item in &list.items {
+            if let DrawItem::Text(t) = item {
+                if t.widget == price && t.rect.y >= rect.y && t.rect.y < rect.y + 82 {
+                    displayed.push_str(&t.text);
+                    assert_eq!(t.color, [255, 0, 0]);
+                }
+            }
+        }
+        assert_eq!(displayed, format!("{} Xu", 30 + i));
+    }
+}
+#[test]
+fn ib_other_type_steppers_update_cart_subtotal_and_frame_balance() {
+    let Some((mut h, _)) = open_grid() else {
+        return;
+    };
+    click(&mut h, GRID, "btnInsCount_0");
+    assert_eq!(text(&h, GRID, "editSrcCount_0"), "1");
+    assert_eq!(text(&h, GRID, "txtDesCount_0"), "30");
+    assert!(text(&h, FRAME, "txtResult").contains("-30"));
+    click(&mut h, GRID, "btnDecCount_0");
+    assert_eq!(text(&h, GRID, "editSrcCount_0"), "0");
+    assert!(text(&h, FRAME, "txtResult").contains("-0"));
+    click(&mut h, GRID, "btnDecCount_0");
+    assert_eq!(text(&h, GRID, "editSrcCount_0"), "0");
+    assert!(h.host.ib_shop_add_to_cart(1, 1, 9, 99));
+    click(&mut h, GRID, "btnInsCount_5");
+    assert_eq!(text(&h, GRID, "editSrcCount_5"), "99");
+    assert_eq!(text(&h, GRID, "txtDesCount_5"), "3861");
+}
+#[test]
+fn ib_other_type_clicking_card_updates_left_preview_and_empty_page_hides_cards() {
+    let Some((mut h, sprite)) = open_grid() else {
+        return;
+    };
+    click(&mut h, GRID, "imgTrade_5");
+    assert_eq!(text(&h, GRID, "ItemName"), "Product 1-9");
+    assert!(!hidden(&h, "ImgSmall"));
+    assert_eq!(
+        SpriteKey::from_path_bytes(
+            widget(&h, GRID, "ImgSmall")
+                .props
+                .get_bytes("Image")
+                .unwrap(),
+            0
+        ),
+        sprite
+    );
+    click(&mut h, GRID, "BtnNextPage");
+    expect_request(&mut h, C2sNotify::ib_shop_request_page(1, 2));
+    assert!(!hidden(&h, "NoItemMsg"));
+    for slot in 0..12 {
+        for name in [
+            "imgTrade",
+            "txtItemType",
+            "ItemImg",
+            "txtPrice",
+            "txtExpMp",
+            "txtJJMp",
+            "btnDecCount",
+            "btnInsCount",
+            "editSrcCount",
+            "txtDesCount",
+        ] {
+            assert!(hidden(&h, &format!("{name}_{slot}")));
+        }
+    }
+}
+#[test]
+fn ib_cur_pay_and_last_pay_paginate_more_than_12_items() {
+    let Some((mut h, _)) = open_grid() else {
+        return;
+    };
+    feed_page(&mut h, 1, 2, 2);
+    let mut entries = Vec::new();
+    for i in 0..14u16 {
+        let page = if i < 12 { 1 } else { 2 };
+        assert!(h.host.ib_shop_add_to_cart(1, page, i % 12, 1));
+        entries.push(IbLastPayEntry {
+            index: i % 12,
+            page,
+            class_no: 1,
+            buy_count: 1,
+            want_count: 30 + u32::from(i % 12),
+        });
+    }
+    assert!(h
+        .host
+        .load_ib_last_pay_ini(&format_ib_last_pay_ini(&entries)));
+    for tab in ["BtnCurPay", "BtnLastPay"] {
+        click(&mut h, FRAME, tab);
+        assert_eq!(text(&h, GRID, "txtPage"), "1/2");
+        click(&mut h, GRID, "BtnNextPage");
+        assert_eq!(text(&h, GRID, "txtPage"), "2/2");
+        assert_eq!(text(&h, GRID, "txtItemType_1"), "Product 2-1");
+        for slot in 0..12 {
+            assert_eq!(hidden(&h, &format!("imgTrade_{slot}")), slot >= 2);
+        }
+    }
+}
+#[test]
+fn ib_silver_pad_requests_page_zero_and_steps_indexed_counts() {
+    let Some(mut h) = open() else { return };
+    sync(&mut h, &[0]);
+    click(&mut h, FRAME, "BtnInfoPad_0");
+    expect_request(&mut h, C2sNotify::ib_shop_request_page(0, 0));
+    feed_page(&mut h, 0, 0, 2);
+    for idx in 0..2 {
+        click(&mut h, SILVER, &format!("btnInsCount_{idx:02}"));
+        assert_eq!(text(&h, SILVER, &format!("editSrcCount_{idx:02}")), "1");
+        assert_eq!(
+            text(&h, SILVER, &format!("txtDecCount_{idx:02}")),
+            (30 + idx).to_string()
+        );
+        click(&mut h, SILVER, &format!("btnDecCount_{idx:02}"));
+        assert_eq!(text(&h, SILVER, &format!("editSrcCount_{idx:02}")), "0");
+    }
 }

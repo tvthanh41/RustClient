@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 207 | 206 | 0 | 1 |
+| 207 | 207 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -214,4 +214,4 @@
 | [TASK-22-101](Task-22-101.md) | `HIGH` | Fix F4 inventory coin (`txtLowYinPiao`) source, prefix, alignment, and currency rows | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-102A](Task-22-102A.md) | `HIGH` | Fix IBShop wire `page_count` off-by-one, empty-sort filtering, `(X, Y)` grid coords, and catalog accessor | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-102B](Task-22-102B.md) | `CRITICAL` | Populate `KUiIbFrame` dynamic category tabs (`BtnInfoPad`) and `KUiNavigationPad` (`shop_icon_*`) banners | `[Complexity: High]` | `[x]` Completed | [TASK-22-102A](Task-22-102A.md) |
-| [TASK-22-102C](Task-22-102C.md) | `CRITICAL` | Render `KUiIbOtherTypePad` 12-slot item grid, icons, rich-text prices, preview, cart/history, and Silver pad | `[Complexity: High]` | `[ ]` Planned | [TASK-22-102B](Task-22-102B.md) |
+| [TASK-22-102C](Task-22-102C.md) | `CRITICAL` | Render `KUiIbOtherTypePad` 12-slot item grid, icons, rich-text prices, preview, cart/history, and Silver pad | `[Complexity: High]` | `[x]` Completed | [TASK-22-102B](Task-22-102B.md) |

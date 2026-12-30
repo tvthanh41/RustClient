@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, ParityS2cEvent};
-use jx2_item::ItemKey;
+use jx2_item::{IbShopItem, ItemCatalog, ItemKey, ItemTemplate};
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -40,7 +40,13 @@ const SCRIPT_IB_OPEN: &str = "__jx2_ib_open()";
 pub(crate) const SCRIPT_IB_LOCK_STORE: &str = "__jx2_ib_lock_store()";
 const SCRIPT_IB_CLOSE: &str = "__jx2_ib_close()";
 const SCRIPT_IB_CONFIRM: &str = "__jx2_ib_confirm()";
-const SCRIPT_IB_ADD_TO_CART: &str = "__jx2_ib_add_to_cart()";
+const SCRIPT_IB_SELECT_SLOT_PREFIX: &str = "__jx2_ib_select_slot:";
+const SCRIPT_IB_PREVIEW_SLOT_PREFIX: &str = "__jx2_ib_preview_slot:";
+const SCRIPT_IB_SLOT_INC_PREFIX: &str = "__jx2_ib_slot_inc:";
+const SCRIPT_IB_SLOT_DEC_PREFIX: &str = "__jx2_ib_slot_dec:";
+const SCRIPT_IB_SILVER_INC_PREFIX: &str = "__jx2_ib_silver_inc:";
+const SCRIPT_IB_SILVER_DEC_PREFIX: &str = "__jx2_ib_silver_dec:";
+type SlotTarget = (u8, u8, u16);
 const SCRIPT_IB_PREV_PAGE: &str = "__jx2_ib_prev_page()";
 const SCRIPT_IB_NEXT_PAGE: &str = "__jx2_ib_next_page()";
 const SCRIPT_IB_DEC_COUNT: &str = "__jx2_ib_dec_count()";
@@ -238,19 +244,60 @@ pub(crate) fn prepare_ib_nav_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
     doc
 }
 
+const IB_CARD_TEMPLATES: &[&str] = &[
+    "imgTrade",
+    "txtItemType",
+    "ItemImg",
+    "txtPrice",
+    "txtExpMp",
+    "txtJJMp",
+    "btnDecCount",
+    "btnInsCount",
+    "editSrcCount",
+    "txtDesCount",
+];
+const CARD_COUNT: usize = 12;
+
 pub(crate) fn prepare_ib_other_type_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
     let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_OTHER_TYPE_HASH);
+    let interval = doc.section("ImgTradeInterval");
+    let width = interval.and_then(|s| s.get_i32("Width")).unwrap_or(200);
+    let height = interval.and_then(|s| s.get_i32("Height")).unwrap_or(82);
+    let cols = interval
+        .and_then(|s| s.get_i32("RowItemCount"))
+        .unwrap_or(3)
+        .max(1);
+    for slot in 0..CARD_COUNT as i32 {
+        for &name in IB_CARD_TEMPLATES {
+            let id = format!("{name}_{slot}");
+            clone_layout_section(
+                &mut doc,
+                name,
+                &id,
+                (slot % cols) * width,
+                (slot / cols) * height,
+                true,
+            );
+            match name {
+                "txtPrice" => promote_section(&mut doc, &id, WndClass::WndRichText),
+                "txtItemType" | "txtExpMp" | "txtJJMp" | "txtDesCount" | "editSrcCount" => {
+                    promote_section(&mut doc, &id, WndClass::WndText)
+                }
+                _ => {}
+            }
+        }
+    }
+    hide_layout_sections(&mut doc, IB_CARD_TEMPLATES);
     hide_layout_sections(&mut doc, &["ImgTradeInterval", "CommonString"]);
     promote_text_sections(
         &mut doc,
         &[
             "ItemName",
             "NoItemMsg",
-            "txtPrice",
+            "txtCaption",
             "BigExpMp",
             "BigJJMp",
-            "txtExpMp",
-            "txtJJMp",
+            "txtPage",
         ],
     );
     doc
@@ -258,7 +305,20 @@ pub(crate) fn prepare_ib_other_type_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
 
 pub(crate) fn prepare_ib_silver_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
     let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_SILVER_HASH);
-    promote_text_sections(&mut doc, &["ItemName"]);
+    promote_text_sections(
+        &mut doc,
+        &[
+            "ItemName",
+            "txtCaption",
+            "txtResult",
+            "txtItemInfo_00",
+            "txtItemInfo_01",
+            "editSrcCount_00",
+            "editSrcCount_01",
+            "txtDecCount_00",
+            "txtDecCount_01",
+        ],
+    );
     doc
 }
 
@@ -510,6 +570,11 @@ pub(crate) struct IbShopUiState {
     active_sort: u8,
     active_page: u8,
     selected_pos: u16,
+    selected_pay_target: Option<SlotTarget>,
+    cur_pay_page: usize,
+    last_pay_page: usize,
+    slot_targets: [Option<SlotTarget>; CARD_COUNT],
+    silver_counts: [u32; 2],
     quantity: u32,
     status_banner: Option<String>,
     tab_scroll_offset: usize,
@@ -532,6 +597,11 @@ impl Default for IbShopUiState {
             active_sort: 1,
             active_page: 1,
             selected_pos: 0,
+            selected_pay_target: None,
+            cur_pay_page: 0,
+            last_pay_page: 0,
+            slot_targets: [None; CARD_COUNT],
+            silver_counts: [0; 2],
             quantity: 1,
             status_banner: None,
             tab_scroll_offset: 0,
@@ -642,14 +712,14 @@ impl IbShopUiState {
             .iter_mut()
             .find(|e| e.sort == sort && e.page == page && e.pos == pos)
         {
-            existing.buy_count = existing.buy_count.saturating_add(buy_count);
+            existing.buy_count = existing.buy_count.saturating_add(buy_count).min(99);
             existing.want_count = want_count;
         } else {
             self.cart.push(IbCartEntry {
                 sort,
                 page,
                 pos,
-                buy_count,
+                buy_count: buy_count.min(99),
                 want_count,
             });
         }
@@ -770,12 +840,14 @@ impl IbShopUiState {
             let _ = ctx.shell.open(LEGACY_IB_PREVIEW_HASH);
         }
         self.active_tab = tab;
+        self.selected_pay_target = None;
+        self.slot_targets.fill(None);
         match tab {
             IbShopTab::Silver => {
                 self.active_sort = 0;
-                self.active_page = 1;
+                self.active_page = 0;
                 self.selected_pos = 0;
-                ctx.session.request_ib_shop_page(0, 1);
+                ctx.session.request_ib_shop_page(0, 0);
             }
             IbShopTab::OtherType(sort) => {
                 let s = sort.max(1);
@@ -788,6 +860,73 @@ impl IbShopUiState {
             }
             _ => {}
         }
+    }
+
+    fn selected_target(&self) -> Option<SlotTarget> {
+        let selected = match self.active_tab {
+            IbShopTab::CurPay | IbShopTab::LastPay => self.selected_pay_target,
+            _ => Some((self.active_sort, self.active_page, self.selected_pos)),
+        };
+        selected
+            .filter(|t| self.slot_targets.contains(&Some(*t)))
+            .or_else(|| self.slot_targets.iter().flatten().next().copied())
+    }
+
+    fn preview_target(&mut self, (sort, page, pos): SlotTarget, ctx: &mut ParityModuleCtx<'_>) {
+        self.preview_try_on = ctx
+            .session
+            .ib_shop_state()
+            .resolve_item(ctx.session.ib_shop_catalog(), sort, page, pos)
+            .map(|item| item.give_item);
+        self.open_preview_shell(ctx);
+    }
+
+    fn handle_slot_script(&mut self, script: &str, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let Some((prefix, index)) = script.rsplit_once(':') else {
+            return false;
+        };
+        let Ok(slot) = index.parse::<usize>() else {
+            return false;
+        };
+        let prefix = &script[..=prefix.len()];
+        if matches!(
+            prefix,
+            SCRIPT_IB_SILVER_INC_PREFIX | SCRIPT_IB_SILVER_DEC_PREFIX
+        ) {
+            let Some(count) = self.silver_counts.get_mut(slot) else {
+                return false;
+            };
+            *count = if prefix == SCRIPT_IB_SILVER_INC_PREFIX {
+                (*count + 1).min(99)
+            } else {
+                count.saturating_sub(1)
+            };
+            self.selected_pos = slot as u16;
+            return true;
+        }
+        let Some(&Some(target @ (sort, page, pos))) = self.slot_targets.get(slot) else {
+            return false;
+        };
+        match prefix {
+            SCRIPT_IB_SELECT_SLOT_PREFIX | SCRIPT_IB_PREVIEW_SLOT_PREFIX => {
+                self.selected_pos = pos;
+                self.selected_pay_target = Some(target);
+                if prefix == SCRIPT_IB_PREVIEW_SLOT_PREFIX {
+                    self.preview_target(target, ctx);
+                }
+            }
+            SCRIPT_IB_SLOT_INC_PREFIX => return self.add_to_cart(ctx.session, sort, page, pos, 1),
+            SCRIPT_IB_SLOT_DEC_PREFIX => {
+                self.cart.retain_mut(|entry| {
+                    if (entry.sort, entry.page, entry.pos) == target {
+                        entry.buy_count = entry.buy_count.saturating_sub(1);
+                    }
+                    entry.buy_count > 0
+                });
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn open_preview_shell(&mut self, ctx: &mut ParityModuleCtx<'_>) {
@@ -872,6 +1011,18 @@ impl IbShopUiState {
     }
 
     fn step_page(&mut self, session: &mut GameSession, delta: i32) {
+        let pay = match self.active_tab {
+            IbShopTab::CurPay => Some((&mut self.cur_pay_page, self.cart.len())),
+            IbShopTab::LastPay => Some((&mut self.last_pay_page, self.last_pay.len())),
+            _ => None,
+        };
+        if let Some((page, len)) = pay {
+            *page = page
+                .saturating_add_signed(delta as isize)
+                .min(len.saturating_sub(1) / CARD_COUNT);
+            self.selected_pay_target = None;
+            return;
+        }
         let pages = self.project_active_view(session).available_pages;
         let cur = self.active_page;
         let next = if pages.is_empty() {
@@ -930,7 +1081,9 @@ impl IbShopUiState {
         let unix_now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        if self.active_tab == IbShopTab::CurPay && !self.cart.is_empty() {
+        if matches!(self.active_tab, IbShopTab::OtherType(_) | IbShopTab::CurPay)
+            && !self.cart.is_empty()
+        {
             let drained = std::mem::take(&mut self.cart);
             let mut failed = Vec::new();
             let mut succeeded = Vec::new();
@@ -1126,6 +1279,233 @@ fn sync_categories(
     }
 }
 
+fn place_items_in_grid(items: &[IbShopItem]) -> [Option<&IbShopItem>; CARD_COUNT] {
+    let mut slots = [None; CARD_COUNT];
+    for item in items.iter().take(CARD_COUNT) {
+        let preferred = match (item.x, item.y) {
+            (1..=3, 1..=4) => Some(usize::from((item.y - 1) * 3 + item.x - 1)),
+            _ => None,
+        };
+        if let Some(i) = preferred
+            .filter(|&i| slots[i].is_none())
+            .or_else(|| slots.iter().position(Option::is_none))
+        {
+            slots[i] = Some(item);
+        }
+    }
+    slots
+}
+
+fn set_item_icon(
+    screen: &mut OpenScreen,
+    name: &str,
+    key: ItemKey,
+    catalog: Option<&ItemCatalog>,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    let path = catalog
+        .and_then(|c| c.get(key))
+        .and_then(ItemTemplate::resource_path)
+        .filter(|path| {
+            !path.is_empty()
+                && (pak_source.is_none()
+                    || crate::host::sprite_exists_in_pak(pak_source, jx2_vfs::hash_bytes(path)))
+        });
+    set_widget_visible(screen, name, path.is_some());
+    if let (Some(path), Some(id)) = (path, screen.tree.find(name)) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("Image", RawValue::raw(path));
+            w.props.insert("Frame", RawValue::text("0"));
+        }
+    }
+}
+
+fn set_multiplier(screen: &mut OpenScreen, name: &str, prefix: &str, value: u32) {
+    set_widget_visible(screen, name, value > 0);
+    if value > 0 {
+        set_text_prop(screen, name, &format!("{prefix}{value}"));
+    }
+}
+
+impl IbShopUiState {
+    fn render_grid(
+        &mut self,
+        screen: &mut OpenScreen,
+        view: &jx2_app::IbShopView,
+        session: &GameSession,
+        pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+        self.slot_targets.fill(None);
+        let mut prices = [0; CARD_COUNT];
+        let (caption, page, total) = match self.active_tab {
+            IbShopTab::CurPay | IbShopTab::LastPay => {
+                let current = self.active_tab == IbShopTab::CurPay;
+                let (index, len, caption) = if current {
+                    (
+                        &mut self.cur_pay_page,
+                        self.cart.len(),
+                        "Vật phẩm mua lần này ",
+                    )
+                } else {
+                    (
+                        &mut self.last_pay_page,
+                        self.last_pay.len(),
+                        "Vật phẩm mua lần trước",
+                    )
+                };
+                let pages = len.div_ceil(CARD_COUNT);
+                *index = (*index).min(pages.saturating_sub(1));
+                let offset = *index * CARD_COUNT;
+                for (i, price) in prices.iter_mut().enumerate().take(len - offset) {
+                    let (target, cost) = if current {
+                        let e = &self.cart[offset + i];
+                        ((e.sort, e.page, e.pos), e.want_count)
+                    } else {
+                        let e = &self.last_pay[offset + i];
+                        ((e.class_no, e.page, e.index), e.want_count)
+                    };
+                    self.slot_targets[i] = Some(target);
+                    *price = cost;
+                }
+                (caption, (*index + 1).min(pages), pages)
+            }
+            _ => {
+                self.slot_targets = place_items_in_grid(&view.page_items)
+                    .map(|item| item.map(|i| (i.sort, i.page, i.pos)));
+                let caption = view
+                    .sorts
+                    .iter()
+                    .find(|s| s.sort_id == self.active_sort)
+                    .map_or("", |s| s.description.as_str());
+                (
+                    caption,
+                    usize::from(view.active_page),
+                    view.available_pages.len().max(1),
+                )
+            }
+        };
+        set_text_prop(screen, "txtCaption", caption);
+        set_text_prop(screen, "txtPage", &format!("{page}/{total}"));
+        let selected = self.selected_target();
+        set_widget_visible(screen, "NoItemMsg", selected.is_none());
+        set_widget_visible(screen, "ImgBig", false);
+        set_widget_visible(screen, "ImgSmall", false);
+        set_text_prop(screen, "ItemName", "");
+        set_widget_visible(screen, "BigExpMp", false);
+        set_widget_visible(screen, "BigJJMp", false);
+        for (slot, &target) in self.slot_targets.iter().enumerate() {
+            for name in IB_CARD_TEMPLATES {
+                set_widget_visible(screen, &format!("{name}_{slot}"), target.is_some());
+            }
+            let Some((sort, page, pos)) = target else {
+                continue;
+            };
+            let item =
+                session
+                    .ib_shop_state()
+                    .resolve_item(session.ib_shop_catalog(), sort, page, pos);
+            let name = item.map_or_else(|| format!("Item #{pos}"), |i| i.name.clone());
+            let qty = self
+                .cart
+                .iter()
+                .find(|e| (e.sort, e.page, e.pos) == (sort, page, pos))
+                .map_or(0, |e| e.buy_count);
+            let price = item.map_or(prices[slot], |i| i.want_count);
+            let info = item
+                .filter(|i| !i.info.is_empty())
+                .map_or_else(|| format!("{price} Xu"), |i| i.info.clone());
+            let exp = item.map_or(0, |i| i.exp_multiple);
+            let coin = item.map_or(0, |i| i.jinjuan_multiple);
+            set_text_prop(screen, &format!("txtItemType_{slot}"), &name);
+            set_text_prop(screen, &format!("txtPrice_{slot}"), &info);
+            set_text_prop(screen, &format!("editSrcCount_{slot}"), &qty.to_string());
+            set_text_prop(
+                screen,
+                &format!("txtDesCount_{slot}"),
+                &(u64::from(qty) * u64::from(price)).to_string(),
+            );
+            set_multiplier(screen, &format!("txtExpMp_{slot}"), "E", exp);
+            set_multiplier(screen, &format!("txtJJMp_{slot}"), "C", coin);
+            let icon = format!("ItemImg_{slot}");
+            if let Some(i) = item {
+                set_item_icon(
+                    screen,
+                    &icon,
+                    i.give_item,
+                    session.item_catalog(),
+                    pak_source,
+                );
+            } else {
+                set_widget_visible(screen, &icon, false);
+            }
+            if selected == target {
+                set_text_prop(screen, "ItemName", &name);
+                set_multiplier(screen, "BigExpMp", "Exp x ", exp);
+                set_multiplier(screen, "BigJJMp", "Coin x ", coin);
+                if let Some(i) = item {
+                    set_item_icon(
+                        screen,
+                        "ImgSmall",
+                        i.give_item,
+                        session.item_catalog(),
+                        pak_source,
+                    );
+                }
+            }
+        }
+    }
+}
+fn expand_rich_text(
+    screen: &OpenScreen,
+    name: &str,
+    part: &mut jx2_ui::DrawList,
+    metrics: &dyn TextMetrics,
+) {
+    use jx2_ui::DrawItem;
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some((index, cmd)) = part
+        .items
+        .iter()
+        .enumerate()
+        .find_map(|(i, item)| match item {
+            DrawItem::Text(cmd) if cmd.widget == id => Some((i, cmd.clone())),
+            _ => None,
+        })
+    else {
+        return;
+    };
+    // The shared emitter defers markup parsing until rendering.
+    let rich = jx2_ui::render::renderer::styled_rich_text(&cmd, &jx2_text::TextContext::default());
+    let width: i32 = rich
+        .spans
+        .iter()
+        .map(|s| metrics.advance(&s.text, cmd.font))
+        .sum();
+    let remaining = (cmd.rect.width - width).max(0);
+    let mut x = cmd.rect.x
+        + match cmd.h_align {
+            1 => remaining / 2,
+            2 => remaining,
+            _ => 0,
+        };
+    part.stats.texts += rich.spans.len().saturating_sub(1);
+    part.items.splice(
+        index..=index,
+        rich.spans.into_iter().map(|span| {
+            let mut run = cmd.clone();
+            let color = span.style.color;
+            run.color = [color.r, color.g, color.b];
+            run.h_align = 0;
+            run.rect.x = x;
+            x += metrics.advance(&span.text, cmd.font);
+            run.text = span.text.into();
+            DrawItem::Text(run)
+        }),
+    );
+}
+
 fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
     if let Some(w) = screen.tree.widget_mut(screen.root) {
         if w.class == WndClass::WndWindow
@@ -1179,22 +1559,44 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
     } else if screen.hash == IB_FRAME_PANEL_HASH && screen.tree.find("BtnNavigation").is_some() {
         set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_NEXT_SORT));
     } else if screen.hash == LEGACY_IB_OTHER_TYPE_HASH {
-        for name in ["ItemImg", "ImgBig"] {
+        for slot in 0..CARD_COUNT {
+            for (name, prefix) in [
+                ("imgTrade", SCRIPT_IB_SELECT_SLOT_PREFIX),
+                ("ItemImg", SCRIPT_IB_PREVIEW_SLOT_PREFIX),
+                ("btnInsCount", SCRIPT_IB_SLOT_INC_PREFIX),
+                ("btnDecCount", SCRIPT_IB_SLOT_DEC_PREFIX),
+            ] {
+                set_widget_button(
+                    screen,
+                    &format!("{name}_{slot}"),
+                    Some(&format!("{prefix}{slot}")),
+                );
+            }
+        }
+        for name in ["ImgSmall", "ImgBig"] {
             if screen.tree.find(name).is_some() {
                 set_widget_button(screen, name, Some(SCRIPT_IB_PREVIEW_OPEN));
+            }
+        }
+    } else if screen.hash == LEGACY_IB_SILVER_HASH {
+        for idx in 0..2 {
+            for (name, prefix) in [
+                ("btnDecCount", SCRIPT_IB_SILVER_DEC_PREFIX),
+                ("btnInsCount", SCRIPT_IB_SILVER_INC_PREFIX),
+            ] {
+                set_widget_button(
+                    screen,
+                    &format!("{name}_{idx:02}"),
+                    Some(&format!("{prefix}{idx}")),
+                );
             }
         }
     }
     if screen.tree.find("BtnConfirm").is_some() {
         set_widget_button(screen, "BtnConfirm", Some(SCRIPT_IB_CONFIRM));
     }
-    if screen.tree.find("imgTrade").is_some() {
-        let script = if screen.hash == LEGACY_IB_OTHER_TYPE_HASH {
-            SCRIPT_IB_ADD_TO_CART
-        } else {
-            SCRIPT_IB_CONFIRM
-        };
-        set_widget_button(screen, "imgTrade", Some(script));
+    if screen.hash != LEGACY_IB_OTHER_TYPE_HASH && screen.tree.find("imgTrade").is_some() {
+        set_widget_button(screen, "imgTrade", Some(SCRIPT_IB_CONFIRM));
     }
     if screen.tree.find("BtnPreviousPage").is_some() {
         set_widget_button(screen, "BtnPreviousPage", Some(SCRIPT_IB_PREV_PAGE));
@@ -1300,13 +1702,7 @@ impl ParityScreenModule for IbShopUiState {
                 true
             }
             SCRIPT_IB_CONFIRM => self.checkout_selected(ctx),
-            SCRIPT_IB_ADD_TO_CART => self.add_to_cart(
-                ctx.session,
-                self.active_sort,
-                self.active_page,
-                self.selected_pos,
-                self.quantity,
-            ),
+
             SCRIPT_IB_PREV_PAGE => {
                 self.step_page(ctx.session, -1);
                 true
@@ -1350,14 +1746,9 @@ impl ParityScreenModule for IbShopUiState {
                 true
             }
             SCRIPT_IB_PREVIEW_OPEN => {
-                let view = self.project_active_view(ctx.session);
-                self.preview_try_on = view
-                    .page_items
-                    .iter()
-                    .find(|i| i.pos == self.selected_pos)
-                    .or_else(|| view.page_items.first())
-                    .map(|i| i.give_item);
-                self.open_preview_shell(ctx);
+                if let Some(target) = self.selected_target() {
+                    self.preview_target(target, ctx);
+                }
                 true
             }
             SCRIPT_IB_PREVIEW_TOGGLE_ACTION => {
@@ -1398,7 +1789,7 @@ impl ParityScreenModule for IbShopUiState {
                     self.switch_tab(IbShopTab::OtherType(sort), ctx);
                     true
                 } else {
-                    false
+                    self.handle_slot_script(other, ctx)
                 }
             }
         }
@@ -1551,9 +1942,9 @@ impl ParityScreenModule for IbShopUiState {
             .tab_scroll_offset
             .min(view.sorts.len().saturating_sub(self.max_visible_tabs));
         let result_text = if !self.last_result_text.is_empty() {
-            self.last_result_text.as_str()
+            self.last_result_text.clone()
         } else {
-            self.status_banner.as_deref().unwrap_or("")
+            self.status_banner.clone().unwrap_or_default()
         };
 
         for screen in ctx.shell.screens_mut() {
@@ -1567,110 +1958,43 @@ impl ParityScreenModule for IbShopUiState {
                     set_text_prop(screen, "txtResult", &frame_balance_text);
                 }
                 LEGACY_IB_NAV_HASH => sync_categories(screen, &view.sorts, self, ctx.pak_source),
-                LEGACY_IB_OTHER_TYPE_HASH => match self.active_tab {
-                    IbShopTab::LastPay => {
-                        set_text_prop(screen, "BigExpMp", "");
-                        set_text_prop(screen, "BigJJMp", "");
-                        if let Some(entry) = self.last_pay.first() {
-                            set_widget_visible(screen, "NoItemMsg", false);
-                            set_text_prop(
-                                screen,
-                                "ItemName",
-                                &format!(
-                                    "Sort {} Page {} #{}",
-                                    entry.class_no, entry.page, entry.index
-                                ),
-                            );
-                            set_text_prop(screen, "txtPrice", &format!("{} Xu", entry.want_count));
-                            set_text_prop(screen, "editSrcCount", &entry.buy_count.to_string());
-                            set_text_prop(screen, "txtPage", "1/1");
-                        } else {
-                            set_widget_visible(screen, "NoItemMsg", true);
-                            set_text_prop(screen, "ItemName", "");
-                            set_text_prop(screen, "txtPrice", "");
-                            set_text_prop(screen, "editSrcCount", "");
-                            set_text_prop(screen, "txtPage", "0/0");
-                        }
-                    }
-                    IbShopTab::CurPay => {
-                        set_text_prop(screen, "BigExpMp", "");
-                        set_text_prop(screen, "BigJJMp", "");
-                        if let Some(entry) = self.cart.first() {
-                            let name = ctx
-                                .session
-                                .ib_shop_state()
-                                .resolve_item(
-                                    ctx.session.ib_shop_catalog(),
-                                    entry.sort,
-                                    entry.page,
-                                    entry.pos,
-                                )
-                                .map_or_else(
-                                    || format!("Item #{}", entry.pos),
-                                    |item| item.name.clone(),
-                                );
-                            set_widget_visible(screen, "NoItemMsg", false);
-                            set_text_prop(screen, "ItemName", &name);
-                            set_text_prop(screen, "txtPrice", &format!("{} Xu", entry.want_count));
-                            set_text_prop(screen, "editSrcCount", &entry.buy_count.to_string());
-                            set_text_prop(screen, "txtPage", &format!("1/{}", self.cart.len()));
-                        } else {
-                            set_widget_visible(screen, "NoItemMsg", true);
-                            set_text_prop(screen, "ItemName", "");
-                            set_text_prop(screen, "txtPrice", "");
-                            set_text_prop(screen, "editSrcCount", "");
-                            set_text_prop(screen, "txtPage", "0/0");
-                        }
-                    }
-                    _ => {
-                        let total_pages = view.available_pages.len().max(1);
-                        let page_num = view
-                            .available_pages
-                            .iter()
-                            .position(|&p| p == self.active_page)
-                            .map_or(usize::from(self.active_page), |i| i + 1);
-                        set_text_prop(screen, "txtPage", &format!("{page_num}/{total_pages}"));
-                        if let Some(item) = view
-                            .page_items
-                            .iter()
-                            .find(|i| i.pos == self.selected_pos)
-                            .or_else(|| view.page_items.first())
-                        {
-                            set_widget_visible(screen, "NoItemMsg", false);
-                            set_text_prop(screen, "ItemName", &item.name);
-                            set_text_prop(screen, "txtPrice", &format!("{} Xu", item.want_count));
-                            set_text_prop(screen, "editSrcCount", &self.quantity.to_string());
-                            set_text_prop(screen, "BigExpMp", &item.exp_multiple.to_string());
-                            set_text_prop(screen, "BigJJMp", &item.jinjuan_multiple.to_string());
-                        } else {
-                            set_widget_visible(screen, "NoItemMsg", true);
-                            set_text_prop(screen, "ItemName", "");
-                            set_text_prop(screen, "txtPrice", "");
-                            set_text_prop(screen, "editSrcCount", &self.quantity.to_string());
-                            set_text_prop(screen, "BigExpMp", "");
-                            set_text_prop(screen, "BigJJMp", "");
-                        }
-                    }
-                },
+                LEGACY_IB_OTHER_TYPE_HASH => {
+                    self.render_grid(screen, &view, ctx.session, ctx.pak_source)
+                }
                 LEGACY_IB_SILVER_HASH => {
-                    for idx in 0..2usize {
-                        let item_label = format!("txtItem_{idx:02}");
-                        let info_name = format!("txtItemInfo_{idx:02}");
-                        let count_name = format!("editSrcCount_{idx:02}");
-                        if let Some(item) = view.page_items.get(idx) {
-                            set_label_prop(screen, &item_label, &item.name);
-                            set_text_prop(screen, &info_name, &item.info);
-                            set_text_prop(screen, &count_name, &self.quantity.to_string());
-                        } else {
-                            set_label_prop(screen, &item_label, "");
-                            set_text_prop(screen, &info_name, "");
-                            set_text_prop(screen, &count_name, "0");
-                        }
+                    let caption = view
+                        .sorts
+                        .iter()
+                        .find(|s| s.sort_id == 0)
+                        .map_or("", |s| s.description.as_str());
+                    set_text_prop(screen, "txtCaption", caption);
+                    for (idx, count) in self.silver_counts.iter().enumerate() {
+                        let item = view.page_items.get(idx);
+                        let name = item.map_or("", |i| i.name.as_str());
+                        set_label_prop(screen, &format!("txtItem_{idx:02}"), name);
+                        set_text_prop(screen, &format!("txtItem_{idx:02}"), name);
+                        set_text_prop(
+                            screen,
+                            &format!("txtItemInfo_{idx:02}"),
+                            item.map_or("", |i| i.info.as_str()),
+                        );
+                        set_text_prop(
+                            screen,
+                            &format!("editSrcCount_{idx:02}"),
+                            &count.to_string(),
+                        );
+                        let subtotal =
+                            u64::from(*count) * u64::from(item.map_or(0, |i| i.want_count));
+                        set_text_prop(
+                            screen,
+                            &format!("txtDecCount_{idx:02}"),
+                            &subtotal.to_string(),
+                        );
                     }
                     set_text_prop(screen, "txtResult", &silver_balance_text);
                 }
                 LEGACY_IB_RESULT_HASH => {
-                    set_text_prop(screen, "OutputResult", result_text);
+                    set_text_prop(screen, "OutputResult", &result_text);
                 }
                 _ => {}
             }
@@ -1686,56 +2010,22 @@ impl ParityScreenModule for IbShopUiState {
         _last_cursor: PointI,
         metrics: &dyn TextMetrics,
     ) {
-        use jx2_ui::DrawItem;
-        if screen.hash != LEGACY_IB_FRAME_HASH {
-            return;
+        match screen.hash {
+            LEGACY_IB_FRAME_HASH => expand_rich_text(screen, "txtResult", part, metrics),
+            LEGACY_IB_OTHER_TYPE_HASH => {
+                for slot in 0..CARD_COUNT {
+                    expand_rich_text(screen, &format!("txtPrice_{slot}"), part, metrics);
+                }
+            }
+            _ => {}
         }
-        let Some(id) = screen.tree.find("txtResult") else {
-            return;
-        };
-        let Some((index, cmd)) = part
-            .items
-            .iter()
-            .enumerate()
-            .find_map(|(i, item)| match item {
-                DrawItem::Text(cmd) if cmd.widget == id => Some((i, cmd.clone())),
-                _ => None,
-            })
-        else {
-            return;
-        };
-        // The shared emitter defers markup parsing until rendering. Keep this balance's draw commands tag-free.
-        let rich =
-            jx2_ui::render::renderer::styled_rich_text(&cmd, &jx2_text::TextContext::default());
-        let width: i32 = rich
-            .spans
-            .iter()
-            .map(|s| metrics.advance(&s.text, cmd.font))
-            .sum();
-        let remaining = (cmd.rect.width - width).max(0);
-        let mut x = cmd.rect.x
-            + match cmd.h_align {
-                1 => remaining / 2,
-                2 => remaining,
-                _ => 0,
-            };
-        part.stats.texts += rich.spans.len().saturating_sub(1);
-        part.items.splice(
-            index..=index,
-            rich.spans.into_iter().map(|span| {
-                let mut run = cmd.clone();
-                let color = span.style.color;
-                run.color = [color.r, color.g, color.b];
-                run.h_align = 0;
-                run.rect.x = x;
-                x += metrics.advance(&span.text, cmd.font);
-                run.text = span.text.into();
-                DrawItem::Text(run)
-            }),
-        );
     }
-
     fn reset(&mut self) {
+        self.selected_pay_target = None;
+        self.cur_pay_page = 0;
+        self.last_pay_page = 0;
+        self.slot_targets.fill(None);
+        self.silver_counts = [0; 2];
         self.is_open = false;
         self.active_sort = 1;
         self.active_page = 1;
