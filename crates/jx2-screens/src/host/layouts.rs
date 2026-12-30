@@ -560,7 +560,23 @@ pub(super) fn bind_legacy_world_screen(
 ) {
     bind_legacy_f3_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     bind_legacy_f4_widgets(screen);
-    skill_screen::bind_legacy_f5_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    let native_f5_frame_width = if screen.hash == skill_screen::LEGACY_F5_FRAME_HASH {
+        screen
+            .tree
+            .widget(screen.root)
+            .and_then(jx2_ui::widgets::image_spec)
+            .filter(|spec| !spec.stretch)
+            .and_then(|spec| pak_source?.borrow_mut().canvas_size(spec.key.hash))
+            .map(|(width, _)| width)
+            .filter(|&width| width > 0)
+    } else {
+        None
+    };
+    skill_screen::bind_legacy_f5_widgets(
+        screen,
+        |hash| sprite_exists_in_pak(pak_source, hash),
+        native_f5_frame_width,
+    );
     skill_screen::bind_legacy_quickbar_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
