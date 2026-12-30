@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `21` | In Progress: `0` | Planned: `8`
+- **Aggregate Counts:** Total: `29` | Completed: `22` | In Progress: `0` | Planned: `7`
 
 ## Execution Queue & Task Status
 
@@ -29,7 +29,7 @@
 | [TASK-24-19](Task-24-19.md) | `WS-E` | `P0` | Add `WorldEntity::new_baseline` and decompose `jx2-world/src/world.rs` into `world/` | `High` | `[x]` Completed | — |
 | [TASK-24-20](Task-24-20.md) | `WS-E` | `P0` | Decompose `jx2-world/src/sync.rs` into `sync/` folder-module | `High` | `[x]` Completed | [TASK-24-19](Task-24-19.md) |
 | [TASK-24-21](Task-24-21.md) | `WS-E` | `P0` | Decompose `jx2-world/src/render_bridge.rs` into `render_bridge/` folder-module | `High` | `[x]` Completed | — |
-| [TASK-24-22](Task-24-22.md) | `WS-F` | `P1` | Decompose `jx2-render/src/npcres.rs` into `npcres/` folder-module | `High` | `[ ]` Planned | — |
+| [TASK-24-22](Task-24-22.md) | `WS-F` | `P1` | Decompose `jx2-render/src/npcres.rs` into `npcres/` folder-module | `High` | `[x]` Completed | — |
 | [TASK-24-23](Task-24-23.md) | `WS-F` | `P1` | Decompose `jx2-render/src/entity_pipeline.rs` into `entity_pipeline/` folder-module | `High` | `[ ]` Planned | — |
 | [TASK-24-24](Task-24-24.md) | `WS-F` | `P1` | Decompose `jx2-screens/src/world_renderer.rs` into `world_renderer/` folder-module | `High` | `[ ]` Planned | [TASK-24-23](Task-24-23.md) |
 | [TASK-24-25](Task-24-25.md) | `WS-F` | `P2` | Split Tong protocol out of `jx2-protocol/src/chat.rs` into `chat/` folder-module | `Medium` | `[ ]` Planned | — |
