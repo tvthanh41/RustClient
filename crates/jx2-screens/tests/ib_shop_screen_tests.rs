@@ -523,14 +523,14 @@ fn ib_frame_switches_child_pads_and_closes_all_children_on_frame_close() {
         vec![LEGACY_IB_SILVER_HASH]
     );
     let expected_sort0 = ClientPacket::Notify(C2sNotifyEnvelope::Standard(
-        C2sNotify::ib_shop_request_page(0, 1),
+        C2sNotify::ib_shop_request_page(0, 0),
     ));
     assert!(
         wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| {
             pkt == &expected_sort0
         })
         .is_some(),
-        "expected C2S 0x26/0x21 for sort=0 page=1"
+        "expected C2S 0x26/0x21 for sort=0 page=0"
     );
 
     click_widget(
@@ -636,27 +636,26 @@ fn ib_preview_shell_opens_rotates_and_closes_without_closing_frame() {
         &mut h.now_ms,
         &metrics,
     );
-    let preview_trigger = h
-        .host
-        .shell()
-        .screens()
-        .iter()
-        .find(|s| s.hash == LEGACY_IB_OTHER_TYPE_HASH)
-        .and_then(|s| {
-            if s.tree.find("ItemImg").is_some() {
-                Some("ItemImg")
-            } else if s.tree.find("ImgBig").is_some() {
-                Some("ImgBig")
-            } else {
-                None
-            }
-        })
-        .expect("ItemImg or ImgBig must exist on IB_其他类型");
-
+    let (key, _) = economy_legacy_common::find_real_spr_item_key(&mut h.host, &h.source);
+    let mut entry = make_ib_item("Preview", "", key.particular, 1);
+    if let IbShopWireComponent::Item { genre, detail, .. } = &mut entry.gives[0] {
+        *genre = key.genre;
+        *detail = key.detail;
+    }
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![entry],
+        }),
+        &mut h.now_ms,
+    );
     click_widget(
         &mut h.host,
         LEGACY_IB_OTHER_TYPE_HASH,
-        preview_trigger,
+        "ItemImg_0",
         &mut h.now_ms,
         &metrics,
     );
@@ -953,12 +952,25 @@ fn ib_shop_s2c_sync_populates_widgets_vip_balances_and_removes_synthetic_overlay
         "DragonPill"
     );
     assert_eq!(
-        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
-        "120 Xu"
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtItemType_0", "$Text"),
+        "DragonPill"
     );
     assert_eq!(
-        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "editSrcCount", "$Text"),
-        "1"
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtDesCount_0", "$Text"),
+        "0"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice_0", "$Text"),
+        "Boosts Qi"
+    );
+    assert_eq!(
+        widget_prop_text(
+            &h.host,
+            LEGACY_IB_OTHER_TYPE_HASH,
+            "editSrcCount_0",
+            "$Text"
+        ),
+        "0"
     );
     assert_eq!(
         widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPage", "$Text"),
@@ -1061,8 +1073,8 @@ fn ib_shop_cart_reconciles_on_s2c_0x71_and_checkout_emits_per_unit_packets_and_l
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert_eq!(
-        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
-        "75 Xu"
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice_0", "$Text"),
+        "Repriced"
     );
     assert_eq!(
         widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPage", "$Text"),
@@ -1158,11 +1170,62 @@ fn ib_shop_cart_reconciles_on_s2c_0x71_and_checkout_emits_per_unit_packets_and_l
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert_eq!(
-        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
-        "75 Xu"
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice_0", "$Text"),
+        "Repriced"
     );
     assert_eq!(
-        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "editSrcCount", "$Text"),
-        "2"
+        widget_prop_text(
+            &h.host,
+            LEGACY_IB_OTHER_TYPE_HASH,
+            "editSrcCount_0",
+            "$Text"
+        ),
+        "0"
+    );
+
+    // The product tab must submit every cart line, even when the selected row differs.
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![
+                make_ib_item("First", "", 50011, 75),
+                make_ib_item("Second", "", 50012, 80),
+            ],
+        }),
+        &mut h.now_ms,
+    );
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::OtherType(1)));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice_1", "$Text"),
+        "80 Xu"
+    );
+    for button in ["btnInsCount_1", "btnInsCount_0"] {
+        click_widget(
+            &mut h.host,
+            LEGACY_IB_OTHER_TYPE_HASH,
+            button,
+            &mut h.now_ms,
+            &metrics,
+        );
+    }
+    click_widget(
+        &mut h.host,
+        confirm_owner,
+        "BtnConfirm",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let purchases = parse_ib_last_pay_ini(&h.host.export_ib_last_pay_ini().unwrap());
+    assert_eq!(
+        purchases
+            .iter()
+            .map(|entry| (entry.index, entry.want_count))
+            .collect::<Vec<_>>(),
+        [(1, 80), (0, 75)]
     );
 }
