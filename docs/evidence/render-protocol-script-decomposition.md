@@ -158,3 +158,9 @@ The task's steps 7 and 9 refine the movement map in §1.2. The material resolver
 The task refines §1.3 by placing the public budget and cache snapshot in `cache.rs` and re-exporting both from `mod.rs`. Texture prioritization and shared sprite, mesh and animation cache lookups live with the caches. Eviction and bind-group invalidation remain paired in `mod.rs`. Compare baseline lines 495–860 with `record_world`, `record_terrain`, `prepare_vfx_scene`, `upload_entity_textures`, `frame_environment` and `entity_uniforms`.
 
 `EmitterContext` carries the shared placement and timing inputs for one effect. `evaluate_3e_emitter_quads` records sprite resolution before sampling and counts a mesh without a sprite only after successful submission. Compare baseline lines 1124–1446 with `sample_emitter`, `primitive_mesh` and `emit_3e_item`. Shared helpers and fields use at most `pub(super)` within the renderer. Test-only imports in `mod.rs` preserve existing `super::` paths.
+
+## 2026-12-30 TASK-24-25 chat codec grouping
+
+The task's movement map places `C2sTongChatSend` in `tong_c2s.rs` with its codec. Shared character-name length and chat sentinel constants stay in `chat/mod.rs`. `write_tong_c2s_header` has chat-module visibility so the entry-list encoder in `tong_types.rs` uses the same header writer as the C2S codec.
+
+The S2C codec routes known variants and sub-opcodes into four groups covering base data, members and titles, events and board messages, and notices and other data. The encode dispatcher matches every enum variant. Group helpers retain the original length checks, read/write order, and error propagation. The top-level dispatchers handle passthrough packets using the original binary framing. Compare the encode and decode match arms at baseline lines 891–1334 and 1350–1767 with `chat/tong_s2c.rs`.
