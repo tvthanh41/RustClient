@@ -93,3 +93,8 @@
 ## 4. Explicit Out-of-Scope Unknown / Deferred Item
 
 - **`U-F4-COIN-1` (`btnJinJuan` / `btnYinJuan` shop triggers):** `KUiItem::WndProc` (`0x006c36b3..0x006c3715`) closes F4 and sends `OperationRequest(0x96, 0x2b, 0)` / `OperationRequest(0x96, 0x2c, 0)` when clicking `btnJinJuan` / `btnYinJuan`. Non-blocking for F4 coin/currency text display; both buttons remain hidden/unwired in `TASK-22-101`.
+
+
+## 2026-12-30 — TASK-22-101 Test Anchor Correction
+
+The existing F4 regression test was declared as `f4_carry_weight_and_low_yinpiao_draw_only_on_primary_bag` at line 710 of `crates/jx2-screens/tests/character_progression_parity_tests.rs`. TASK-22-101 renames that test to `f4_weight_and_low_yinpiao_render_on_primary_bag_only` so the task's verification filter selects it.
