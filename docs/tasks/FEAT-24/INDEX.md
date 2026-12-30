@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `15` | In Progress: `0` | Planned: `14`
+- **Aggregate Counts:** Total: `29` | Completed: `16` | In Progress: `0` | Planned: `13`
 
 ## Execution Queue & Task Status
 
@@ -23,7 +23,7 @@
 | [TASK-24-13](Task-24-13.md) | `WS-C` | `P0` | Extract 8 domain `impl GameSession` modules from `game_session/mod.rs` | `High` | `[x]` Completed | [TASK-24-12](Task-24-12.md) |
 | [TASK-24-14](Task-24-14.md) | `WS-C` | `P0` | Extract and decompose `feed_network_frame_inner` into `network_dispatch` and `network_reconcile` | `High` | `[x]` Completed | [TASK-24-13](Task-24-13.md) |
 | [TASK-24-15](Task-24-15.md) | `WS-C` | `P2` | Group isolated `GameSession` private fields into 6 sub-state structs and split cast helpers | `Medium` | `[x]` Completed | [TASK-24-14](Task-24-14.md) |
-| [TASK-24-16](Task-24-16.md) | `WS-D` | `P0` | Decompose `jx2-ui/src/item_screen.rs` into `item_screen/` folder-module | `High` | `[ ]` Planned | — |
+| [TASK-24-16](Task-24-16.md) | `WS-D` | `P0` | Decompose `jx2-ui/src/item_screen.rs` into `item_screen/` folder-module | `High` | `[x]` Completed | — |
 | [TASK-24-17](Task-24-17.md) | `WS-D` | `P2` | Decompose `jx2-ui/src/render/draw_list.rs` into `render/draw_list/` folder-module | `Medium` | `[ ]` Planned | — |
 | [TASK-24-18](Task-24-18.md) | `WS-D` | `P2` | Decompose `jx2-ui/src/shell/mod.rs` into `screen`, `dispatch`, `draw`, and `tests` | `Medium` | `[ ]` Planned | — |
 | [TASK-24-19](Task-24-19.md) | `WS-E` | `P0` | Add `WorldEntity::new_baseline` and decompose `jx2-world/src/world.rs` into `world/` | `High` | `[ ]` Planned | — |
