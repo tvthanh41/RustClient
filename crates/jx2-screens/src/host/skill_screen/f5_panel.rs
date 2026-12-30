@@ -22,14 +22,39 @@ use super::{
     SCRIPT_F5_SUB_BOOK_ADD_POINT, SCRIPT_F5_SUB_BOOK_DOWN, SCRIPT_F5_SUB_BOOK_UP, SCRIPT_F5_TABS,
 };
 
-/// Binds native widget classes, scripts, and missing-`.spr` guards on the legacy F5 skill screen.
+fn normalize_legacy_f5_frame_width(screen: &mut OpenScreen, native_width: Option<u16>) {
+    let Some(width) = native_width.filter(|&width| width > 0).map(i32::from) else {
+        return;
+    };
+    let rect = {
+        let Some(root) = screen.tree.widget_mut(screen.root) else {
+            return;
+        };
+        if root.props.get_i32("Width").unwrap_or(root.local.width) <= width {
+            return;
+        }
+        // Resize reads Width again, while the current viewport may already be narrower.
+        root.props
+            .insert("Width", RawValue::text(width.to_string()));
+        RectI::new(
+            root.local.x,
+            root.local.y,
+            root.local.width.min(width).max(1),
+            root.local.height,
+        )
+    };
+    screen.tree.set_local_rect(screen.root, rect);
+}
+
 pub(crate) fn bind_legacy_f5_widgets(
     screen: &mut OpenScreen,
     mut sprite_exists: impl FnMut(u32) -> bool,
+    native_frame_width: Option<u16>,
 ) {
     if screen.hash != LEGACY_F5_FRAME_HASH {
         return;
     }
+    normalize_legacy_f5_frame_width(screen, native_frame_width);
     set_widget_class_and_script(
         screen,
         "BtnClose",
@@ -867,3 +892,7 @@ pub(crate) fn draw_f5_info_overlay(
         part.stats.texts += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "f5_frame_width_tests.rs"]
+mod f5_frame_width_tests;

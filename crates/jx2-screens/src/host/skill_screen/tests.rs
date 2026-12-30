@@ -131,7 +131,7 @@ fn f5_bg_btn_and_live_skill_recipe_helpers_resolve_real_widgets() {
         .iter_mut()
         .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
         .unwrap();
-    bind_legacy_f5_widgets(f5_mut, |_| false);
+    bind_legacy_f5_widgets(f5_mut, |_| false, None);
 
     let skills =
         SkillTable::parse(b"SkillName\tSkillId\nSkillA\t113\nSkillB\t2328\nSkillC\t2329\n");
@@ -688,7 +688,7 @@ fn real_pak_f5_bg_btn_10_11_resolve_from_real_f5_layout() {
                 .iter_mut()
                 .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
                 .unwrap();
-            bind_legacy_f5_widgets(f5_mut, |_| true);
+            bind_legacy_f5_widgets(f5_mut, |_| true, None);
         }
         let f5_screen = shell
             .screens()
