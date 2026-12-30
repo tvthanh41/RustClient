@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `18` | In Progress: `0` | Planned: `11`
+- **Aggregate Counts:** Total: `29` | Completed: `19` | In Progress: `0` | Planned: `10`
 
 ## Execution Queue & Task Status
 
@@ -26,7 +26,7 @@
 | [TASK-24-16](Task-24-16.md) | `WS-D` | `P0` | Decompose `jx2-ui/src/item_screen.rs` into `item_screen/` folder-module | `High` | `[x]` Completed | — |
 | [TASK-24-17](Task-24-17.md) | `WS-D` | `P2` | Decompose `jx2-ui/src/render/draw_list.rs` into `render/draw_list/` folder-module | `Medium` | `[x]` Completed | — |
 | [TASK-24-18](Task-24-18.md) | `WS-D` | `P2` | Decompose `jx2-ui/src/shell/mod.rs` into `screen`, `dispatch`, `draw`, and `tests` | `Medium` | `[x]` Completed | — |
-| [TASK-24-19](Task-24-19.md) | `WS-E` | `P0` | Add `WorldEntity::new_baseline` and decompose `jx2-world/src/world.rs` into `world/` | `High` | `[ ]` Planned | — |
+| [TASK-24-19](Task-24-19.md) | `WS-E` | `P0` | Add `WorldEntity::new_baseline` and decompose `jx2-world/src/world.rs` into `world/` | `High` | `[x]` Completed | — |
 | [TASK-24-20](Task-24-20.md) | `WS-E` | `P0` | Decompose `jx2-world/src/sync.rs` into `sync/` folder-module | `High` | `[ ]` Planned | [TASK-24-19](Task-24-19.md) |
 | [TASK-24-21](Task-24-21.md) | `WS-E` | `P0` | Decompose `jx2-world/src/render_bridge.rs` into `render_bridge/` folder-module | `High` | `[ ]` Planned | — |
 | [TASK-24-22](Task-24-22.md) | `WS-F` | `P1` | Decompose `jx2-render/src/npcres.rs` into `npcres/` folder-module | `High` | `[ ]` Planned | — |
