@@ -59,9 +59,9 @@ impl GameSession {
                 self.seller_stall.reset();
                 self.buyer_stall.reset();
                 self.storage.close_local();
-                self.shop.close_local();
-                self.equip_shop.close_local();
-                self.ib_shop.reset();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
+                self.shops.ib_shop.reset();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -71,9 +71,9 @@ impl GameSession {
                 self.buyer_stall.reset();
                 self.seller_stall.on_local_stall_state_changed(0);
                 self.storage.close_local();
-                self.shop.close_local();
-                self.equip_shop.close_local();
-                self.ib_shop.close_local();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
+                self.shops.ib_shop.close_local();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -91,16 +91,16 @@ impl GameSession {
                     self.clear_stall_rooms();
                     self.storage.reset();
                     self.storage_owner_dw_id = None;
-                    self.shop.reset();
-                    self.equip_shop.reset();
-                    self.ib_shop.reset();
+                    self.shops.shop.reset();
+                    self.shops.equip_shop.reset();
+                    self.shops.ib_shop.reset();
                 } else {
                     self.seller_stall.on_local_stall_state_changed(0);
                     self.clear_buyer_stall_room();
                     self.storage.close_local();
-                    self.shop.close_local();
-                    self.equip_shop.close_local();
-                    self.ib_shop.close_local();
+                    self.shops.shop.close_local();
+                    self.shops.equip_shop.close_local();
+                    self.shops.ib_shop.close_local();
                 }
                 self.buyer_stall.reset();
                 self.reset_parity_state();
@@ -132,7 +132,8 @@ impl GameSession {
             self.try_auto_select_default_skill();
         }
         for momentum in self.sim.world.drain_momentum_notifications() {
-            self.parity_s2c_events
+            self.parity_events
+                .parity_s2c_events
                 .push_back(ParityS2cEvent::MomentumChanged(momentum));
         }
         self.sync_left_skill_after_weapon_change(prev_default_normal);
@@ -167,7 +168,7 @@ impl GameSession {
                 self.pending_talk_npc_id = None;
                 self.npc_dialog.clear_all();
                 self.common_input = None;
-                self.quest.clear();
+                self.quest_subsystems.quest.clear();
                 self.chat.clear();
                 self.news_marquee.reset();
                 self.friends.clear();
@@ -187,8 +188,8 @@ impl GameSession {
         if let ServerPacket::PlayerNormalSync(p) = packet {
             if after_local_dw_id == Some(p.player_id) {
                 self.silver.set_initial(p.bag_silver, p.storage_silver);
-                self.shop.close_local();
-                self.equip_shop.close_local();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
                 self.guild_box_open = false;
                 if self.storage_owner_dw_id != Some(p.player_id) {
                     self.storage.reset();
@@ -219,8 +220,9 @@ impl GameSession {
                 } else if !p.name.is_empty() {
                     self.chat.set_local_player_name(Some(p.name.clone()));
                 }
-                if self.pending_cross_map_resume.is_some() {
+                if self.cross_map_nav.pending_cross_map_resume.is_some() {
                     if self
+                        .cross_map_nav
                         .cross_map_owner_dw_id
                         .is_some_and(|owner| after_local_dw_id != Some(owner))
                     {

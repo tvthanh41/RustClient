@@ -1,5 +1,14 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct ParityEventQueues {
+    pub(super) system_message_events: VecDeque<SystemMessageEvent>,
+    pub(super) pending_open_ui: VecDeque<S2cOpenUiSync>,
+    pub(super) parity_s2c_events: VecDeque<ParityS2cEvent>,
+    pub(super) pending_audio_effects: VecDeque<ShowChatAudioEvent>,
+    pub(super) pending_do_script_actions: VecDeque<DoScriptAction>,
+}
+
 /// Decoded Stage 1 S2C packets routed from [`GameSession`] to UI/parity modules.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParityS2cEvent {
@@ -193,24 +202,24 @@ impl GameSessionParityExt for GameSession {
     }
 
     fn drain_system_message_events(&mut self) -> Vec<SystemMessageEvent> {
-        self.system_message_events.drain(..).collect()
+        self.parity_events.system_message_events.drain(..).collect()
     }
 
     fn drain_open_ui_events(&mut self) -> Vec<S2cOpenUiSync> {
-        self.pending_open_ui.drain(..).collect()
+        self.parity_events.pending_open_ui.drain(..).collect()
     }
 
     fn drain_parity_s2c_events(&mut self) -> Vec<ParityS2cEvent> {
-        self.parity_s2c_events.drain(..).collect()
+        self.parity_events.parity_s2c_events.drain(..).collect()
     }
 
     fn reset_parity_state(&mut self) {
         self.server_tick = None;
         self.server_frame = None;
-        self.system_message_events.clear();
-        self.pending_open_ui.clear();
-        self.parity_s2c_events.clear();
-        self.pending_audio_effects.clear();
-        self.pending_do_script_actions.clear();
+        self.parity_events.system_message_events.clear();
+        self.parity_events.pending_open_ui.clear();
+        self.parity_events.parity_s2c_events.clear();
+        self.parity_events.pending_audio_effects.clear();
+        self.parity_events.pending_do_script_actions.clear();
     }
 }

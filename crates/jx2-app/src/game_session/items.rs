@@ -274,11 +274,11 @@ impl GameSession {
             last_item_protection_outcome: None,
         });
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
-        self.shop_catalog = shop_catalog;
-        self.equip_shop_catalog = equip_shop_catalog;
-        self.equip_recycle_table = equip_recycle_table;
-        self.enhance_catalog = Some(enhance_catalog);
-        self.ib_shop_catalog = ib_shop_catalog;
+        self.shops.shop_catalog = shop_catalog;
+        self.shops.equip_shop_catalog = equip_shop_catalog;
+        self.shops.equip_recycle_table = equip_recycle_table;
+        self.shops.enhance_catalog = Some(enhance_catalog);
+        self.shops.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
         self.configure_social_tables_from_vfs(vfs);
@@ -612,7 +612,7 @@ impl GameSession {
     /// and `S2C 0x32/0x44` (`0x005a6c40`), or `None` when `max_energy <= 0`.
     #[must_use]
     pub fn life_energy(&self) -> Option<(i32, i32, u32)> {
-        let raw = self.quest.task_value(0x0c44) as u32;
+        let raw = self.quest_subsystems.quest.task_value(0x0c44) as u32;
         let max_energy = (raw & 0xffff) as i32;
         if max_energy <= 0 {
             return None;

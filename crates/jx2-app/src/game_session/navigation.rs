@@ -1,24 +1,33 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct CrossMapNavState {
+    pub(super) world_path: WorldPathGraph,
+    pub(super) pending_wayout_sel_chain: Option<PendingWayOutSelChain>,
+    pub(super) pending_wayout_npc: Option<PendingWayOutNpc>,
+    pub(super) pending_cross_map_resume: Option<PendingCrossMapResume>,
+    pub(super) cross_map_owner_dw_id: Option<u32>,
+}
+
 impl GameSession {
     /// Loads `\settings\PathFinder\WorldPathInfo.txt` and `WorldPathLimits.txt` from VFS.
     pub fn attach_world_path_from_vfs(
         &mut self,
         vfs: &jx2_vfs::Vfs,
     ) -> Result<(), jx2_data::DataError> {
-        self.world_path = WorldPathGraph::from_vfs(vfs)?;
+        self.cross_map_nav.world_path = WorldPathGraph::from_vfs(vfs)?;
         Ok(())
     }
 
     /// Installs a pre-parsed [`WorldPathGraph`] for cross-map route planning.
     pub fn attach_world_path(&mut self, graph: WorldPathGraph) {
-        self.world_path = graph;
+        self.cross_map_nav.world_path = graph;
     }
 
     /// Returns the loaded [`WorldPathGraph`].
     #[must_use]
     pub fn world_path(&self) -> &WorldPathGraph {
-        &self.world_path
+        &self.cross_map_nav.world_path
     }
 
     /// Returns `true` while a cross-map route plan, `WayOutNPC` approach/Say chain, or
@@ -26,9 +35,9 @@ impl GameSession {
     #[must_use]
     pub fn has_active_cross_map_plan(&self) -> bool {
         self.auto_move.cross_map_plan().is_some()
-            || self.pending_wayout_sel_chain.is_some()
-            || self.pending_wayout_npc.is_some()
-            || self.pending_cross_map_resume.is_some()
+            || self.cross_map_nav.pending_wayout_sel_chain.is_some()
+            || self.cross_map_nav.pending_wayout_npc.is_some()
+            || self.cross_map_nav.pending_cross_map_resume.is_some()
     }
 
     /// Plans and executes same-map or cross-map auto-movement to `(dest_map_id, dest_mps)`.
@@ -101,6 +110,7 @@ impl GameSession {
 
         let ctx = self.build_player_travel_context();
         let hops = self
+            .cross_map_nav
             .world_path
             .plan_route(current_map_id, dest_map_id, &ctx)
             .ok_or_else(|| {
@@ -115,7 +125,7 @@ impl GameSession {
         self.cancel_automove();
         self.pending_chase_attack = None;
         self.follow_target_dw_id = None;
-        self.cross_map_owner_dw_id = Some(local_dw_id);
+        self.cross_map_nav.cross_map_owner_dw_id = Some(local_dw_id);
         self.auto_move.start_cross_map_plan(hops, dest_mps);
         if let Err(err) = self.begin_active_cross_map_hop() {
             self.cancel_automove();
@@ -149,7 +159,8 @@ impl GameSession {
         if let Some(target) = explicit_target {
             if u32::from(target.map_id) != self.sim.world.subworld.subworld_id {
                 let dest_mps = target.mps.or_else(|| {
-                    self.world_path
+                    self.cross_map_nav
+                        .world_path
                         .find_npc_location_by(|name| {
                             jx2_quest::normalize_npc_name(name).to_lowercase() == target_name
                         })
@@ -180,9 +191,11 @@ impl GameSession {
             .map(|(_, entity)| (entity.dw_id, entity.kind, entity.mps_pos()));
 
         let Some((npc_dw_id, npc_kind, target_pos)) = matched else {
-            if let Some((dest_map_id, cell)) = self.world_path.find_npc_location_by(|name| {
-                jx2_quest::normalize_npc_name(name).to_lowercase() == target_name
-            }) {
+            if let Some((dest_map_id, cell)) =
+                self.cross_map_nav.world_path.find_npc_location_by(|name| {
+                    jx2_quest::normalize_npc_name(name).to_lowercase() == target_name
+                })
+            {
                 if u32::from(dest_map_id) != self.sim.world.subworld.subworld_id {
                     self.start_cross_map_auto_move(dest_map_id, world_path_cell_to_mps(cell))?;
                     return Ok(false);
@@ -368,22 +381,22 @@ impl GameSession {
         self.pending_talk_npc_id = None;
         self.clear_cross_map_state();
         self.pending_waypoint_sync = None;
-        self.last_automove_pos = None;
-        self.automove_stuck_ticks = 0;
+        self.automation.last_automove_pos = None;
+        self.automation.automove_stuck_ticks = 0;
     }
 
     pub(super) fn clear_cross_map_state(&mut self) {
-        self.pending_wayout_sel_chain = None;
-        self.pending_wayout_npc = None;
-        self.pending_cross_map_resume = None;
-        self.cross_map_owner_dw_id = None;
+        self.cross_map_nav.pending_wayout_sel_chain = None;
+        self.cross_map_nav.pending_wayout_npc = None;
+        self.cross_map_nav.pending_cross_map_resume = None;
+        self.cross_map_nav.cross_map_owner_dw_id = None;
     }
 
     fn stop_same_map_leg_preserving_cross_map(&mut self) {
         self.auto_move.stop_same_map_leg();
         self.pending_waypoint_sync = None;
-        self.last_automove_pos = None;
-        self.automove_stuck_ticks = 0;
+        self.automation.last_automove_pos = None;
+        self.automation.automove_stuck_ticks = 0;
     }
 
     /// Resets both auto-movement state, [`MovementCommandEmitter`] debounce/target history,
@@ -513,8 +526,8 @@ impl GameSession {
                     .start_to_mps(grid, &mut self.astar, (cur_mps.x, cur_mps.y), dest_mps)
                     .is_ok()
             {
-                self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
-                self.automove_stuck_ticks = 0;
+                self.automation.last_automove_pos = Some((cur_mps.x, cur_mps.y));
+                self.automation.automove_stuck_ticks = 0;
                 return self.dispatch_automove_step((cur_mps.x, cur_mps.y), 0);
             }
         }
@@ -565,8 +578,8 @@ impl GameSession {
         self.follow_target_dw_id = None;
         self.npc_dialog.close_local();
         self.pending_waypoint_sync = None;
-        self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
-        self.automove_stuck_ticks = 0;
+        self.automation.last_automove_pos = Some((cur_mps.x, cur_mps.y));
+        self.automation.automove_stuck_ticks = 0;
         Ok(self.dispatch_automove_step((cur_mps.x, cur_mps.y), 0))
     }
 
@@ -691,16 +704,16 @@ impl GameSession {
                 self.sit_requested = false;
                 self.pending_waypoint_sync = None;
                 self.storage.close_local();
-                self.shop.close_local();
-                self.equip_shop.close_local();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
                 self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 true
             }
             Err(MoveBlockReason::Debounced) if defer_on_debounce => {
                 self.storage.close_local();
-                self.shop.close_local();
-                self.equip_shop.close_local();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
                 self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 self.pending_waypoint_sync = Some(target_mps);
@@ -716,8 +729,8 @@ impl GameSession {
             AutoMoveAction::Arrived => {
                 self.pending_talk_npc_id = None;
                 self.pending_waypoint_sync = None;
-                self.last_automove_pos = None;
-                self.automove_stuck_ticks = 0;
+                self.automation.last_automove_pos = None;
+                self.automation.automove_stuck_ticks = 0;
                 let _ = self.check_pending_wayout_npc_arrival();
                 false
             }
@@ -725,8 +738,8 @@ impl GameSession {
                 self.pending_talk_npc_id = None;
                 self.clear_cross_map_state();
                 self.pending_waypoint_sync = None;
-                self.last_automove_pos = None;
-                self.automove_stuck_ticks = 0;
+                self.automation.last_automove_pos = None;
+                self.automation.automove_stuck_ticks = 0;
                 false
             }
             AutoMoveAction::Idle | AutoMoveAction::Continue => false,
@@ -887,8 +900,8 @@ impl GameSession {
         let local_pos = local_entity.mps_pos();
         let faction = local_entity.current_camp;
 
-        self.pending_wayout_sel_chain = None;
-        self.pending_wayout_npc = None;
+        self.cross_map_nav.pending_wayout_sel_chain = None;
+        self.cross_map_nav.pending_wayout_npc = None;
 
         match hop.kind {
             WorldPathEdgeKind::Trap { src_cell, .. } => {
@@ -932,7 +945,7 @@ impl GameSession {
                             C2sNpcCommandSync::talk(npc_dw_id),
                         ));
                         self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
-                        self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+                        self.cross_map_nav.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
                             expected_dialog_param,
                             sel_chain,
                             sub_idx: 0,
@@ -940,7 +953,7 @@ impl GameSession {
                         });
                         return Ok(());
                     }
-                    self.pending_wayout_npc = Some(PendingWayOutNpc {
+                    self.cross_map_nav.pending_wayout_npc = Some(PendingWayOutNpc {
                         npc_name,
                         npc_mps: live_pos,
                         expected_dialog_param,
@@ -949,7 +962,7 @@ impl GameSession {
                     return self.start_cross_map_leg_walk(live_pos);
                 }
 
-                self.pending_wayout_npc = Some(PendingWayOutNpc {
+                self.cross_map_nav.pending_wayout_npc = Some(PendingWayOutNpc {
                     npc_name,
                     npc_mps,
                     expected_dialog_param,
@@ -966,7 +979,7 @@ impl GameSession {
                 sel_chain,
             } => {
                 let target_mps = world_path_cell_to_mps(src_cell);
-                self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+                self.cross_map_nav.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
                     expected_dialog_param: None,
                     sel_chain,
                     sub_idx: 0,
@@ -978,7 +991,7 @@ impl GameSession {
     }
 
     pub(super) fn try_resume_cross_map_after_sync(&mut self) {
-        let Some(resume) = self.pending_cross_map_resume.take() else {
+        let Some(resume) = self.cross_map_nav.pending_cross_map_resume.take() else {
             return;
         };
         let current_map_id = self.sim.world.subworld.subworld_id;
@@ -990,7 +1003,7 @@ impl GameSession {
                 }
             }
             PendingCrossMapResume::FinalWalk { map_id, dest_mps } => {
-                self.cross_map_owner_dw_id = None;
+                self.cross_map_nav.cross_map_owner_dw_id = None;
                 if current_map_id != u32::from(map_id) {
                     self.cancel_automove();
                     return;
@@ -1013,17 +1026,18 @@ impl GameSession {
         question: &str,
         options: &[String],
     ) -> bool {
-        if self.pending_wayout_sel_chain.is_none() {
+        if self.cross_map_nav.pending_wayout_sel_chain.is_none() {
             return false;
         }
         if self.auto_move.cross_map_plan().is_none() {
-            self.pending_wayout_sel_chain = None;
+            self.cross_map_nav.pending_wayout_sel_chain = None;
             return false;
         }
 
         let say_text = format!("{question}|{}", options.join("|"));
         let validated_index = {
             let chain = self
+                .cross_map_nav
                 .pending_wayout_sel_chain
                 .as_ref()
                 .expect("checked above");
@@ -1050,7 +1064,7 @@ impl GameSession {
             return false;
         };
 
-        if let Some(chain) = self.pending_wayout_sel_chain.as_mut() {
+        if let Some(chain) = self.cross_map_nav.pending_wayout_sel_chain.as_mut() {
             chain.last_say_text = Some(say_text);
             chain.sub_idx += 1;
         }
@@ -1064,6 +1078,7 @@ impl GameSession {
 
     fn check_pending_wayout_npc_arrival(&mut self) -> bool {
         let Some((npc_name, npc_mps)) = self
+            .cross_map_nav
             .pending_wayout_npc
             .as_ref()
             .map(|p| (p.npc_name.clone(), p.npc_mps))
@@ -1092,6 +1107,7 @@ impl GameSession {
         }
 
         let pending = self
+            .cross_map_nav
             .pending_wayout_npc
             .take()
             .expect("pending_wayout_npc checked above");
@@ -1102,7 +1118,7 @@ impl GameSession {
                 npc_dw_id,
             )));
         self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
-        self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+        self.cross_map_nav.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
             expected_dialog_param: pending.expected_dialog_param,
             sel_chain: pending.sel_chain,
             sub_idx: 0,
@@ -1170,16 +1186,16 @@ impl GameSession {
                 self.cancel_automove();
             } else {
                 self.pending_waypoint_sync = None;
-                self.last_automove_pos = None;
-                self.automove_stuck_ticks = 0;
+                self.automation.last_automove_pos = None;
+                self.automation.automove_stuck_ticks = 0;
             }
             return;
         };
 
         if !self.auto_move.is_active() {
             self.pending_waypoint_sync = None;
-            self.last_automove_pos = None;
-            self.automove_stuck_ticks = 0;
+            self.automation.last_automove_pos = None;
+            self.automation.automove_stuck_ticks = 0;
             return;
         }
 
@@ -1190,14 +1206,15 @@ impl GameSession {
             }
         }
 
-        if self.last_automove_pos == Some(cur_mps) {
-            self.automove_stuck_ticks = self.automove_stuck_ticks.saturating_add(1);
+        if self.automation.last_automove_pos == Some(cur_mps) {
+            self.automation.automove_stuck_ticks =
+                self.automation.automove_stuck_ticks.saturating_add(1);
         } else {
-            self.automove_stuck_ticks = 0;
-            self.last_automove_pos = Some(cur_mps);
+            self.automation.automove_stuck_ticks = 0;
+            self.automation.last_automove_pos = Some(cur_mps);
         }
 
-        let _ = self.dispatch_automove_step(cur_mps, self.automove_stuck_ticks);
+        let _ = self.dispatch_automove_step(cur_mps, self.automation.automove_stuck_ticks);
     }
 }
 

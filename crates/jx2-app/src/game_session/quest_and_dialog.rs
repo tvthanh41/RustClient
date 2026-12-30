@@ -1,5 +1,14 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct QuestSubsystems {
+    pub(super) quest: jx2_quest::QuestStore,
+    pub(super) quest_catalog: jx2_quest::QuestCatalog,
+    pub(super) client_triggers: jx2_quest::ClientTriggerTable,
+    pub(super) quest_triggers: jx2_quest::QuestTriggerTables,
+    pub(super) quest_config_tables: jx2_quest::QuestConfigTables,
+}
+
 impl GameSession {
     /// Initiates dialogue with a non-hostile/dialog NPC (`C2S 0x23 cmd = 4`, `< 1024` MPS).
     ///
@@ -295,10 +304,10 @@ impl GameSession {
         let client_triggers = jx2_quest::ClientTriggerTable::from_vfs(vfs)?;
         let quest_triggers = jx2_quest::QuestTriggerTables::from_vfs(vfs)?;
         let quest_config_tables = jx2_quest::QuestConfigTables::from_vfs(vfs)?;
-        self.quest_catalog = quest_catalog;
-        self.client_triggers = client_triggers;
-        self.quest_triggers = quest_triggers;
-        self.quest_config_tables = quest_config_tables;
+        self.quest_subsystems.quest_catalog = quest_catalog;
+        self.quest_subsystems.client_triggers = client_triggers;
+        self.quest_subsystems.quest_triggers = quest_triggers;
+        self.quest_subsystems.quest_config_tables = quest_config_tables;
         self.sync_npc_quest_markers();
         Ok(())
     }
@@ -308,7 +317,7 @@ impl GameSession {
         &mut self,
         vfs: &jx2_vfs::Vfs,
     ) -> Result<(), jx2_quest::QuestCatalogError> {
-        self.quest_triggers = jx2_quest::QuestTriggerTables::from_vfs(vfs)?;
+        self.quest_subsystems.quest_triggers = jx2_quest::QuestTriggerTables::from_vfs(vfs)?;
         Ok(())
     }
 
@@ -317,44 +326,47 @@ impl GameSession {
         &mut self,
         vfs: &jx2_vfs::Vfs,
     ) -> Result<(), jx2_quest::QuestCatalogError> {
-        self.quest_config_tables = jx2_quest::QuestConfigTables::from_vfs(vfs)?;
+        self.quest_subsystems.quest_config_tables = jx2_quest::QuestConfigTables::from_vfs(vfs)?;
         Ok(())
     }
 
     #[must_use]
     pub fn quest_triggers(&self) -> &jx2_quest::QuestTriggerTables {
-        &self.quest_triggers
+        &self.quest_subsystems.quest_triggers
     }
 
     #[must_use]
     pub fn monthly_goals(&self) -> &jx2_quest::MonthlyGoalTable {
-        &self.quest_config_tables.monthly_goals
+        &self.quest_subsystems.quest_config_tables.monthly_goals
     }
 
     #[must_use]
     pub fn activity_interface_conditions(&self) -> &jx2_quest::ActivityConditionTable {
-        &self.quest_config_tables.activity_conditions
+        &self
+            .quest_subsystems
+            .quest_config_tables
+            .activity_conditions
     }
 
     #[must_use]
     pub fn pop_tables(&self) -> &jx2_quest::PopTable {
-        &self.quest_config_tables.pop
+        &self.quest_subsystems.quest_config_tables.pop
     }
 
     #[must_use]
     pub fn large_msg_info(&self) -> &jx2_quest::LargeMsgTable {
-        &self.quest_config_tables.large_msg
+        &self.quest_subsystems.quest_config_tables.large_msg
     }
 
     /// Installs a pre-parsed `ClientTriggerTable` and recomputes world NPC quest markers.
     pub fn attach_client_triggers(&mut self, table: jx2_quest::ClientTriggerTable) {
-        self.client_triggers = table;
+        self.quest_subsystems.client_triggers = table;
         self.sync_npc_quest_markers();
     }
 
     #[must_use]
     pub fn client_triggers(&self) -> &jx2_quest::ClientTriggerTable {
-        &self.client_triggers
+        &self.quest_subsystems.client_triggers
     }
 
     /// Projects local player thresholds consumed by `client_trigger.txt` evaluation.
@@ -384,13 +396,14 @@ impl GameSession {
 
     /// Recomputes overhead quest markers on world NPCs from `ClientTriggerTable` + `QuestStore`.
     pub fn sync_npc_quest_markers(&mut self) {
-        if self.client_triggers.is_empty() || self.sim.world.local_player.is_none() {
+        if self.quest_subsystems.client_triggers.is_empty() || self.sim.world.local_player.is_none()
+        {
             self.sim.world.sync_npc_quest_markers(|_| None);
             return;
         }
         let player_ctx = self.player_trigger_context();
-        let triggers = &self.client_triggers;
-        let quest = &self.quest;
+        let triggers = &self.quest_subsystems.client_triggers;
+        let quest = &self.quest_subsystems.quest;
         self.sim.world.sync_npc_quest_markers(|npc_name| {
             triggers
                 .evaluate_npc(npc_name, quest, &player_ctx)
@@ -404,7 +417,9 @@ impl GameSession {
     /// Read-only F11 quest-log snapshot.
     #[must_use]
     pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
-        self.quest.project(&self.quest_catalog)
+        self.quest_subsystems
+            .quest
+            .project(&self.quest_subsystems.quest_catalog)
     }
 
     /// Projects the available local player state for `gtask_condition.txt` evaluation.
@@ -454,10 +469,12 @@ impl GameSession {
 
     #[must_use]
     pub fn acceptable_quests_view(&self) -> jx2_quest::QuestTaskCanView {
-        self.quest.project_acceptable_quests_with_context(
-            &self.quest_catalog,
-            &self.player_condition_context(),
-        )
+        self.quest_subsystems
+            .quest
+            .project_acceptable_quests_with_context(
+                &self.quest_subsystems.quest_catalog,
+                &self.player_condition_context(),
+            )
     }
 
     /// Enforces the task ID, access code, and client-modify rules from `taskid_status.txt`.
@@ -468,8 +485,8 @@ impl GameSession {
         access_code: i32,
         is_client_request: bool,
     ) -> jx2_quest::TaskWriteResult {
-        let result = self.quest.set_task_value_checked(
-            &self.quest_catalog,
+        let result = self.quest_subsystems.quest.set_task_value_checked(
+            &self.quest_subsystems.quest_catalog,
             task_id,
             value,
             access_code,
@@ -485,7 +502,10 @@ impl GameSession {
     }
 
     pub fn clear_task_values_by_period(&mut self, period: jx2_quest::TaskClearPeriod) -> usize {
-        let cleared = self.quest.clear_by_period(&self.quest_catalog, period);
+        let cleared = self
+            .quest_subsystems
+            .quest
+            .clear_by_period(&self.quest_subsystems.quest_catalog, period);
         if cleared > 0 {
             self.sync_npc_quest_markers();
         }
@@ -494,8 +514,9 @@ impl GameSession {
 
     pub fn apply_task_recycle_version(&mut self, current_version: i32) -> usize {
         let cleared = self
+            .quest_subsystems
             .quest
-            .apply_recycle_version(&self.quest_catalog, current_version);
+            .apply_recycle_version(&self.quest_subsystems.quest_catalog, current_version);
         if cleared > 0 {
             self.sync_npc_quest_markers();
         }
@@ -504,21 +525,25 @@ impl GameSession {
 
     #[must_use]
     pub fn gtask_finish_talk(&self, task_id: u16) -> &[String] {
-        self.quest_catalog.gtask_finish_talk(task_id)
+        self.quest_subsystems
+            .quest_catalog
+            .gtask_finish_talk(task_id)
     }
 
     #[must_use]
     pub fn gtask_get_talk_pages(&self, task_id: u16) -> &[String] {
-        self.quest_catalog.gtask_get_talk_pages(task_id)
+        self.quest_subsystems
+            .quest_catalog
+            .gtask_get_talk_pages(task_id)
     }
 
     #[must_use]
     pub fn quest_store(&self) -> &jx2_quest::QuestStore {
-        &self.quest
+        &self.quest_subsystems.quest
     }
 
     pub fn quest_catalog_mut(&mut self) -> &mut jx2_quest::QuestCatalog {
-        &mut self.quest_catalog
+        &mut self.quest_subsystems.quest_catalog
     }
 
     /// Validates `can_cancel` and queues 6-byte `C2S 0x26` sub `0x33` (`KUiTaskCancel`, `0x0050bd80`).
@@ -526,10 +551,10 @@ impl GameSession {
         if task_id == 0 {
             return Err("invalid quest task_id 0".to_owned());
         }
-        if !self.quest.is_gtask_active(task_id) {
+        if !self.quest_subsystems.quest.is_gtask_active(task_id) {
             return Err(format!("quest {task_id} is not active"));
         }
-        let Some(main) = self.quest_catalog.gtask_main(task_id) else {
+        let Some(main) = self.quest_subsystems.quest_catalog.gtask_main(task_id) else {
             return Err(format!("quest {task_id} not found in gtask catalog"));
         };
         if !main.can_cancel {
