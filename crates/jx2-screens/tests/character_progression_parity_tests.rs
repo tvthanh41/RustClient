@@ -1,6 +1,6 @@
 //! End-to-end parity tests for TASK-23-03B:
 //! - F3 Tab 0/2/3 buttons, Pet actions (`C2S 0x26/0x3f..=0x42,0x67`, `0x63` rename), Master/Prentice (`0x26/0x33`, `0x57/0x06`)
-//! - F4 carry-weight (`TxtWeight`) and `txtLowYinPiao` (`KPlayerTask 14`) primary-only rendering (`LOW-22-04`)
+//! - F4 primary-bag carry weight (`TxtWeight`) and account gold coin (`txtLowYinPiao`, S2C tags `0x59`/`0x5a`).
 //! - `KUiRoleStatus` `BtnRank` (`player_word_ee`) & `Ico-Exp`/`Exp` fill bar (`LevelExpTable`)
 //! - `KUiMeridian`, `KUiLeftPearl*` (`0x6b..0x6d`), `KUiParadeItem` (`0x3a`), `KUiCollection*` (`0x64`) + `0x92`/`0x9b` sync & AES table fallback.
 
@@ -13,7 +13,7 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_item::{ItemKey, ROOM_BAG, ROOM_PEARL_BAG};
-use jx2_protocol::npc::S2cNpcNormalSync;
+use jx2_protocol::npc::{S2cNpcNormalSync, S2cNpcTagValueSync};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync, S2cPlayerSaveBlobSync};
 use jx2_protocol::{
     C2sCollectionOper, C2sMasterPrentice, C2sNotify, ClientPacket, ItemGridCoord,
@@ -707,10 +707,12 @@ fn f3_tab0_tab2_pet_actions_and_tab3_master_prentice_route_packets_and_screens()
 }
 
 #[test]
-fn f4_carry_weight_and_low_yinpiao_draw_only_on_primary_bag() {
+fn f4_weight_and_low_yinpiao_render_on_primary_bag_only() {
     let mut host = build_real_host(false);
     let metrics = FixedMetrics { per_char: 7 };
     let mut now_ms = 100;
+    let player_id = 2001;
+    feed_s2c(&mut host, &sample_player_sync(player_id, 42, 0, 0));
 
     let (k1, k2) = {
         let session = host.world_session().unwrap();
@@ -763,9 +765,9 @@ fn f4_carry_weight_and_low_yinpiao_draw_only_on_primary_bag() {
     );
     feed_s2c(
         &mut host,
-        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
-            task_id: 14,
-            value: 77,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: player_id,
+            pairs: vec![(0x59, 77), (0x5a, 0)],
         }),
     );
 
@@ -817,9 +819,11 @@ fn f4_carry_weight_and_low_yinpiao_draw_only_on_primary_bag() {
         "TxtWeight ({expected_weight}) must draw once on primary 0x4b7593bb only"
     );
     assert_eq!(
-        draw.texts().filter(|t| t.text.as_ref() == "77").count(),
+        draw.texts()
+            .filter(|t| t.text.as_ref() == "Tiền Xu: 77")
+            .count(),
         1,
-        "txtLowYinPiao ('77') must draw once on primary 0x4b7593bb only"
+        "txtLowYinPiao ('Tiền Xu: 77') must draw once on primary 0x4b7593bb only"
     );
 }
 

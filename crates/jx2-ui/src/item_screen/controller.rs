@@ -673,7 +673,10 @@ impl ItemScreenController {
         carry_weight: i64,
     ) {
         let denom = session.silver_ledger().bag_denomination();
-        let low_yin_piao = session.quest_store().task_value(14);
+        // See docs/evidence/f4-inventory-coin-and-currency-display.md §2.
+        let ib_gold_coin = session.local_ib_gold_coin();
+        let jin_juan = session.quest_store().task_value(3138);
+        let yin_juan = session.quest_store().task_value(3139);
         // See docs/evidence/core-ui-stage2-integration-closure.md (§6, attr[0x17]).
         let max_carry_weight = session.max_carry_weight().unwrap_or(0).max(0);
         let weight_text = if max_carry_weight > 0 {
@@ -682,18 +685,57 @@ impl ItemScreenController {
             carry_weight.to_string()
         };
         let fields = [
-            ("TxtWeight", weight_text, [190, 190, 190], 0u8),
+            ("TxtWeight", weight_text, false, [190, 190, 190], 0u8, 0u8),
             (
-                "txtLowYinPiao",
-                low_yin_piao.to_string(),
+                "TxtGold",
+                denom.gold.to_string(),
+                false,
+                [255, 188, 0],
+                2u8,
+                0u8,
+            ),
+            (
+                "TxtSilver",
+                denom.silver.to_string(),
+                false,
                 [255, 255, 255],
                 2u8,
+                0u8,
             ),
-            ("TxtGold", denom.gold.to_string(), [255, 188, 0], 2u8),
-            ("TxtSilver", denom.silver.to_string(), [255, 255, 255], 2u8),
-            ("TxtCopper", denom.copper.to_string(), [167, 203, 140], 2u8),
+            (
+                "TxtCopper",
+                denom.copper.to_string(),
+                false,
+                [167, 203, 140],
+                2u8,
+                0u8,
+            ),
+            (
+                "txtLowYinPiao",
+                ib_gold_coin.to_string(),
+                true,
+                [40, 245, 230],
+                0u8,
+                1u8,
+            ),
+            (
+                "txtJinJuan",
+                jin_juan.to_string(),
+                true,
+                [40, 245, 230],
+                0u8,
+                1u8,
+            ),
+            (
+                "txtYinJuan",
+                yin_juan.to_string(),
+                true,
+                [40, 245, 230],
+                0u8,
+                1u8,
+            ),
         ];
-        for (name, value, color, h_align) in fields {
+        for (name, value, is_prefix, fallback_color, fallback_h_align, fallback_v_align) in fields {
             let Some(wid) = screen.tree.find(name) else {
                 continue;
             };
@@ -704,15 +746,47 @@ impl ItemScreenController {
             if scissor.is_empty() {
                 continue;
             }
+            let text = if is_prefix {
+                match w.props.get_text("$PrefixText") {
+                    Some(prefix) if !prefix.is_empty() => {
+                        // KWndTextPrefix::BuildPrefix uses one ASCII space (0x0068aa69).
+                        if prefix.ends_with(' ') {
+                            format!("{prefix}{value}")
+                        } else {
+                            format!("{prefix} {value}")
+                        }
+                    }
+                    _ => value,
+                }
+            } else {
+                value
+            };
+            let font = w
+                .props
+                .get_i32("Font")
+                .map(|v| v.clamp(1, 200) as u16)
+                .unwrap_or(12);
+            let color = w.props.get_color("Color").unwrap_or(fallback_color);
+            let border = Some(w.props.get_color("BorderColor").unwrap_or([0, 0, 0]));
+            let h_align = w
+                .props
+                .get_i32("HAlign")
+                .map(|v| v.clamp(0, 2) as u8)
+                .unwrap_or(fallback_h_align);
+            let v_align = w
+                .props
+                .get_i32("VAlign")
+                .map(|v| v.clamp(0, 2) as u8)
+                .unwrap_or(fallback_v_align);
             part.items.push(DrawItem::Text(UiTextCmd {
                 widget: wid,
-                text: Arc::from(value),
-                font: 12,
+                text: Arc::from(text),
+                font,
                 color,
-                border: Some([0, 0, 0]),
+                border,
                 rect: w.absolute,
                 h_align,
-                v_align: 1,
+                v_align,
                 multiline: false,
                 row_space: 0,
                 scissor,
