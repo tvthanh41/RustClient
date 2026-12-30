@@ -1073,7 +1073,7 @@ fn ib_shop_s2c_balance_catalog_sync_and_per_unit_checkout() {
                     desc: "Featured".into(),
                 },
                 S2cIbShopSortEntry {
-                    page_count: 2,
+                    page_count: 3,
                     name: "Gear".into(),
                     desc: "Equipment".into(),
                 },
@@ -1164,6 +1164,134 @@ fn ib_shop_s2c_balance_catalog_sync_and_per_unit_checkout() {
         Err(CoinShopError::InsufficientCoins)
     );
     assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn ib_shop_sort_list_filters_empty_sorts_and_trims_phantom_page_zero() {
+    let mut session = new_configured_session();
+    session.open_ib_shop(1);
+    assert!(!session.ib_shop_view().page_items.is_empty());
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: (0..13)
+                .map(|sort| S2cIbShopSortEntry {
+                    page_count: match sort {
+                        0 | 9 | 10 | 11 => 0,
+                        1 => 4,
+                        _ => 2,
+                    },
+                    name: format!("Sort {sort}"),
+                    desc: String::new(),
+                })
+                .collect(),
+        }),
+    );
+
+    let view = session.ib_shop_view();
+    let sort_ids: Vec<_> = view.sorts.iter().map(|sort| sort.sort_id).collect();
+    assert_eq!(sort_ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 12]);
+    assert_eq!(view.available_pages, vec![1, 2, 3]);
+    assert!(view.page_items.is_empty());
+    for sort in [0, 9, 10, 11] {
+        session.open_ib_shop(sort);
+        assert!(session.ib_shop_view().available_pages.is_empty());
+    }
+}
+
+#[test]
+fn ib_shop_page_sync_preserves_wire_grid_coords() {
+    let mut session = new_configured_session();
+    session.open_ib_shop(1);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            sort: 1,
+            page: 1,
+            entries: vec![S2cIbShopPageEntry {
+                label_type: 2,
+                flag_b: 4,
+                name: "Grid item".into(),
+                desc: String::new(),
+                wants: Vec::new(),
+                gives: Vec::new(),
+            }],
+        }),
+    );
+
+    let view = session.ib_shop_view();
+    let [item] = view.page_items.as_slice() else {
+        panic!("expected a single synced item");
+    };
+    assert_eq!((item.x, item.y), (2, 4));
+}
+
+#[test]
+fn ib_shop_reopen_clears_stuck_requested_pages() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 704, "IbRetry", 0);
+    session.open_ib_shop(1);
+    session.drain_outbound_packets();
+
+    let page_request = C2sNotify::ib_shop_request_page(1, 1);
+    let expected = vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+        page_request,
+    ))];
+    session.request_ib_shop_page(1, 1);
+    session.request_ib_shop_page(1, 1);
+    assert_eq!(session.drain_outbound_packets(), expected);
+
+    let mut reopened = session.ib_shop_state().clone();
+    reopened.open(1);
+    assert_eq!(reopened.request_page_if_needed(1, 1), Some(page_request));
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 2,
+            region_id: RegionCoord::new(3, 3).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    assert!(!session.ib_shop_view().is_open);
+    let mut closed = session.ib_shop_state().clone();
+    assert_eq!(closed.request_page_if_needed(1, 1), Some(page_request));
+
+    session.open_ib_shop(1);
+    session.request_ib_shop_page(1, 1);
+    assert_eq!(session.drain_outbound_packets(), expected);
+}
+
+#[test]
+fn ib_shop_catalog_accessor_returns_configured_catalog() {
+    let session = new_configured_session();
+    assert!(session.ib_shop_catalog().is_some());
+}
+
+#[test]
+fn ib_shop_silver_sort_uses_page_zero() {
+    let mut session = new_configured_session();
+    session.open_ib_shop(0);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: vec![S2cIbShopSortEntry {
+                page_count: 1,
+                name: "Silver".into(),
+                desc: String::new(),
+            }],
+        }),
+    );
+
+    let mut state = session.ib_shop_state().clone();
+    state.set_page(0);
+    assert_eq!(state.active_page(), 0);
+    let view = state.project_view(session.ib_shop_catalog(), session.inventory());
+    assert_eq!(view.available_pages, vec![0]);
+    assert_eq!(view.active_page, 0);
 }
 
 #[test]

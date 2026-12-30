@@ -1185,8 +1185,8 @@ fn wire_entry_to_ib_item(sort: u8, page: u8, pos: u16, entry: &S2cIbShopPageEntr
         sort,
         page,
         pos,
-        x: 1,
-        y: 1,
+        x: entry.grid_x(),
+        y: entry.grid_y(),
         name: entry.name.clone(),
         info: entry.desc.clone(),
         give_type,
@@ -1200,6 +1200,16 @@ fn wire_entry_to_ib_item(sort: u8, page: u8, pos: u16, entry: &S2cIbShopPageEntr
         exp_multiple,
         jinjuan_multiple,
     }
+}
+
+// The wire count includes page zero, which only the Silver sort uses.
+// See docs/evidence/ibshop-end-to-end-parity.md, Addendum (2026-12-30) §A.
+fn usable_pages_for_sort(sort_id: u8, page_count: u32) -> Vec<u8> {
+    if sort_id == 0 {
+        return if page_count > 0 { vec![0] } else { Vec::new() };
+    }
+    let max_page = page_count.saturating_sub(1).min(u32::from(u8::MAX)) as u8;
+    (1..=max_page).collect()
 }
 
 impl IbShopState {
@@ -1222,10 +1232,12 @@ impl IbShopState {
         self.is_open = true;
         self.active_sort = sort;
         self.active_page = 1;
+        self.requested_pages.clear();
     }
 
     pub fn close_local(&mut self) {
         self.is_open = false;
+        self.requested_pages.clear();
     }
 
     pub fn reset(&mut self) {
@@ -1238,7 +1250,7 @@ impl IbShopState {
     }
 
     pub fn set_page(&mut self, page: u8) {
-        if page >= 1 {
+        if page >= 1 || self.active_sort == 0 {
             self.active_page = page;
         }
     }
@@ -1318,40 +1330,56 @@ impl IbShopState {
     ) -> IbShopView {
         let coin_key = catalog.map_or(DEFAULT_COIN_ITEM_KEY, |c| c.coin_key);
         let coin_balance = count_bag_coins(inventory, coin_key);
-        let sorts = if !self.server_sorts.is_empty() {
-            self.server_sorts.clone()
+        let server_authoritative = !self.server_sorts.is_empty();
+        let sorts = if server_authoritative {
+            self.server_sorts
+                .iter()
+                .filter(|sort| {
+                    self.server_sort_page_counts
+                        .get(&sort.sort_id)
+                        .copied()
+                        .is_some_and(|count| !usable_pages_for_sort(sort.sort_id, count).is_empty())
+                })
+                .cloned()
+                .collect()
         } else {
             catalog.map(|c| c.sorts.clone()).unwrap_or_default()
         };
-        let available_pages =
-            if let Some(&page_count) = self.server_sort_page_counts.get(&self.active_sort) {
-                let max_page = page_count.min(u32::from(u8::MAX)) as u8;
-                (1..=max_page).collect()
+        let available_pages = if server_authoritative {
+            self.server_sort_page_counts
+                .get(&self.active_sort)
+                .copied()
+                .map(|count| usable_pages_for_sort(self.active_sort, count))
+                .unwrap_or_default()
+        } else {
+            let mut pages: Vec<u8> = self
+                .server_pages
+                .keys()
+                .filter_map(|&(sort, page)| (sort == self.active_sort).then_some(page))
+                .collect();
+            if pages.is_empty() {
+                catalog
+                    .map(|c| c.pages_for_sort(self.active_sort))
+                    .unwrap_or_default()
             } else {
-                let mut pages: Vec<u8> = self
-                    .server_pages
-                    .keys()
-                    .filter_map(|&(sort, page)| (sort == self.active_sort).then_some(page))
-                    .collect();
-                if pages.is_empty() {
-                    catalog
-                        .map(|c| c.pages_for_sort(self.active_sort))
-                        .unwrap_or_default()
-                } else {
-                    pages.sort_unstable();
-                    pages.dedup();
-                    pages
-                }
-            };
+                pages.sort_unstable();
+                pages.dedup();
+                pages
+            }
+        };
         let active_page = if available_pages.contains(&self.active_page) {
             self.active_page
         } else {
             available_pages.first().copied().unwrap_or(self.active_page)
         };
-        let page_items =
-            if let Some(items) = self.server_pages.get(&(self.active_sort, active_page)) {
-                items.clone()
-            } else {
+        let page_items = self
+            .server_pages
+            .get(&(self.active_sort, active_page))
+            .cloned()
+            .unwrap_or_else(|| {
+                if server_authoritative {
+                    return Vec::new();
+                }
                 catalog
                     .map(|c| {
                         c.items_for(self.active_sort, active_page)
@@ -1360,7 +1388,7 @@ impl IbShopState {
                             .collect()
                     })
                     .unwrap_or_default()
-            };
+            });
         IbShopView {
             is_open: self.is_open,
             active_sort: self.active_sort,

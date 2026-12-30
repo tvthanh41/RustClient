@@ -205,12 +205,30 @@ pub enum IbShopWireComponent {
 /// See docs/evidence/ibshop-end-to-end-parity.md §2.1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cIbShopPageEntry {
+    /// 1-based grid column (`X` in `1..=3`) at Type-3 `rec[3]`.
     pub label_type: u8,
+    /// 1-based grid row (`Y` in `1..=4`) at Type-3 `rec[4]`.
     pub flag_b: u8,
     pub name: String,
     pub desc: String,
     pub wants: Vec<IbShopWireComponent>,
     pub gives: Vec<IbShopWireComponent>,
+}
+
+// See docs/evidence/ibshop-end-to-end-parity.md, Addendum (2026-12-30) §B
+// (`SO2GameSvrD 0x0097a8fd..0x0097a91d`, `z_unpacked.exe 0x00755a2f..0x00755a45`).
+impl S2cIbShopPageEntry {
+    /// 1-based IBShop grid column (`X` in `1..=3`) carried at Type-3 `rec[3]`.
+    #[must_use]
+    pub const fn grid_x(&self) -> u8 {
+        self.label_type
+    }
+
+    /// 1-based IBShop grid row (`Y` in `1..=4`) carried at Type-3 `rec[4]`.
+    #[must_use]
+    pub const fn grid_y(&self) -> u8 {
+        self.flag_b
+    }
 }
 
 /// IBShop page items sync (`S2C 0x71`, `VariableU32AtOffset1`, 9..=4096B; `0x00486ce0`).

@@ -88,12 +88,18 @@ impl GameSession {
         &self.shops.ib_shop
     }
 
-    /// Read-only projection of `KUiIbFrame` combining server-synced pages with optional fallback catalog.
+    /// Returns the loaded static IBShop catalog (`\settings\item\ib.txt`) when configured.
+    #[must_use]
+    pub fn ib_shop_catalog(&self) -> Option<&IbShopCatalog> {
+        self.shops.ib_shop_catalog.as_ref()
+    }
+
+    /// Projects the server-synced IBShop, with catalog fallback before the sort list arrives.
     #[must_use]
     pub fn ib_shop_view(&self) -> IbShopView {
         self.shops
             .ib_shop
-            .project_view(self.shops.ib_shop_catalog.as_ref(), self.inventory())
+            .project_view(self.ib_shop_catalog(), self.inventory())
     }
 
     /// Evaluates active `vip_card.txt` card status from `KPlayerTask` `0x0ca4` (card ID)

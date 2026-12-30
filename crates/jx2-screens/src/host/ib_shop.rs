@@ -1539,7 +1539,7 @@ mod tests {
                         desc: String::new(),
                     },
                     S2cIbShopSortEntry {
-                        page_count: 1,
+                        page_count: 2,
                         name: "General".into(),
                         desc: String::new(),
                     },
@@ -1691,7 +1691,7 @@ mod tests {
                         desc: String::new(),
                     },
                     S2cIbShopSortEntry {
-                        page_count: 2,
+                        page_count: 3,
                         name: "General".into(),
                         desc: String::new(),
                     },

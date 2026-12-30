@@ -843,7 +843,7 @@ fn ib_shop_s2c_sync_populates_widgets_vip_balances_and_removes_synthetic_overlay
                     desc: String::new(),
                 },
                 S2cIbShopSortEntry {
-                    page_count: 1,
+                    page_count: 2,
                     name: "General".into(),
                     desc: String::new(),
                 },
@@ -865,7 +865,7 @@ fn ib_shop_s2c_sync_populates_widgets_vip_balances_and_removes_synthetic_overlay
         &mut h.host,
         &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
             is_append: false,
-            page: 1,
+            page: 0,
             sort: 0,
             entries: vec![make_ib_item("SilverScroll", "Exchange 1k", 50002, 10)],
         }),
@@ -990,7 +990,7 @@ fn ib_shop_cart_reconciles_on_s2c_0x71_and_checkout_emits_per_unit_packets_and_l
                     desc: String::new(),
                 },
                 S2cIbShopSortEntry {
-                    page_count: 1,
+                    page_count: 2,
                     name: "General".into(),
                     desc: String::new(),
                 },
