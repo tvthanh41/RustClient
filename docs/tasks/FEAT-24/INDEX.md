@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-24-WORKSPACE-REFACTORING.md`](../../features/FEAT-24-WORKSPACE-REFACTORING.md)
 - **Branch:** `feat/FEAT-24-workspace-refactoring` *(planned; create off `main` only after approval)*
-- **Aggregate Counts:** Total: `29` | Completed: `13` | In Progress: `0` | Planned: `16`
+- **Aggregate Counts:** Total: `29` | Completed: `14` | In Progress: `0` | Planned: `15`
 
 ## Execution Queue & Task Status
 
@@ -21,7 +21,7 @@
 | [TASK-24-11](Task-24-11.md) | `WS-B` | `P1` | Group `WorldItems` into 8 private state components and unify screen-close reconciliation | `High` | `[x]` Completed | [TASK-24-10](Task-24-10.md) |
 | [TASK-24-12](Task-24-12.md) | `WS-C` | `P0` | Pivot `game_session.rs` to `game_session/mod.rs` and extract pure-type & test submodules | `High` | `[x]` Completed | — |
 | [TASK-24-13](Task-24-13.md) | `WS-C` | `P0` | Extract 8 domain `impl GameSession` modules from `game_session/mod.rs` | `High` | `[x]` Completed | [TASK-24-12](Task-24-12.md) |
-| [TASK-24-14](Task-24-14.md) | `WS-C` | `P0` | Extract and decompose `feed_network_frame_inner` into `network_dispatch` and `network_reconcile` | `High` | `[ ]` Planned | [TASK-24-13](Task-24-13.md) |
+| [TASK-24-14](Task-24-14.md) | `WS-C` | `P0` | Extract and decompose `feed_network_frame_inner` into `network_dispatch` and `network_reconcile` | `High` | `[x]` Completed | [TASK-24-13](Task-24-13.md) |
 | [TASK-24-15](Task-24-15.md) | `WS-C` | `P2` | Group isolated `GameSession` private fields into 6 sub-state structs and split cast helpers | `Medium` | `[ ]` Planned | [TASK-24-14](Task-24-14.md) |
 | [TASK-24-16](Task-24-16.md) | `WS-D` | `P0` | Decompose `jx2-ui/src/item_screen.rs` into `item_screen/` folder-module | `High` | `[ ]` Planned | — |
 | [TASK-24-17](Task-24-17.md) | `WS-D` | `P2` | Decompose `jx2-ui/src/render/draw_list.rs` into `render/draw_list/` folder-module | `Medium` | `[ ]` Planned | — |
