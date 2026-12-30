@@ -1438,8 +1438,10 @@ mod tests {
     fn cached_player_clip_switch_succeeds_without_vfs_reads() {
         let vfs = real_vfs();
         let registry = load_npc_registry(&vfs).expect("registry loads");
-        let mut equipment = EntityEquipment::default();
-        equipment.is_riding = true;
+        let equipment = EntityEquipment {
+            is_riding: true,
+            ..Default::default()
+        };
 
         let stand_req = PlayerVisualRequest {
             mounted: true,

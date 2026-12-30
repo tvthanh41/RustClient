@@ -1,6 +1,9 @@
 #[allow(dead_code)]
 mod economy_legacy_common;
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
 
+use game_heartbeat::GameHeartbeat;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
@@ -501,11 +504,21 @@ impl ConnectedWorldHarness {
                 .await
                 .expect("send S2cSyncWorld");
 
+            let mut heartbeat = GameHeartbeat::new().await;
+            let mut dispatcher = ProtocolDispatcher::new();
             loop {
                 tokio::select! {
+                    frame = heartbeat.tick() => {
+                        if peer_writer.write_packet(frame).await.is_err() {
+                            break;
+                        }
+                    }
                     read_res = peer_reader.read_packet() => {
                         match read_res {
                             Ok(frame) => {
+                                if matches!(dispatcher.decode_c2s(&frame), Ok(ClientPacket::SyncTime { .. })) {
+                                    continue;
+                                }
                                 if c2s_tx.send(frame.to_vec()).is_err() {
                                     break;
                                 }
@@ -963,6 +976,7 @@ fn legacy_stall_message_help_controls_and_hidden_steppers() {
         source,
         fonts,
         mut now_ms,
+        c2s_rx: _c2s_rx,
         ..
     } = economy_legacy_common::enter_legacy_economy_world(&data_dir);
     let _ = &rt;

@@ -1,3 +1,7 @@
+#[path = "support/game_heartbeat.rs"]
+mod game_heartbeat;
+
+use game_heartbeat::GameHeartbeat;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1369,7 +1373,7 @@ fn world_disconnect_shows_connect_info_modal_and_dismiss_returns_to_login_withou
     let game_port = game_listener.local_addr().unwrap().port();
     let accepted_games = Arc::new(AtomicUsize::new(0));
     let accepted_games_bg = Arc::clone(&accepted_games);
-    let (drop_game_tx, drop_game_rx) = mpsc::channel::<()>();
+    let (drop_game_tx, mut drop_game_rx) = tokio::sync::oneshot::channel::<()>();
     rt.spawn(async move {
         let (stream, _) = game_listener.accept().await.expect("accept game client");
         accepted_games_bg.fetch_add(1, Ordering::SeqCst);
@@ -1384,9 +1388,22 @@ fn world_disconnect_shows_connect_info_modal_and_dismiss_returns_to_login_withou
             .write_packet(BytesMut::from(&[0x22u8, 0x01, 0x02, 0x03][..]))
             .await
             .unwrap();
-        let _ =
-            tokio::task::spawn_blocking(move || drop_game_rx.recv_timeout(Duration::from_secs(30)))
-                .await;
+        let mut heartbeat = GameHeartbeat::new().await;
+        loop {
+            tokio::select! {
+                _ = &mut drop_game_rx => break,
+                frame = heartbeat.tick() => {
+                    if writer.write_packet(frame).await.is_err() {
+                        break;
+                    }
+                }
+                result = reader.read_packet() => {
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
         drop((reader, writer));
 
         while let Ok((extra_stream, _)) = game_listener.accept().await {

@@ -1071,7 +1071,8 @@ mod tests {
     #[test]
     fn mat4_interp_trs_preserves_orthogonality_and_length_at_90_and_150_deg() {
         let id = MAT4_IDENTITY;
-        let cases: &[(&str, fn(f32) -> [[f32; 4]; 4], f32)] = &[
+        type RotationCase = (&'static str, fn(f32) -> [[f32; 4]; 4], f32);
+        let cases: &[RotationCase] = &[
             ("z", make_rot_z, 90.0),
             ("z", make_rot_z, 150.0),
             ("x", make_rot_x, 150.0),
