@@ -10,7 +10,7 @@
   - Client C2S/S2C & CoreShell: `objdump -D -M intel -b binary -m i386 --adjust-vma=0x400000 --start-address=0x5083d0 --stop-address=0x508495 z_unpacked.exe`; `--start-address=0x4e3e40 --stop-address=0x4e3eb8`; `--start-address=0x486af0 --stop-address=0x4870e0`; `--start-address=0x509c72 --stop-address=0x509e27`
   - Client UI: `--start-address=0x66c0c0 --stop-address=0x670900` (`KUiIbMainButton` / `KUiIbFrame`); `--start-address=0x755000 --stop-address=0x759e00` (`KUiResultPad` / `KUiIbOtherTypePad` / `KUiSilverPad` / `KUiNavigationPad`); `--start-address=0x6bec00 --stop-address=0x6bf600` (`KUiIbPreview`); `--start-address=0x78abd0 --stop-address=0x78ac60` (`KUiPersonInfo` refutation)
   - Server IBShop & currency: `objdump -D -M intel -b binary -m i386:x86-64 --adjust-vma=0x400000 --start-address=0x97a55c --stop-address=0x97ad4a SO2GameSvrD_unpacked.bin`; `--start-address=0x97ad4a --stop-address=0x97b400`; `--start-address=0x663f6e --stop-address=0x664100`; `--start-address=0x666012 --stop-address=0x666072`; `--start-address=0x53107e --stop-address=0x5311c0`
-- **Used by:** TASK-05-14-01, TASK-05-14-02, TASK-05-14-03, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26-01, TASK-15-26-02
+- **Used by:** TASK-05-14-01, TASK-05-14-02, TASK-05-14-03, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26-01, TASK-15-26-02, TASK-22-102A, TASK-22-102B, TASK-22-102C
 
 ---
 
@@ -205,3 +205,49 @@ Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe
 - **Active `vip_card.txt` check (`0x004441a0..0x0044427e`, arg `card_id`):** Checks non-null player pointer (`[ecx] != 0`) and system switch `0xd` (`0x49b500(0xd) -> 0x49b630 != 0`). When `card_id == 0` (as called from `KActivityCondition::Check` at `0x00429611: push 0x0`), calls `0x00444310` (task `0x0ca4`) and looks up `KVipCardConfig::Find(id)` (`0x00444100`). Rejects (`return 0`) if missing or `card->switch (+0x4) != 1`. When `card_id != 0`, returns `1` once existence and `switch == 1` pass. When `card_id == 0`, calls `0x00444340` (task `0x0ca5`), rejects if `activate_time <= 0`, reads `now = time(0)` (`0x00444370`), and returns `1` iff `now - activate_time < card->duration_days (+0x94) * 24 * 3600` (`imul edx, 0x18; imul edx, 0xe10; cmp eax, edx; jl`).
 - **Monthly VIP card check (`0x00444290..0x00444301`):** Reads `KPlayerTask` **`0x0d28` (`3368`)** (`push 0xd28; call 0x48bb70`), converts `now = time(0)` via `0x00444f50` (`localtime_s`) to `(tm_year + 1900) * 100 + (tm_mon + 1)` (`YYYYMM`, e.g., `202612`), and returns `1` iff `task(0x0d28) == YYYYMM`.
 - **`KActivityCondition::Check` (`0x00429611..0x00429656`):** Evaluates `0x004441a0(0) || 0x00444290()` (active `vip_card.txt` card via `0x0ca4` + `0x0ca5`, OR monthly VIP card `0x0d28 == YYYYMM`).
+
+---
+
+## Addendum (2026-12-30)
+
+Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin` (`SHA-256 ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`), `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak`, and live log `D:\Games\Volam\Client-2021-Offline-Original\logs\jx2-client.log`:
+
+### A. 1-Based Wire `page` Indexing & `S2C 0x74` `page_count` Off-By-One (`Observed`)
+- `SO2GameSvrD` (`0x0097702c..0x009774e8`, `0x00ec699a`) allocates `sort = 0..=max_sort` (`0..=12`) and `page = 0..=max_page` **without subtracting 1** from `ib.txt`'s 1-based `Page` (`1..=3`). Consequently, for `Sort=1` (`Page=1,2,3`), the server creates 4 page nodes (`0,1,2,3`), leaves `page 0` empty, and reports `page_count = max_page + 1 = 4` in `S2C 0x74` (and `page_count = 0` for empty sorts `0, 9, 10, 11`).
+- In `SO2GameSvrD` (`0x0097a726..0x0097a79b`), if `page_node == NULL` or `page_node->children.size() <= 0`, the server **returns immediately without sending `S2C 0x71`**.
+- `z_unpacked.exe` (`KUiIbOtherTypePad`): ctor (`0x00755945`) sets `m_nCurPage = 1`; `UpdateData` (`0x00756e9a..0x00756e9f`) sets `m_nMaxPage = GetGameData(0x50, 0, sort) - 1` (`dec eax`); Prev/Next (`0x007575e0..0x00757630`) clamp `m_nCurPage` to `1..=m_nMaxPage`. Exception: `KUiSilverPad` (`Sort 0`, `0x0075814b`) queries `(sort=0, page=0, pos=0|1)`.
+
+### B. `S2C 0x71` Type-3 `rec[3]` / `rec[4]` = `(X, Y)` Grid Coordinates (`Observed`)
+- Corrects §2.1 labels `label_type`/`flag_b`: `SO2GameSvrD` (`0x0097a8fd..0x0097a91d`) writes `rec[3] = X` (`1..=3`, column) and `rec[4] = Y` (`1..=4`, row) from `ib.txt`.
+- `z_unpacked.exe` `KUiIbOtherTypePad::LoadSlotFromCore` (`0x00755a2f..0x00755a45`) maps each entry to 3×4 grid slot `slot_idx = (Y - 1) * 3 + (X - 1)` (`0..=11`).
+
+### C. Correction to §2.5 `CDC` Dispatch (`Observed`)
+- `CoreDataChanged` switch (`0x00632377..0x00632392`) uses 1-based table `0x00635d08` (`dec eax; jmp [eax*4 + 0x00635d08]`):
+  - `CDC 0x72` (`0x00635ecc`) → `0x006347ad` (not IBShop).
+  - `CDC 0x73` (`0x00635ed0`) → `0x006347ca` (`S2C 0x71` page refresh + `KUiIbFrame::OnUpdateData`).
+  - **`CDC 0x74` (`0x00635ed4`) → `0x00634836`** (`S2C 0x74` sort list arrived → `if CanOpenIbShop() -> KUiIbFrame::OpenWindow(0x64)`).
+
+### D. `G_N_S2C_PROTOCOL_SIZE` Confirmation (`Observed`)
+- Table base is `0x008f7608` (`0x1f..=0xac`, verified at `0x004045ea..0x00404627`). Both `S2C 0x71` (`0x008f7750`) and `S2C 0x74` (`0x008f775c`) hold `-1`, while `SO2GameSvrD` caps both at `<= 2000` (`0x7d0`) bytes and writes `u32_le(total_size - 1)` at `+0x01..+0x05` (matching `VariableU32AtOffset1` in `crates/jx2-protocol`).
+
+### E. Shipped PAK Template-Cloning Geometry (`Observed`, `ui.pak` & `shiina.pak`)
+- **`IB_信息分页.ini` (`0x7049267f`):** `[BtnPadInfo]` `IntervalX=81, MaxCount=6`; single template `[BtnInfoPad]` (`256, 53, 75×24`, empty `$Label`) is cloned per non-empty sort (`GetGameData(0x50, 0, sort) > 0` at `0x0066ef30..0x0066f141`), scrolled by `[BtnForward]`/`[BtnBack]`. `[txtResult]` (`472, 440, 149×12`) formats `<color=cyan>%d(<color=red>-%d<color>)`. `[BtnTop1]` is unused by `LoadScheme` (`0x0066ee20`).
+- **`IB_导航.ini` (`0xe5a4fab7`):** `[Main]` `(177, 78, 600×350)`, `[ImgInterval]` `Width=205, Height=82, RowItemCount=3`, `[BtnShop]` (`14, 43, 164×40`) & `[BtnHalo]` (`(-3, -2)`) cloned for active sorts `0..14` (`0x00759960..0x00759bc0`), mapped via `[Conversion] shop_icon_1..8,12` (all 9 sprites verified in `uimage.pak`).
+- **`IB_其他类型.ini` (`0x17d567eb`):** `[Main]` `(177, 78, 600×350)`, `[ImgTradeInterval]` `Width=200, Height=82, RowItemCount=3`. The 10-widget single card template (`imgTrade`, `txtItemType`, `ItemImg`, `txtPrice`, `txtExpMp`, `txtJJMp`, `btnDecCount`, `btnInsCount`, `editSrcCount`, `txtDesCount`) is cloned 12 times (`0..12`, `0x007553b0..0x00756755`) shifted by `+(col * 200, row * 82)`. Left-sidebar preview widgets sit at negative offsets relative to `[Main]`: `ImgSmall` (`-132, -20`), `ImgBig` (`-151, -40`), `BigExpMp` (`-160, -38`), `BigJJMp` (`-76, 72`), `ItemName` (`-175, 92`). `btnInsCount`/`btnDecCount` (`0x00755560`) clamp per-slot qty to `0..=99`.
+- **`IB_碎银.ini` (`0x8a8b42ee`):** 2 active exchange rows use indexed `btnDecCount_00/01`, `btnInsCount_00/01`, `editSrcCount_00/01`, `txtDecCount_00/01`, `txtItem_00/01`, `txtItemInfo_00/01`.
+- **`ibsort.ini` (`0xd920993a`) & `ib.txt` (`0xbcf2b2c0`, 159 rows):** Active sorts are `1..=8, 12` (no `0, 9, 10, 11`), pages `1..=3`, `X` in `1..=3`, `Y` in `1..=4`.
+
+### F. Live Log & RustClient Root-Cause Audit (`RC-1..RC-10`, Observed)
+- `D:\Games\Volam\Client-2021-Offline-Original\logs\jx2-client.log` line 230 logs a single `C2S sent opcode=38 len=6` (`0x26/0x23`), 0 decode errors, and 0 subsequent `0x26/0x21` page requests.
+- Wire codecs (`crates/jx2-protocol/src/ib_shop.rs`, `social/notify.rs`) are byte-exact; the empty-shop failure stems from:
+  - **RC-1 (`HIGH`, `crates/jx2-app/src/shop.rs:1265-1282,1330-1333`):** `page_count` off-by-one produces a phantom empty last page on every sort; empty sorts `0, 9, 10, 11` are not filtered.
+  - **RC-2 (`HIGH`, `crates/jx2-app/src/shop.rs:1174-1175`):** `wire_entry_to_ib_item` hardcodes `x: 1, y: 1` instead of preserving `rec[3]`/`rec[4]`.
+  - **RC-3 (`MEDIUM`, `crates/jx2-screens/src/host/ib_shop.rs:503-508,523,551,1294`):** Always passes `None` for fallback `IbShopCatalog`; `GameSession` lacks `ib_shop_catalog()`.
+  - **RC-4 (`LOW`, `crates/jx2-app/src/shop.rs:1255-1263`):** `requested_pages` never clears unanswered requests on reopen.
+  - **RC-5 (`CRITICAL`, `crates/jx2-screens/src/host/ib_shop.rs:112-121,899-911,1192`):** `KUiIbFrame` never clones/labels `[BtnInfoPad]` from `S2C 0x74`, `BtnForward`/`BtnBack` are unbound, and `on_parity_s2c(0x74)` is a no-op.
+  - **RC-6 (`CRITICAL`, `crates/jx2-screens/src/host/ib_shop.rs:126-130,912-916`):** `KUiNavigationPad` hides `ImgInterval`/`Conversion` and shows only 1 static `[BtnShop]` (`百趣斋.spr`).
+  - **RC-7 (`CRITICAL`, `crates/jx2-screens/src/host/ib_shop.rs:132-148,919-949,1268-1370`):** `KUiIbOtherTypePad` never clones the 12 cards, never sets `ItemImg`/`ImgSmall`/`ImgBig` sprites, never updates `txtItemType`/`txtDesCount`/`txtCaption`, leaves `txtItemType` stealing clicks over `imgTrade`, leaves the template card visible when empty, and renders raw `<color=...>` tags on plain `WndText`.
+  - **RC-8 (`MEDIUM`, `crates/jx2-screens/src/host/ib_shop.rs:1268-1323`):** `CurPay`/`LastPay` render index `0` only with no pagination or per-slot cart feedback.
+  - **RC-9 (`MEDIUM`, `crates/jx2-screens/src/host/ib_shop.rs:899-975,1372-1389`):** `KUiSilverPad` tab entry is orphaned, `btnDecCount_00/01` & `btnInsCount_00/01` are unbound, and `txtDecCount_00/01` are never updated.
+  - **RC-10 (`LOW`, `crates/jx2-screens/src/host/ib_shop.rs:82-101`):** Local `hide_layout_sections`/`promote_text_sections` do not update `sec.resolved`.
+- **Why existing tests missed these:** `crates/jx2-screens/tests/ib_shop_screen_tests.rs` bypassed tab/nav clicks via `ib_shop_switch_tab(...)`, mocked 1-item pages with `page_count: 1`, and only checked the single left-sidebar `ItemName` and template `txtPrice`.
