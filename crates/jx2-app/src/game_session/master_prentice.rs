@@ -1,5 +1,13 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct MasterPrenticeSession {
+    pub(super) master_prentice: Option<MasterPrenticeState>,
+    pub(super) master_prentice_sync_requested: bool,
+    pub(super) master_prentice_epoch: u64,
+    pub(super) master_prentice_control_epoch: u64,
+}
+
 /// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarriageInfoView {
@@ -388,7 +396,8 @@ impl GameSession {
     /// Returns whether `S2C 0x7f` Master/Prentice lineage is active (`flags & 4 != 0`, `0x004174bf`).
     #[must_use]
     pub fn is_master_prentice_enabled(&self) -> bool {
-        self.master_prentice
+        self.master_prentice_session
+            .master_prentice
             .as_ref()
             .is_some_and(MasterPrenticeState::is_enabled)
     }
@@ -396,32 +405,39 @@ impl GameSession {
     /// Returns whether any `S2C 0x7f` Master/Prentice packet has been applied.
     #[must_use]
     pub fn has_master_prentice_sync(&self) -> bool {
-        self.master_prentice.is_some()
+        self.master_prentice_session.master_prentice.is_some()
     }
 
     /// Monotonic counter incremented whenever `S2C 0x7f` Master/Prentice state changes or clears.
     #[must_use]
     pub fn master_prentice_epoch(&self) -> u64 {
-        self.master_prentice_epoch
+        self.master_prentice_session.master_prentice_epoch
     }
 
     /// Clears cached `S2C 0x7f` Master/Prentice state (e.g. on disconnect or character switch).
     pub fn clear_master_prentice(&mut self) {
-        self.master_prentice = None;
-        self.master_prentice_sync_requested = false;
-        self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
-        self.master_prentice_control_epoch = self.master_prentice_control_epoch.wrapping_add(1);
+        self.master_prentice_session.master_prentice = None;
+        self.master_prentice_session.master_prentice_sync_requested = false;
+        self.master_prentice_session.master_prentice_epoch = self
+            .master_prentice_session
+            .master_prentice_epoch
+            .wrapping_add(1);
+        self.master_prentice_session.master_prentice_control_epoch = self
+            .master_prentice_session
+            .master_prentice_control_epoch
+            .wrapping_add(1);
     }
 
     /// Monotonic counter incremented on `S2C 0x7f sub 0x18` (`Control`, `CDC 0x80`) or clear.
     #[must_use]
     pub fn master_prentice_control_epoch(&self) -> u64 {
-        self.master_prentice_control_epoch
+        self.master_prentice_session.master_prentice_control_epoch
     }
 
     #[must_use]
     pub fn master_prentice_last_control_event(&self) -> Option<(u8, &[u8])> {
-        self.master_prentice
+        self.master_prentice_session
+            .master_prentice
             .as_ref()?
             .last_control_event
             .as_ref()
@@ -430,7 +446,8 @@ impl GameSession {
 
     #[must_use]
     pub fn master_prentice_last_incremental_event(&self) -> Option<(u8, &[u8])> {
-        self.master_prentice
+        self.master_prentice_session
+            .master_prentice
             .as_ref()?
             .last_incremental_event
             .as_ref()
@@ -439,7 +456,7 @@ impl GameSession {
 
     #[must_use]
     pub fn master_prentice_state(&self) -> Option<&MasterPrenticeState> {
-        self.master_prentice.as_ref()
+        self.master_prentice_session.master_prentice.as_ref()
     }
 
     /// Queues `C2S 0x57` for a Master/Prentice action; returns `false` with 0 packets for `ServerNoOp`.
@@ -480,13 +497,14 @@ impl GameSession {
     /// Emits `C2S 0x57 sub=0x0e` (6 B) once while the Master/Prentice tree is unsynced (`0x004174bf`).
     pub fn request_master_prentice_sync(&mut self) {
         let has_tree = self
+            .master_prentice_session
             .master_prentice
             .as_ref()
             .is_some_and(|mp| mp.root.is_some());
-        if has_tree || self.master_prentice_sync_requested {
+        if has_tree || self.master_prentice_session.master_prentice_sync_requested {
             return;
         }
-        self.master_prentice_sync_requested = true;
+        self.master_prentice_session.master_prentice_sync_requested = true;
         self.outbound_packets
             .push(ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree()));
     }
@@ -494,7 +512,7 @@ impl GameSession {
     /// Read-only F3 Tab 3 (`KUiMasterPrentice`) snapshot when `flags & 4 != 0`.
     #[must_use]
     pub fn master_prentice_view(&self) -> Option<MasterPrenticeView> {
-        let mp = self.master_prentice.as_ref()?;
+        let mp = self.master_prentice_session.master_prentice.as_ref()?;
         if !mp.is_enabled() {
             return None;
         }
@@ -518,11 +536,11 @@ impl GameSession {
             (player_name, spouse.name.clone())
         };
 
-        let dong_tam = self.quest.task_value(2015);
-        let max_dong_tam = self.quest.task_value(2023);
+        let dong_tam = self.quest_subsystems.quest.task_value(2015);
+        let max_dong_tam = self.quest_subsystems.quest.task_value(2023);
         let dong_tam_text = format!("{dong_tam}/{max_dong_tam}");
 
-        let packed_date = self.quest.task_value(2016);
+        let packed_date = self.quest_subsystems.quest.task_value(2016);
         let date_text = if packed_date > 0 {
             let year = packed_date / 600;
             let rem = packed_date % 600;
@@ -533,7 +551,7 @@ impl GameSession {
             String::new()
         };
 
-        let portrait_raw = self.quest.task_value(2017);
+        let portrait_raw = self.quest_subsystems.quest.task_value(2017);
         let portrait_index = (1..=4)
             .contains(&portrait_raw)
             .then_some(portrait_raw as u8);

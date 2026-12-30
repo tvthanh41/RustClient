@@ -1,5 +1,11 @@
 use super::*;
 
+struct CastTiming {
+    release_frame: u32,
+    total_frames: u32,
+    burst_speed_rate: i32,
+}
+
 impl GameSession {
     /// Resets session-level combat UI/QuickBar state on local-player switch/teardown.
     pub fn reset_session_combat_state(&mut self) {
@@ -485,14 +491,7 @@ impl GameSession {
             .and_then(|view| view.equipped(EquipmentSlot::new(2)));
         let equipped_weapon_detail_type =
             equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
-        let mut effective_roster = self.effective_skill_roster();
-        if let Some(root_id) = combo_root {
-            if root_id != skill_id && effective_roster.base_level(skill_id).is_none() {
-                if let Some(root_level) = effective_roster.base_level(root_id) {
-                    effective_roster.apply_learned_level(skill_id, root_level);
-                }
-            }
-        }
+        let effective_roster = self.cast_validation_roster(skill_id, combo_root);
         let (skill_level, skill_supported, level_data, max_range_mps) = self
             .resolve_skill_level_and_range(
                 skill_id,
@@ -553,46 +552,8 @@ impl GameSession {
                 .map(|d| i32::from(i16::from_le_bytes([d.fields[0x1c], d.fields[0x1d]])))
         });
 
-        let (target_mps, target_alive, relation_allows_attack) = match target {
-            CastTarget::Entity(dw_id) => {
-                if let Some(target_key) = self.sim.world.get_by_dw_id(dw_id) {
-                    if let Some(target_entity) = self.sim.world.get(target_key) {
-                        let target_pos = target_entity.mps_pos();
-                        let alive =
-                            !matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse);
-                        // Client peace byte `KNpc+0x39a5` has no nonzero writer and stays 0
-                        // (`docs/evidence/task-36-peace-byte-writer-trace.md`).
-                        let relation_ctx = RelationContext {
-                            viewer_peace: Some(false),
-                            target_peace: Some(false),
-                            team_shortcut: None,
-                        };
-                        let outcome = self.sim.world.evaluate_relation(
-                            Some(local_key),
-                            Some(target_key),
-                            &relation_ctx,
-                        );
-                        (
-                            Some((target_pos.x, target_pos.y)),
-                            alive,
-                            matches!(outcome, RelationOutcome::Raw(RelationRaw(0x8))),
-                        )
-                    } else {
-                        (None, false, false)
-                    }
-                } else {
-                    (None, false, false)
-                }
-            }
-            CastTarget::Trap(trap_id) => {
-                let pos = u32::try_from(trap_id)
-                    .ok()
-                    .and_then(|obj_id| self.sim.world.ground_objects.get(obj_id))
-                    .map(|obj| (obj.mps_x, obj.mps_y));
-                (pos, pos.is_some(), true)
-            }
-            CastTarget::GroundMps { .. } => (None, false, false),
-        };
+        let (target_mps, target_alive, relation_allows_attack) =
+            self.cast_target_context(local_key, target);
 
         let snap = CastSnapshot {
             skill_id,
@@ -625,14 +586,82 @@ impl GameSession {
             current_tick: self.sim.loop_rate,
         };
 
-        let is_pk = matches!(target, CastTarget::Entity(dw_id) if self
+        let extended_snap = self.extended_cast_snapshot(snap, level_data.as_ref());
+        let decision = validate_cast_extended(
+            &self.sim.world.skills,
+            &effective_roster,
+            &self.sim.world.cooldowns,
+            &self.sim.world.skill_mutex,
+            &extended_snap,
+        );
+        (decision, max_range_mps)
+    }
+
+    fn cast_validation_roster(
+        &self,
+        skill_id: u16,
+        combo_root: Option<u16>,
+    ) -> jx2_combat::LocalSkillRoster {
+        let mut effective_roster = self.effective_skill_roster();
+        if let Some(root_id) = combo_root {
+            if root_id != skill_id && effective_roster.base_level(skill_id).is_none() {
+                if let Some(root_level) = effective_roster.base_level(root_id) {
+                    effective_roster.apply_learned_level(skill_id, root_level);
+                }
+            }
+        }
+        effective_roster
+    }
+
+    fn cast_target_context(
+        &self,
+        local_key: jx2_world::EntityKey,
+        target: CastTarget,
+    ) -> (Option<(i32, i32)>, bool, bool) {
+        match target {
+            CastTarget::Entity(dw_id) => {
+                if let Some(target_key) = self.sim.world.get_by_dw_id(dw_id) {
+                    if let Some(target_entity) = self.sim.world.get(target_key) {
+                        let target_pos = target_entity.mps_pos();
+                        let alive =
+                            !matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse);
+                        // Client peace byte `KNpc+0x39a5` has no nonzero writer and stays 0
+                        // (`docs/evidence/task-36-peace-byte-writer-trace.md`).
+                        (
+                            Some((target_pos.x, target_pos.y)),
+                            alive,
+                            self.is_target_hostile(local_key, target_key),
+                        )
+                    } else {
+                        (None, false, false)
+                    }
+                } else {
+                    (None, false, false)
+                }
+            }
+            CastTarget::Trap(trap_id) => {
+                let pos = u32::try_from(trap_id)
+                    .ok()
+                    .and_then(|obj_id| self.sim.world.ground_objects.get(obj_id))
+                    .map(|obj| (obj.mps_x, obj.mps_y));
+                (pos, pos.is_some(), true)
+            }
+            CastTarget::GroundMps { .. } => (None, false, false),
+        }
+    }
+
+    fn extended_cast_snapshot(
+        &self,
+        snap: CastSnapshot,
+        level_data: Option<&jx2_combat::SkillLevelData>,
+    ) -> ExtendedCastSnapshot {
+        let is_pk = matches!(snap.target, CastTarget::Entity(dw_id) if self
             .sim
             .world
             .get_by_dw_id(dw_id)
             .and_then(|k| self.sim.world.get(k))
             .is_some_and(|e| e.kind == jx2_world::NpcKind::Player));
         let costs = level_data
-            .as_ref()
             .map(|d| ExtendedCastCosts::from_level_data(d, is_pk))
             .unwrap_or_default();
         let mut available_reagents: Vec<(u32, i32)> = Vec::new();
@@ -664,7 +693,7 @@ impl GameSession {
             .map(|_| equip_slot_12_detail == Some(15));
 
         // Unsynced pools (gas, spirit, lingli, tianzi, love_degree) stay `None` (skipped by `check_pool_cost`).
-        let extended_snap = ExtendedCastSnapshot {
+        ExtendedCastSnapshot {
             base: snap,
             costs,
             actor_max_mana: self.local_mana_values().map(|(_, max)| max),
@@ -678,15 +707,7 @@ impl GameSession {
             available_reagents,
             has_thrown_weapon,
             has_ammo,
-        };
-        let decision = validate_cast_extended(
-            &self.sim.world.skills,
-            &effective_roster,
-            &self.sim.world.cooldowns,
-            &self.sim.world.skill_mutex,
-            &extended_snap,
-        );
-        (decision, max_range_mps)
+        }
     }
 
     /// Queues one attack after validating the local request. Legacy anchor: 0x004a086a.
@@ -700,45 +721,8 @@ impl GameSession {
         target: CastTarget,
         preserve_pending_chase: bool,
     ) -> (CastDecision, i32) {
-        // Legacy `0x004a029c..0x004a035b`: burst_mode == 1 re-cast snaps to release and sends
-        // C2S 0x23/0x26 before CanCast/cooldown rejection without overwriting `active_cast`.
-        if let Some(local_key) = self.sim.world.local_player {
-            let active_level = self
-                .sim
-                .world
-                .get(local_key)
-                .and_then(|e| e.active_cast)
-                .map(|c| c.skill_level);
-            if self
-                .sim
-                .world
-                .try_interrupt_following_burst_mode(local_key, skill_id)
-            {
-                let skill_level = active_level.unwrap_or(1);
-                let wire_target = match target {
-                    CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
-                    CastTarget::Trap(id) => WireAttackTarget::CursorToken(id),
-                    CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
-                };
-                let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
-                    skill_id,
-                    skill_level,
-                    wire_target,
-                    0,
-                    0,
-                );
-                self.outbound_packets
-                    .push(ClientPacket::NpcCommandSync(pkt));
-                return (
-                    CastDecision::Admitted(jx2_combat::AdmittedCast {
-                        skill_id,
-                        skill_level,
-                        target,
-                        distance_mps: 0,
-                    }),
-                    0,
-                );
-            }
+        if let Some(admitted) = self.try_release_following_cast(skill_id, target) {
+            return (CastDecision::Admitted(admitted), 0);
         }
         let effective_skill_id = self.sim.world.local_player.map_or(skill_id, |k| {
             self.sim.world.resolve_combo_cast_skill(k, skill_id)
@@ -746,245 +730,316 @@ impl GameSession {
         let combo_root = (effective_skill_id != skill_id).then_some(skill_id);
         let (decision, max_range_mps) =
             self.check_cast_with_range_and_combo_root(effective_skill_id, combo_root, target);
-        if let CastDecision::Admitted(admitted) = decision {
-            let in_raw_range = |id: u32| {
-                max_range_mps <= 0
-                    || self
-                        .entity_distance_mps(id)
-                        .is_some_and(|dist| dist <= max_range_mps)
+        let CastDecision::Admitted(admitted) = decision else {
+            return (decision, max_range_mps);
+        };
+        let wire_target = self.admitted_cast_wire_target(target, admitted, max_range_mps);
+        let decision =
+            match self.start_admitted_cast(skill_id, admitted, wire_target, preserve_pending_chase)
+            {
+                Ok(()) => decision,
+                Err(rejection) => CastDecision::Rejected(rejection),
             };
-            let wire_target = match target {
-                CastTarget::Entity(id)
-                    if self.is_target_type1_live_hostile(admitted.skill_id, id)
-                        && in_raw_range(id) =>
-                {
-                    WireAttackTarget::EntityId(id)
-                }
-                _ => match admitted.target {
-                    CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
-                    CastTarget::Trap(id) => WireAttackTarget::CursorToken(id),
-                    CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
-                },
-            };
-            let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
-            let skill_def = self.sim.world.skills.get(admitted.skill_id);
-            let skill_type = skill_def.map(|def| def.skill_type);
-            let style1 = skill_def.map_or(0, |def| def.style1);
-            let level_data = self
-                .sim
-                .resolve_skill_level(admitted.skill_id, admitted.skill_level)
-                .and_then(Result::ok);
-            let base_burst_time = level_data
-                .as_ref()
-                .and_then(|d| d.attr_value("skill_burst_time"))
-                .filter(|&v| v > 0)
-                .or_else(|| combat_row.map(|r| r.burst_time).filter(|&v| v > 0))
-                .unwrap_or(17);
-            let base_ankylose_time = level_data
-                .as_ref()
-                .and_then(|d| d.attr_value("skill_ankylose_time"))
-                .or_else(|| combat_row.map(|r| r.ankylose_time))
-                .unwrap_or(0)
-                .max(0);
-            let burst_speed_pct = level_data
-                .as_ref()
-                .and_then(|d| d.attr_value("skill_burst_speed_percent"))
-                .or_else(|| combat_row.map(|r| r.burst_speed).filter(|&v| v != 0))
-                .unwrap_or(100);
-            let ankylose_speed_pct = level_data
-                .as_ref()
-                .and_then(|d| d.attr_value("skill_ankylose_speed_percent"))
-                .or_else(|| combat_row.map(|r| r.ankylose_speed).filter(|&v| v != 0))
-                .unwrap_or(100);
+        (decision, max_range_mps)
+    }
 
-            let (attack_speed_raw, cast_speed) = self
+    fn try_release_following_cast(
+        &mut self,
+        skill_id: u16,
+        target: CastTarget,
+    ) -> Option<jx2_combat::AdmittedCast> {
+        // Legacy `0x004a029c..0x004a035b`: burst_mode == 1 re-cast snaps to release and sends
+        // C2S 0x23/0x26 before CanCast/cooldown rejection without overwriting `active_cast`.
+        let local_key = self.sim.world.local_player?;
+        let active_level = self
+            .sim
+            .world
+            .get(local_key)
+            .and_then(|e| e.active_cast)
+            .map(|c| c.skill_level);
+        if !self
+            .sim
+            .world
+            .try_interrupt_following_burst_mode(local_key, skill_id)
+        {
+            return None;
+        }
+        let skill_level = active_level.unwrap_or(1);
+        self.queue_cast_packet(skill_id, skill_level, wire_attack_target(target));
+        Some(jx2_combat::AdmittedCast {
+            skill_id,
+            skill_level,
+            target,
+            distance_mps: 0,
+        })
+    }
+
+    fn admitted_cast_wire_target(
+        &self,
+        target: CastTarget,
+        admitted: jx2_combat::AdmittedCast,
+        max_range_mps: i32,
+    ) -> WireAttackTarget {
+        let in_raw_range = |id: u32| {
+            max_range_mps <= 0
+                || self
+                    .entity_distance_mps(id)
+                    .is_some_and(|dist| dist <= max_range_mps)
+        };
+        match target {
+            CastTarget::Entity(id)
+                if self.is_target_type1_live_hostile(admitted.skill_id, id) && in_raw_range(id) =>
+            {
+                WireAttackTarget::EntityId(id)
+            }
+            _ => wire_attack_target(admitted.target),
+        }
+    }
+
+    fn start_admitted_cast(
+        &mut self,
+        root_skill_id: u16,
+        admitted: jx2_combat::AdmittedCast,
+        wire_target: WireAttackTarget,
+        preserve_pending_chase: bool,
+    ) -> Result<(), CastRejection> {
+        let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
+        let skill_def = self.sim.world.skills.get(admitted.skill_id);
+        let skill_type = skill_def.map(|def| def.skill_type);
+        let style1 = skill_def.map_or(0, |def| def.style1);
+        let level_data = self
+            .sim
+            .resolve_skill_level(admitted.skill_id, admitted.skill_level)
+            .and_then(Result::ok);
+        let CastTiming {
+            release_frame,
+            total_frames,
+            burst_speed_rate,
+        } = self.cast_timing(
+            admitted.skill_id,
+            skill_type.unwrap_or(1),
+            style1,
+            combat_row,
+            level_data.as_ref(),
+        );
+        let cooldown_delay_ticks =
+            self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
+
+        let local_key = self
+            .sim
+            .world
+            .local_player
+            .ok_or(CastRejection::ActorUnavailable)?;
+        let caster_mps = self
+            .sim
+            .world
+            .get(local_key)
+            .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+        let (target_x, target_y) = match wire_target {
+            WireAttackTarget::EntityId(id) => self
                 .sim
                 .world
-                .local_player
-                .and_then(|k| self.sim.world.get(k))
-                .map_or((100, 0), |e| {
-                    (
-                        e.stat_sync.combat_attrs.attack_speed,
-                        e.stat_sync.combat_attrs.cast_speed,
-                    )
-                });
-            // `CombatAttrSync::default()` starts at `0`, while live `S2C 0x34` `0x1f` sends `100`.
-            let attack_speed = if attack_speed_raw > 0 {
-                attack_speed_raw
+                .get_by_dw_id(id)
+                .and_then(|target_key| self.sim.world.get(target_key))
+                .map_or((caster_mps.x, caster_mps.y), |target_entity| {
+                    let mps = target_entity.mps_pos();
+                    (mps.x, mps.y)
+                }),
+            WireAttackTarget::GroundMps { x, y } => (x, y),
+            WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
+        };
+        let frames = Some(u16::try_from(total_frames).unwrap_or(u16::MAX));
+        // See docs/evidence/khinh-cong-leap-trajectory.md (§2): `skill_type == 7 | 14` routes to 3-phase leap.
+        let leap_speed = combat_row.map_or(30, |r| r.burst_speed);
+        let cmd = match skill_type {
+            Some(skill_type @ (7 | 14)) => NpcCommand::Leap {
+                skill_id: admitted.skill_id,
+                skill_level: admitted.skill_level,
+                skill_type,
+                target_x,
+                target_y,
+                up_frames: combat_row.map_or(8, |r| r.burst_time),
+                down_frames: combat_row.map_or(8, |r| r.ankylose_time),
+                speed: leap_speed,
+            },
+            _ => NpcCommand::Attack {
+                target_x,
+                target_y,
+                frames,
+            },
+        };
+        // Gate packet emission on FSM acceptance (`0x004a086a`).
+        if !matches!(self.sim.world.send_command(local_key, cmd), Ok(true)) {
+            return Err(CastRejection::ActorUnavailable);
+        }
+
+        self.mount_channel = None;
+        self.follow_target_dw_id = None;
+        if !preserve_pending_chase {
+            self.pending_chase_attack = None;
+        }
+        if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+            self.cancel_automove();
+        }
+
+        if let Some(entity) = self.sim.world.get_mut(local_key) {
+            let cast_seq = entity.allocate_cast_seq();
+            entity.last_skill_id = admitted.skill_id;
+            entity.last_skill_level = admitted.skill_level;
+            entity.last_attack_target = Some(wire_target);
+            entity.burst_speed_rate = burst_speed_rate;
+            entity.active_cast = Some(ActiveCastState {
+                skill_id: admitted.skill_id,
+                skill_level: admitted.skill_level,
+                target: wire_target,
+                release_frame,
+                total_frames,
+                released: false,
+                cooldown_delay_ticks,
+                cast_seq,
+                chain_depth: 0,
+            });
+            if skill_type == Some(20) {
+                let param1 = level_data
+                    .as_ref()
+                    .and_then(|d| d.attr_value("skill_param1"))
+                    .unwrap_or(0);
+                if param1 != 0 {
+                    entity.rush = Some(jx2_world::RushState {
+                        speed_mps_per_tick: param1.saturating_abs(),
+                        allow_pass_target: param1 < 0,
+                        target_mps: (target_x, target_y),
+                    });
+                }
+            }
+        }
+
+        // See docs/evidence/khinh-cong-leap-trajectory.md (§3): `skill_type == 7` starts cooldown
+        // on `Special3` completion (`0x004a63fd`), not on entry (`0x004a3b73`).
+        let defer_leap_cooldown = matches!(skill_type, Some(7)) && leap_speed > 0;
+        if !defer_leap_cooldown {
+            let action_offset = if matches!(skill_type, Some(17 | 20)) {
+                0
             } else {
-                100
+                total_frames
             };
-
-            // See docs/evidence/missile-wait-time-attack-speed-scaling.md (§2.2, §2.3).
-            let speed_mods = self.sim.world.local_player.map_or_else(
-                || {
-                    jx2_combat::SecondarySpeedModifiers::from_roster(
-                        &self.sim.world.local_skills,
-                        admitted.skill_id,
-                    )
-                },
-                |k| {
-                    self.sim
-                        .world
-                        .secondary_speed_modifiers(k, admitted.skill_id)
-                },
-            );
-            let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
-                base_burst_time,
-                skill_type.unwrap_or(1),
-                style1,
-                false,
-                burst_speed_pct,
-                attack_speed,
-                cast_speed,
-                &speed_mods,
-            )
-            .max(1);
-            let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
-                base_ankylose_time,
-                skill_type.unwrap_or(1),
-                style1,
-                true,
-                ankylose_speed_pct,
-                attack_speed,
-                cast_speed,
-                &speed_mods,
-            )
-            .max(0);
-            let burst_speed_rate =
-                jx2_combat::compute_burst_speed_rate(base_burst_time, scaled_burst);
-            let release_frame = scaled_burst as u32;
-            let total_frames = release_frame.saturating_add(scaled_ankylose as u32);
-            let cooldown_delay_ticks =
-                self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
-
-            let Some(local_key) = self.sim.world.local_player else {
-                return (
-                    CastDecision::Rejected(CastRejection::ActorUnavailable),
-                    max_range_mps,
-                );
-            };
-            let caster_mps = self
-                .sim
-                .world
-                .get(local_key)
-                .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
-            let (target_x, target_y) = match wire_target {
-                WireAttackTarget::EntityId(id) => self
-                    .sim
-                    .world
-                    .get_by_dw_id(id)
-                    .and_then(|target_key| self.sim.world.get(target_key))
-                    .map_or((caster_mps.x, caster_mps.y), |target_entity| {
-                        let mps = target_entity.mps_pos();
-                        (mps.x, mps.y)
-                    }),
-                WireAttackTarget::GroundMps { x, y } => (x, y),
-                WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
-            };
-            let frames = Some(u16::try_from(total_frames).unwrap_or(u16::MAX));
-            // See docs/evidence/khinh-cong-leap-trajectory.md (§2): `skill_type == 7 | 14` routes to 3-phase leap.
-            let leap_speed = combat_row.map_or(30, |r| r.burst_speed);
-            let cmd = match skill_type {
-                Some(skill_type @ (7 | 14)) => NpcCommand::Leap {
-                    skill_id: admitted.skill_id,
-                    skill_level: admitted.skill_level,
-                    skill_type,
-                    target_x,
-                    target_y,
-                    up_frames: combat_row.map_or(8, |r| r.burst_time),
-                    down_frames: combat_row.map_or(8, |r| r.ankylose_time),
-                    speed: leap_speed,
-                },
-                _ => NpcCommand::Attack {
-                    target_x,
-                    target_y,
-                    frames,
-                },
-            };
-            // Gate packet emission on FSM acceptance (`0x004a086a`).
-            if !matches!(self.sim.world.send_command(local_key, cmd), Ok(true)) {
-                return (
-                    CastDecision::Rejected(CastRejection::ActorUnavailable),
-                    max_range_mps,
-                );
-            }
-
-            self.mount_channel = None;
-            self.follow_target_dw_id = None;
-            if !preserve_pending_chase {
-                self.pending_chase_attack = None;
-            }
-            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
-                self.cancel_automove();
-            }
-
-            if let Some(entity) = self.sim.world.get_mut(local_key) {
-                let cast_seq = entity.allocate_cast_seq();
-                entity.last_skill_id = admitted.skill_id;
-                entity.last_skill_level = admitted.skill_level;
-                entity.last_attack_target = Some(wire_target);
-                entity.burst_speed_rate = burst_speed_rate;
-                entity.active_cast = Some(ActiveCastState {
-                    skill_id: admitted.skill_id,
-                    skill_level: admitted.skill_level,
-                    target: wire_target,
-                    release_frame,
-                    total_frames,
-                    released: false,
-                    cooldown_delay_ticks,
-                    cast_seq,
-                    chain_depth: 0,
-                });
-                if skill_type == Some(20) {
-                    let param1 = level_data
-                        .as_ref()
-                        .and_then(|d| d.attr_value("skill_param1"))
-                        .unwrap_or(0);
-                    if param1 != 0 {
-                        entity.rush = Some(jx2_world::RushState {
-                            speed_mps_per_tick: param1.saturating_abs(),
-                            allow_pass_target: param1 < 0,
-                            target_mps: (target_x, target_y),
-                        });
-                    }
-                }
-            }
-
-            // See docs/evidence/khinh-cong-leap-trajectory.md (§3): `skill_type == 7` starts cooldown
-            // on `Special3` completion (`0x004a63fd`), not on entry (`0x004a3b73`).
-            let defer_leap_cooldown = matches!(skill_type, Some(7)) && leap_speed > 0;
-            if !defer_leap_cooldown {
-                let action_offset = if matches!(skill_type, Some(17 | 20)) {
-                    0
-                } else {
-                    total_frames
-                };
-                self.sim.world.record_local_skill_cooldown(
-                    admitted.skill_id,
-                    self.sim.loop_rate,
-                    action_offset,
-                    cooldown_delay_ticks,
-                );
-            }
-
-            let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
+            self.sim.world.record_local_skill_cooldown(
                 admitted.skill_id,
-                admitted.skill_level,
-                wire_target,
-                0,
-                0,
-            );
-            self.outbound_packets
-                .push(ClientPacket::NpcCommandSync(pkt));
-            self.sim.world.record_combo_chain_window(
-                local_key,
-                skill_id,
-                admitted.skill_id,
-                admitted.skill_level,
+                self.sim.loop_rate,
+                action_offset,
+                cooldown_delay_ticks,
             );
         }
-        (decision, max_range_mps)
+
+        self.queue_cast_packet(admitted.skill_id, admitted.skill_level, wire_target);
+        self.sim.world.record_combo_chain_window(
+            local_key,
+            root_skill_id,
+            admitted.skill_id,
+            admitted.skill_level,
+        );
+        Ok(())
+    }
+
+    fn cast_timing(
+        &self,
+        skill_id: u16,
+        skill_type: i32,
+        style1: i32,
+        combat_row: Option<&jx2_combat::SkillCombatRow>,
+        level_data: Option<&jx2_combat::SkillLevelData>,
+    ) -> CastTiming {
+        let base_burst_time = level_data
+            .and_then(|d| d.attr_value("skill_burst_time"))
+            .filter(|&v| v > 0)
+            .or_else(|| combat_row.map(|r| r.burst_time).filter(|&v| v > 0))
+            .unwrap_or(17);
+        let base_ankylose_time = level_data
+            .and_then(|d| d.attr_value("skill_ankylose_time"))
+            .or_else(|| combat_row.map(|r| r.ankylose_time))
+            .unwrap_or(0)
+            .max(0);
+        let burst_speed_pct = level_data
+            .and_then(|d| d.attr_value("skill_burst_speed_percent"))
+            .or_else(|| combat_row.map(|r| r.burst_speed).filter(|&v| v != 0))
+            .unwrap_or(100);
+        let ankylose_speed_pct = level_data
+            .and_then(|d| d.attr_value("skill_ankylose_speed_percent"))
+            .or_else(|| combat_row.map(|r| r.ankylose_speed).filter(|&v| v != 0))
+            .unwrap_or(100);
+
+        let (attack_speed_raw, cast_speed) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|k| self.sim.world.get(k))
+            .map_or((100, 0), |e| {
+                (
+                    e.stat_sync.combat_attrs.attack_speed,
+                    e.stat_sync.combat_attrs.cast_speed,
+                )
+            });
+        // `CombatAttrSync::default()` starts at `0`, while live `S2C 0x34` `0x1f` sends `100`.
+        let attack_speed = if attack_speed_raw > 0 {
+            attack_speed_raw
+        } else {
+            100
+        };
+
+        // See docs/evidence/missile-wait-time-attack-speed-scaling.md (§2.2, §2.3).
+        let speed_mods = self.sim.world.local_player.map_or_else(
+            || {
+                jx2_combat::SecondarySpeedModifiers::from_roster(
+                    &self.sim.world.local_skills,
+                    skill_id,
+                )
+            },
+            |k| self.sim.world.secondary_speed_modifiers(k, skill_id),
+        );
+        let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
+            base_burst_time,
+            skill_type,
+            style1,
+            false,
+            burst_speed_pct,
+            attack_speed,
+            cast_speed,
+            &speed_mods,
+        )
+        .max(1);
+        let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
+            base_ankylose_time,
+            skill_type,
+            style1,
+            true,
+            ankylose_speed_pct,
+            attack_speed,
+            cast_speed,
+            &speed_mods,
+        )
+        .max(0);
+        let burst_speed_rate = jx2_combat::compute_burst_speed_rate(base_burst_time, scaled_burst);
+        let release_frame = scaled_burst as u32;
+        let total_frames = release_frame.saturating_add(scaled_ankylose as u32);
+        CastTiming {
+            release_frame,
+            total_frames,
+            burst_speed_rate,
+        }
+    }
+
+    fn queue_cast_packet(&mut self, skill_id: u16, skill_level: u8, target: WireAttackTarget) {
+        let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(skill_id, skill_level, target, 0, 0);
+        self.outbound_packets
+            .push(ClientPacket::NpcCommandSync(pkt));
+    }
+}
+
+fn wire_attack_target(target: CastTarget) -> WireAttackTarget {
+    match target {
+        CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
+        CastTarget::Trap(id) => WireAttackTarget::CursorToken(id),
+        CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
     }
 }
 

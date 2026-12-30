@@ -1,5 +1,17 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct ShopCatalogs {
+    pub(super) shop_catalog: Option<ShopCatalog>,
+    pub(super) shop: MerchantShopState,
+    pub(super) equip_shop_catalog: Option<EquipShopCatalog>,
+    pub(super) equip_recycle_table: Option<EquipRecycleTable>,
+    pub(super) enhance_catalog: Option<EnhanceCatalog>,
+    pub(super) equip_shop: EquipShopState,
+    pub(super) ib_shop_catalog: Option<IbShopCatalog>,
+    pub(super) ib_shop: IbShopState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OfflineTradeView {
     pub is_open: bool,
@@ -11,46 +23,46 @@ pub struct OfflineTradeView {
 impl GameSession {
     /// Installs or replaces the merchant shop catalog (`\settings\buysell.txt` + `\settings\goods.txt`).
     pub fn configure_shop_catalog(&mut self, catalog: ShopCatalog) {
-        self.shop_catalog = Some(catalog);
+        self.shops.shop_catalog = Some(catalog);
     }
 
     /// Returns the loaded merchant shop catalog when configured.
     #[must_use]
     pub fn shop_catalog(&self) -> Option<&ShopCatalog> {
-        self.shop_catalog.as_ref()
+        self.shops.shop_catalog.as_ref()
     }
 
     /// Installs or replaces the `KUiEquipShop` catalog (`equip_shop*.txt`).
     pub fn configure_equip_shop_catalog(&mut self, catalog: EquipShopCatalog) {
-        self.equip_shop_catalog = Some(catalog);
+        self.shops.equip_shop_catalog = Some(catalog);
     }
 
     /// Returns the loaded `KUiEquipShop` catalog when configured.
     #[must_use]
     pub fn equip_shop_catalog(&self) -> Option<&EquipShopCatalog> {
-        self.equip_shop_catalog.as_ref()
+        self.shops.equip_shop_catalog.as_ref()
     }
 
     /// Installs or replaces the equipment recycle/split table (`equip_recycle*.txt`).
     pub fn configure_equip_recycle_table(&mut self, table: EquipRecycleTable) {
-        self.equip_recycle_table = Some(table);
+        self.shops.equip_recycle_table = Some(table);
     }
 
     /// Returns the loaded equipment recycle/split table when configured (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §1 Claim 4).
     #[must_use]
     pub fn equip_recycle_table(&self) -> Option<&EquipRecycleTable> {
-        self.equip_recycle_table.as_ref()
+        self.shops.equip_recycle_table.as_ref()
     }
 
     /// Installs or replaces the enhancement and Bagua suit catalog (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §2.1).
     pub fn configure_enhance_catalog(&mut self, catalog: EnhanceCatalog) {
-        self.enhance_catalog = Some(catalog);
+        self.shops.enhance_catalog = Some(catalog);
     }
 
     /// Returns the loaded enhancement and Bagua suit catalog when configured.
     #[must_use]
     pub fn enhance_catalog(&self) -> Option<&EnhanceCatalog> {
-        self.enhance_catalog.as_ref()
+        self.shops.enhance_catalog.as_ref()
     }
 
     /// Returns the local player's authoritative account IB Gold Coin balance (`S2C 0x34` `0x59`/`0x5a`).
@@ -67,20 +79,21 @@ impl GameSession {
 
     /// Installs or replaces the fallback static IBShop catalog (`\settings\item\ib.txt`).
     pub fn configure_ib_shop_catalog(&mut self, catalog: IbShopCatalog) {
-        self.ib_shop_catalog = Some(catalog);
+        self.shops.ib_shop_catalog = Some(catalog);
     }
 
     /// Returns the current server-synced IBShop state.
     #[must_use]
     pub const fn ib_shop_state(&self) -> &IbShopState {
-        &self.ib_shop
+        &self.shops.ib_shop
     }
 
     /// Read-only projection of `KUiIbFrame` combining server-synced pages with optional fallback catalog.
     #[must_use]
     pub fn ib_shop_view(&self) -> IbShopView {
-        self.ib_shop
-            .project_view(self.ib_shop_catalog.as_ref(), self.inventory())
+        self.shops
+            .ib_shop
+            .project_view(self.shops.ib_shop_catalog.as_ref(), self.inventory())
     }
 
     /// Evaluates active `vip_card.txt` card status from `KPlayerTask` `0x0ca4` (card ID)
@@ -88,9 +101,15 @@ impl GameSession {
     /// See `docs/evidence/ibshop-end-to-end-parity.md` §4.1 & Addendum (2026-12-18).
     #[must_use]
     pub fn active_vip_card(&self, unix_now_secs: i64) -> Option<&VipCardEntry> {
-        let card_id = u32::try_from(self.quest.task_value(VIP_CARD_ID_TASK_ID)).ok()?;
-        let activate_time = i64::from(self.quest.task_value(VIP_CARD_ACTIVATE_TIME_TASK_ID));
-        self.ib_shop_catalog
+        let card_id =
+            u32::try_from(self.quest_subsystems.quest.task_value(VIP_CARD_ID_TASK_ID)).ok()?;
+        let activate_time = i64::from(
+            self.quest_subsystems
+                .quest
+                .task_value(VIP_CARD_ACTIVATE_TIME_TASK_ID),
+        );
+        self.shops
+            .ib_shop_catalog
             .as_ref()?
             .active_vip_card(card_id, activate_time, unix_now_secs)
     }
@@ -109,15 +128,17 @@ impl GameSession {
     pub fn check_vip_card_condition(&self, unix_now_secs: i64) -> bool {
         self.has_active_vip_card(unix_now_secs)
             || is_monthly_vip_card_active(
-                self.quest.task_value(VIP_CARD_MONTHLY_YM_TASK_ID),
+                self.quest_subsystems
+                    .quest
+                    .task_value(VIP_CARD_MONTHLY_YM_TASK_ID),
                 unix_now_secs,
             )
     }
 
     /// Opens the IBShop state on `sort` and queues `C2S 0x26/0x23` once if sorts are not yet synced.
     pub fn open_ib_shop(&mut self, sort: u8) {
-        self.ib_shop.open(sort);
-        if let Some(pkt) = self.ib_shop.request_sorts_if_needed() {
+        self.shops.ib_shop.open(sort);
+        if let Some(pkt) = self.shops.ib_shop.request_sorts_if_needed() {
             self.outbound_packets
                 .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
         }
@@ -125,7 +146,7 @@ impl GameSession {
 
     /// Queues `C2S 0x26/0x21` for `(sort, page)` once if that page is not cached or in flight.
     pub fn request_ib_shop_page(&mut self, sort: u8, page: u8) {
-        if let Some(pkt) = self.ib_shop.request_page_if_needed(sort, page) {
+        if let Some(pkt) = self.shops.ib_shop.request_page_if_needed(sort, page) {
             self.outbound_packets
                 .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
         }
@@ -143,8 +164,8 @@ impl GameSession {
         if self.local_player_dw_id().is_none() {
             return Err(CoinShopError::Disconnected);
         }
-        let packets = self.ib_shop.checkout(
-            self.ib_shop_catalog.as_ref(),
+        let packets = self.shops.ib_shop.checkout(
+            self.shops.ib_shop_catalog.as_ref(),
             self.inventory(),
             self.silver.bag_silver(),
             self.local_ib_gold_coin(),
@@ -635,14 +656,14 @@ impl GameSession {
     /// Returns `true` when `KUiShop` is currently open without projecting a view snapshot.
     #[must_use]
     pub const fn is_merchant_shop_open(&self) -> bool {
-        self.shop.is_open()
+        self.shops.shop.is_open()
     }
 
     /// Read-only projection of `KUiShop` open state, `price_rate`-scaled entries, and `U-3` coin guard.
     #[must_use]
     pub fn merchant_shop_view(&self) -> MerchantShopView {
-        self.shop.project_view(
-            self.shop_catalog.as_ref(),
+        self.shops.shop.project_view(
+            self.shops.shop_catalog.as_ref(),
             self.item_catalog(),
             self.silver.bag_silver(),
         )
@@ -650,25 +671,26 @@ impl GameSession {
 
     /// Closes `KUiShop` locally with no C2S close packet (`z_unpacked.exe 0x006fa940`).
     pub fn close_shop_local(&mut self) {
-        self.shop.close_local();
+        self.shops.shop.close_local();
     }
 
     /// Returns `true` when `KUiEquipShop` is currently open without projecting a view snapshot.
     #[must_use]
     pub const fn is_equip_shop_open(&self) -> bool {
-        self.equip_shop.is_open()
+        self.shops.equip_shop.is_open()
     }
 
     /// Read-only projection of `KUiEquipShop` (`S2C 0x7a DoScript` -> `C2S 0x55/0x03`).
     #[must_use]
     pub fn equip_shop_view(&self) -> EquipShopView {
-        self.equip_shop
-            .project_view(self.equip_shop_catalog.as_ref(), self.item_catalog())
+        self.shops
+            .equip_shop
+            .project_view(self.shops.equip_shop_catalog.as_ref(), self.item_catalog())
     }
 
     /// Closes `KUiEquipShop` locally with no C2S close packet.
     pub fn close_equip_shop_local(&mut self) {
-        self.equip_shop.close_local();
+        self.shops.equip_shop.close_local();
     }
 
     pub fn offline_trade_view(&self) -> OfflineTradeView {
@@ -728,16 +750,15 @@ impl GameSession {
 
     /// Switches active `KUiEquipShop` page (`0 <= page < page_count`).
     pub fn set_equip_shop_page(&mut self, page: usize) -> bool {
-        let total_items = self
-            .equip_shop_catalog
-            .as_ref()
-            .map_or(0, |cat| cat.shop_goods(self.equip_shop.shop_id()).len());
-        self.equip_shop.set_page(page, total_items)
+        let total_items = self.shops.equip_shop_catalog.as_ref().map_or(0, |cat| {
+            cat.shop_goods(self.shops.equip_shop.shop_id()).len()
+        });
+        self.shops.equip_shop.set_page(page, total_items)
     }
 
     /// Updates `KUiEquipShop` page capacity (`page_size > 0`) and resets to page 0.
     pub fn set_equip_shop_page_size(&mut self, page_size: usize) -> bool {
-        self.equip_shop.set_page_size(page_size)
+        self.shops.equip_shop.set_page_size(page_size)
     }
 
     /// Validates and queues a 10-byte `C2S 0x55` sub `0x03` (`EquipShop` exchange) packet.
@@ -750,8 +771,8 @@ impl GameSession {
         if self.local_player_dw_id().is_none() {
             return Err(ShopError::Disconnected);
         }
-        let pkt = self.equip_shop.validate_exchange(
-            self.equip_shop_catalog.as_ref(),
+        let pkt = self.shops.equip_shop.validate_exchange(
+            self.shops.equip_shop_catalog.as_ref(),
             good_id,
             exchange_id,
             count,
@@ -764,21 +785,22 @@ impl GameSession {
     /// Switches active merchant shop page (`0 <= page < page_count`).
     pub fn set_shop_active_page(&mut self, page: usize) -> bool {
         let total_items = self
+            .shops
             .shop_catalog
             .as_ref()
-            .and_then(|cat| cat.shop_items(self.shop.shop_id()))
+            .and_then(|cat| cat.shop_items(self.shops.shop.shop_id()))
             .map_or(0, |items| items.len());
-        self.shop.set_active_page(page, total_items)
+        self.shops.shop.set_active_page(page, total_items)
     }
 
     /// Updates merchant shop page capacity (`page_size > 0`) and resets to page 0.
     pub fn set_shop_page_size(&mut self, page_size: usize) -> bool {
-        self.shop.set_page_size(page_size)
+        self.shops.shop.set_page_size(page_size)
     }
 
     /// Sets the active shop tax rate (`TxtCess`) in permille (e.g. `50` = `5.0%`).
     pub fn set_shop_cess_permille(&mut self, cess_permille: u16) {
-        self.shop.set_cess_permille(cess_permille);
+        self.shops.shop.set_cess_permille(cess_permille);
     }
 
     /// Estimates the silver payout and tax breakdown for selling bag item `item_id`.
@@ -815,7 +837,7 @@ impl GameSession {
             false,
             cur_dur,
             max_dur,
-            self.shop.cess_permille(),
+            self.shops.shop.cess_permille(),
         );
         if skip_durability_and_half {
             let stack_count = u32::from(
@@ -839,10 +861,10 @@ impl GameSession {
             return Err(ShopError::Disconnected);
         }
         let coin_balance = count_default_bag_coins(self.items.as_ref().map(|s| &s.inventory));
-        let pkt = self
+        let pkt = self.shops
             .shop
             .validate_buy_with_coin(
-                self.shop_catalog.as_ref(),
+                self.shops.shop_catalog.as_ref(),
                 self.silver.bag_silver(),
                 coin_balance,
                 buy_idx,
@@ -870,7 +892,7 @@ impl GameSession {
         if self.local_player_dw_id().is_none() {
             return Err(ShopError::Disconnected);
         }
-        self.shop.validate_open()?;
+        self.shops.shop.validate_open()?;
         let session = self.items.as_ref().ok_or(ShopError::ItemsNotConfigured)?;
         let placed = session
             .inventory
@@ -895,7 +917,7 @@ impl GameSession {
         if self.local_player_dw_id().is_none() {
             return Err(ShopError::Disconnected);
         }
-        self.shop.validate_open()?;
+        self.shops.shop.validate_open()?;
         let session = self.items.as_ref().ok_or(ShopError::ItemsNotConfigured)?;
         let pkt = mode.to_packet(room, x, y)?;
         let view = session

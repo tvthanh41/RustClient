@@ -441,20 +441,26 @@ impl GameSession {
             entity.tong_title.clone()
         };
         let pk_value = i32::from(self.sim.world.local_pk_state().pk_value().unwrap_or(0));
-        let school_points = self.quest.task_value(0x150);
+        let school_points = self.quest_subsystems.quest.task_value(0x150);
         let cultural = cultural_name(self.local_cultural()).to_string();
-        let realm_stars = self.quest.task_value(0xdb6);
-        let military_rank_idx = i32::from(self.quest.task_value(0x2c0) as i8).abs();
+        let realm_stars = self.quest_subsystems.quest.task_value(0xdb6);
+        let military_rank_idx =
+            i32::from(self.quest_subsystems.quest.task_value(0x2c0) as i8).abs();
         let military_rank = military_rank_name(military_rank_idx).to_string();
-        let merit = self.quest.task_value(0x2bd).saturating_abs();
+        let merit = self
+            .quest_subsystems
+            .quest
+            .task_value(0x2bd)
+            .saturating_abs();
         let true_qi = self
+            .quest_subsystems
             .quest
             .task_value(0xb76)
-            .saturating_add(self.quest.task_value(0xb83))
-            .saturating_add(self.quest.task_value(0xb84))
-            .saturating_add(self.quest.task_value(0xb85))
-            .saturating_add(self.quest.task_value(0xb86));
-        let school_prestige = self.quest.task_value(0xe13);
+            .saturating_add(self.quest_subsystems.quest.task_value(0xb83))
+            .saturating_add(self.quest_subsystems.quest.task_value(0xb84))
+            .saturating_add(self.quest_subsystems.quest.task_value(0xb85))
+            .saturating_add(self.quest_subsystems.quest.task_value(0xb86));
+        let school_prestige = self.quest_subsystems.quest.task_value(0xe13);
         let mut titles: Vec<(u32, String)> = entity
             .owned_titles
             .iter()
@@ -507,15 +513,15 @@ impl GameSession {
     /// Read-only F3 Tab 2 (`KUiPlayerPetPad`) snapshot decoded from `KPlayerTask` + `0x75c5`.
     #[must_use]
     pub fn pet_summary(&self) -> PetRosterView {
-        let lingli = self.quest.task_value(2560) / 100;
-        let secondary_stat = self.quest.task_value(1535) / 100;
-        let active_raw = self.quest.task_value(2912);
+        let lingli = self.quest_subsystems.quest.task_value(2560) / 100;
+        let secondary_stat = self.quest_subsystems.quest.task_value(1535) / 100;
+        let active_raw = self.quest_subsystems.quest.task_value(2912);
         let active_slot = (0..5).contains(&active_raw).then_some(active_raw as usize);
         let innate_skill_level = self.sim.world.local_skills.base_level(0x75c5).unwrap_or(0);
 
         let mut pets = Vec::new();
         for slot in 0..5usize {
-            let meta = self.quest.task_value(2907 + slot as u16) as u32;
+            let meta = self.quest_subsystems.quest.task_value(2907 + slot as u16) as u32;
             let template_id = (meta & 0xffff) as u16;
             if template_id == 0 {
                 continue;
@@ -525,14 +531,20 @@ impl GameSession {
             let mut name_bytes = [0u8; 16];
             let (words, _) = name_bytes.as_chunks_mut::<4>();
             for (word_idx, dst) in words.iter_mut().enumerate() {
-                let word = self.quest.task_value(2861 + (4 * slot + word_idx) as u16) as u32;
+                let word =
+                    self.quest_subsystems
+                        .quest
+                        .task_value(2861 + (4 * slot + word_idx) as u16) as u32;
                 *dst = word.to_le_bytes();
             }
             let name = decode_pet_name(&name_bytes);
 
             let mut assist_skills = Vec::new();
             for idx in 0..4usize {
-                let packed = self.quest.task_value(2882 + (4 * slot + idx) as u16) as u32;
+                let packed = self
+                    .quest_subsystems
+                    .quest
+                    .task_value(2882 + (4 * slot + idx) as u16) as u32;
                 let skill_id = (packed >> 8) as u16;
                 let level = (packed & 0xff) as u8;
                 if skill_id > 0 && level > 0 {
@@ -540,7 +552,7 @@ impl GameSession {
                 }
             }
 
-            let stats_packed = self.quest.task_value(2902 + slot as u16) as u32;
+            let stats_packed = self.quest_subsystems.quest.task_value(2902 + slot as u16) as u32;
             let stat0 = (stats_packed & 0xffff) as u16;
             let stat1 = ((stats_packed >> 16) & 0xffff) as u16;
             let template_name = self.pet_templates.get(template_id).map(str::to_owned);

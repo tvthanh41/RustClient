@@ -111,12 +111,15 @@ fn resolve_show_chat_text(table: &StringResourceTable, p: &S2cPlayerShowChat) ->
 impl GameSession {
     /// Drains queued `S2C 0x28` `msg_type 6/7` and `DoScript` audio events (public API for `FEAT-15` / `jx2-screens` audio wiring).
     pub fn drain_audio_effects(&mut self) -> Vec<ShowChatAudioEvent> {
-        self.pending_audio_effects.drain(..).collect()
+        self.parity_events.pending_audio_effects.drain(..).collect()
     }
 
     /// Drains queued non-`EquipShop` `S2C 0x28/08` `DoScriptAction`s (consumed by `TASK-15-31-01` in `host.rs`).
     pub fn drain_do_script_actions(&mut self) -> Vec<DoScriptAction> {
-        self.pending_do_script_actions.drain(..).collect()
+        self.parity_events
+            .pending_do_script_actions
+            .drain(..)
+            .collect()
     }
 
     fn apply_do_script(&mut self, script: &str) {
@@ -126,12 +129,13 @@ impl GameSession {
         match action {
             DoScriptAction::OpenEquipShop { shop_id, title } => {
                 self.npc_dialog.clear_all();
-                self.shop.close_local();
+                self.shops.shop.close_local();
                 self.storage.close_local();
-                self.equip_shop.open(shop_id, title);
+                self.shops.equip_shop.open(shop_id, title);
             }
             DoScriptAction::PlaySound { sound_id } => {
-                self.pending_audio_effects
+                self.parity_events
+                    .pending_audio_effects
                     .push_back(ShowChatAudioEvent::PlaySound { path: sound_id });
             }
             DoScriptAction::SystemMessage { text } => {
@@ -141,7 +145,9 @@ impl GameSession {
                 }
             }
             other => {
-                self.pending_do_script_actions.push_back(other);
+                self.parity_events
+                    .pending_do_script_actions
+                    .push_back(other);
             }
         }
     }
@@ -346,13 +352,15 @@ impl GameSession {
             // S2C 0x7a is BattleReportSync (`CDC 0x7c` -> `KUiBattle`), never EquipShop;
             // see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §1.
             ServerPacket::BattleReportSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::BattleReportSync(p.clone()));
             }
             ServerPacket::DoScript(p) => {
                 let mut payload = jx2_data::utf8_to_tcvn3(&p.script);
                 payload.push(0);
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::BattleReportSync(S2cBattleReportSync::new(
                         payload,
                     )));
@@ -365,7 +373,9 @@ impl GameSession {
                 self.common_input = Some(CommonInputView::from_packet(p));
             }
             ServerPacket::SyncTaskValue(p) => {
-                self.quest.set_task_value(p.task_id, p.value);
+                self.quest_subsystems
+                    .quest
+                    .set_task_value(p.task_id, p.value);
                 self.sim.world.apply_meridian_task(p.task_id, p.value);
                 self.sim.world.apply_fair_task(p.task_id, p.value);
                 if p.task_id == 0x602 {
@@ -374,46 +384,60 @@ impl GameSession {
             }
             ServerPacket::FriendRelationSync(p) => {
                 self.friends.apply_friend_relation_sync(p);
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::FriendRelationSync(p.clone()));
             }
             ServerPacket::MailOperation(p) => {
                 if let Some(ev) = jx2_social::S2cMailEvent::from_wire(p) {
                     self.mail.apply_mail_event(&ev);
                 }
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::MailOperation(p.clone()));
             }
             ServerPacket::MasterPrenticeSync(p) => {
                 let local_name = self.local_player_name().map(str::to_owned);
                 let state = self
+                    .master_prentice_session
                     .master_prentice
                     .get_or_insert_with(MasterPrenticeState::default);
                 let prev_ctrl = state.control_refresh_count;
                 state.apply_packet(p, local_name.as_deref());
                 if state.control_refresh_count != prev_ctrl {
-                    self.master_prentice_control_epoch =
-                        self.master_prentice_control_epoch.wrapping_add(1);
+                    self.master_prentice_session.master_prentice_control_epoch = self
+                        .master_prentice_session
+                        .master_prentice_control_epoch
+                        .wrapping_add(1);
                 }
-                self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
+                self.master_prentice_session.master_prentice_epoch = self
+                    .master_prentice_session
+                    .master_prentice_epoch
+                    .wrapping_add(1);
             }
             ServerPacket::GTaskStateSync(p) => {
-                self.quest
+                self.quest_subsystems
+                    .quest
                     .set_gtask_state(p.category, p.slot_id, p.state_flag);
                 if p.state_flag == 0 {
-                    self.quest.prune_unmatched_progress(&self.quest_catalog);
+                    self.quest_subsystems
+                        .quest
+                        .prune_unmatched_progress(&self.quest_subsystems.quest_catalog);
                 }
             }
             ServerPacket::TaskProgressText(p) => {
                 if p.msg_id == S2cTaskProgressText::QUEST_PROGRESS_MSG_ID {
-                    self.quest.update_progress_text(&p.text);
+                    self.quest_subsystems.quest.update_progress_text(&p.text);
                 }
                 self.push_resolved_system_message(p.msg_id, &[&p.text]);
             }
             ServerPacket::TaskProgressPacked(p) => {
                 if p.msg_id == S2cTaskProgressPacked::QUEST_PROGRESS_MSG_ID {
-                    self.quest
-                        .update_target_progress(&p.target_name, p.cur_val, p.max_val);
+                    self.quest_subsystems.quest.update_target_progress(
+                        &p.target_name,
+                        p.cur_val,
+                        p.max_val,
+                    );
                 }
                 self.push_resolved_system_message(
                     p.msg_id,
@@ -487,7 +511,7 @@ impl GameSession {
                         _ => {}
                     }
                 }
-                self.pending_open_ui.push_back(*p);
+                self.parity_events.pending_open_ui.push_back(*p);
             }
             ServerPacket::LifeSkillSync(p) => {
                 self.life_skills.apply_sync(*p);
@@ -513,14 +537,15 @@ impl GameSession {
             }
             ServerPacket::OpenSaleSync(p) => {
                 let valid_shop = self
+                    .shops
                     .shop_catalog
                     .as_ref()
                     .is_none_or(|catalog| usize::from(p.shop_id) < catalog.shop_count());
                 if valid_shop {
                     self.close_npc_dialog_local();
                     self.storage.close_local();
-                    self.equip_shop.close_local();
-                    self.shop.on_open_sale(p.shop_id, p.price_rate);
+                    self.shops.equip_shop.close_local();
+                    self.shops.shop.on_open_sale(p.shop_id, p.price_rate);
                 }
             }
             ServerPacket::IdentifyItemSync(p) => {
@@ -528,8 +553,8 @@ impl GameSession {
             }
             ServerPacket::OpenStoreBoxSync(p) => {
                 self.close_npc_dialog_local();
-                self.shop.close_local();
-                self.equip_shop.close_local();
+                self.shops.shop.close_local();
+                self.shops.equip_shop.close_local();
                 self.storage.on_open_store_box(p.box_state);
             }
             ServerPacket::BoxOperationSync(p) => {
@@ -587,59 +612,72 @@ impl GameSession {
                 tracing::debug!(param = p.param, "S2C 0x66 system message");
                 let text = format_system_message_param(p.param, &p.text);
                 self.chat.push_system_message(text.clone());
-                self.system_message_events.push_back(SystemMessageEvent {
-                    param: p.param,
-                    text,
-                });
+                self.parity_events
+                    .system_message_events
+                    .push_back(SystemMessageEvent {
+                        param: p.param,
+                        text,
+                    });
             }
             ServerPacket::PlayerFactionSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::PlayerFactionSync(*p));
             }
             ServerPacket::NpcBattleStateSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::NpcBattleStateSync(*p));
             }
             ServerPacket::NotifyBig(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::NotifyBig(*p));
             }
             ServerPacket::AttributeSetSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::AttributeSetSync(*p));
                 // Forward S2C 0x70 into WorldSync::on_attribute_set_sync so packed 32-bit
                 // cooldown/speed slots reach WorldState::entity_attrs.
                 let _ = self.sim.apply_decoded_server_packet(packet);
             }
             ServerPacket::TongBaseRefresh(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::TongBaseRefresh(*p));
                 self.refresh_guild_base_on_tong_refresh();
             }
             ServerPacket::ServerGateMessageSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::ServerGateMessageSync(p.as_ref().clone()));
             }
             ServerPacket::AntiAddictionSync(p) => {
                 self.sim.apply_decoded_server_packet(packet);
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::AntiAddictionSync(*p));
             }
             ServerPacket::PlayerSaveBlobSync(p) => {
                 self.sim.apply_decoded_server_packet(packet);
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::PlayerSaveBlobSync(p.clone()));
             }
             ServerPacket::SubsystemDataSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::SubsystemDataSync(p.as_ref().clone()));
             }
             ServerPacket::UiNoticeSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::UiNoticeSync(p.clone()));
             }
             ServerPacket::GTaskNotify(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::GTaskNotify(*p));
             }
             ServerPacket::InteractiveRequest(_)
@@ -647,17 +685,20 @@ impl GameSession {
             | ServerPacket::InteractiveCleanSync(_)
             | ServerPacket::InteractiveFlagSync(_) => self.on_interactive_packet(packet),
             ServerPacket::IbShopSortListSync(p) => {
-                self.ib_shop.apply_sort_list(p);
-                self.parity_s2c_events
+                self.shops.ib_shop.apply_sort_list(p);
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::IbShopSortListSync(p.clone()));
             }
             ServerPacket::IbShopPageSync(p) => {
-                self.ib_shop.apply_page_sync(p);
-                self.parity_s2c_events
+                self.shops.ib_shop.apply_page_sync(p);
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::IbShopPageSync(p.clone()));
             }
             ServerPacket::OpenIbShopSync(p) => {
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::OpenIbShop(*p));
             }
             ServerPacket::SystemMessageFormat2(p) => {
@@ -697,11 +738,11 @@ impl GameSession {
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
         self.follow_target_dw_id = None;
-        self.pending_wayout_sel_chain = None;
-        self.pending_wayout_npc = None;
+        self.cross_map_nav.pending_wayout_sel_chain = None;
+        self.cross_map_nav.pending_wayout_npc = None;
         self.pending_waypoint_sync = None;
-        self.last_automove_pos = None;
-        self.automove_stuck_ticks = 0;
+        self.automation.last_automove_pos = None;
+        self.automation.automove_stuck_ticks = 0;
         self.cmd_emitter.reset();
         self.npc_dialog.clear_all();
         self.common_input = None;
@@ -709,21 +750,21 @@ impl GameSession {
         let ok = self.sim.apply_decoded_server_packet(packet);
         match new_map_id.and_then(|id| self.auto_move.advance_cross_map_on_map_change(id)) {
             Some(CrossMapAdvance::NextHop) => {
-                self.pending_cross_map_resume =
+                self.cross_map_nav.pending_cross_map_resume =
                     new_map_id.map(|map_id| PendingCrossMapResume::NextHop { map_id });
             }
             Some(CrossMapAdvance::ArrivedFinalMap { dest_mps }) => {
                 if let Some(dest_mps) = dest_mps {
-                    self.pending_cross_map_resume = new_map_id
+                    self.cross_map_nav.pending_cross_map_resume = new_map_id
                         .map(|map_id| PendingCrossMapResume::FinalWalk { map_id, dest_mps });
                 } else {
-                    self.pending_cross_map_resume = None;
-                    self.cross_map_owner_dw_id = None;
+                    self.cross_map_nav.pending_cross_map_resume = None;
+                    self.cross_map_nav.cross_map_owner_dw_id = None;
                 }
             }
             Some(CrossMapAdvance::UnexpectedMap) | None => {
-                self.pending_cross_map_resume = None;
-                self.cross_map_owner_dw_id = None;
+                self.cross_map_nav.pending_cross_map_resume = None;
+                self.cross_map_nav.cross_map_owner_dw_id = None;
                 if self.auto_move.is_active() || self.auto_move.cross_map_plan().is_some() {
                     self.auto_move.cancel();
                 }
@@ -817,11 +858,13 @@ impl GameSession {
                         match effect {
                             ShowChatSideEffect::Noop => {}
                             ShowChatSideEffect::PlayMusic { path, looped } => {
-                                self.pending_audio_effects
+                                self.parity_events
+                                    .pending_audio_effects
                                     .push_back(ShowChatAudioEvent::PlayMusic { path, looped });
                             }
                             ShowChatSideEffect::PlaySound { path } => {
-                                self.pending_audio_effects
+                                self.parity_events
+                                    .pending_audio_effects
                                     .push_back(ShowChatAudioEvent::PlaySound { path });
                             }
                             ShowChatSideEffect::DoScript(script) => {
@@ -934,7 +977,8 @@ impl GameSession {
                     action_id: p.action_id,
                     requester_id: p.requester_id,
                 });
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::InteractiveRequest(*p));
             }
             ServerPacket::InteractiveResponse(p) => {
@@ -950,7 +994,8 @@ impl GameSession {
                 {
                     self.interactive.pending_request = None;
                 }
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::InteractiveResponse(*p));
             }
             ServerPacket::InteractiveCleanSync(p) => {
@@ -965,7 +1010,8 @@ impl GameSession {
                 }) {
                     self.interactive.active_pair = None;
                 }
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::InteractiveCleanSync(*p));
             }
             ServerPacket::InteractiveFlagSync(p) => {
@@ -983,7 +1029,8 @@ impl GameSession {
                         entity.entity_flags &= !0x2000_0000;
                     }
                 }
-                self.parity_s2c_events
+                self.parity_events
+                    .parity_s2c_events
                     .push_back(ParityS2cEvent::InteractiveFlagSync(*p));
             }
             _ => unreachable!("only interactive packets are routed here"),

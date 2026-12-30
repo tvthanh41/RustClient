@@ -709,14 +709,14 @@ fn panel_state_predicates_match_open_and_closed_views() {
         jx2_social::GuildPanelView::MemberSummary { .. }
     ));
 
-    session.shop.on_open_sale(12, 100);
+    session.shops.shop.on_open_sale(12, 100);
     assert!(session.is_merchant_shop_open());
     assert!(session.merchant_shop_view().is_open);
     session.close_shop_local();
     assert!(!session.is_merchant_shop_open());
     assert!(!session.merchant_shop_view().is_open);
 
-    session.equip_shop.open(7, "EquipShop".to_string());
+    session.shops.equip_shop.open(7, "EquipShop".to_string());
     assert!(session.is_equip_shop_open());
     assert!(session.equip_shop_view().is_open);
     session.close_equip_shop_local();
