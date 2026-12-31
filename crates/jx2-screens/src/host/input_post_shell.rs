@@ -528,9 +528,13 @@ impl ScreenHost {
             ) {
                 result.redraw = true;
             }
-            if result.closed.is_some_and(quest_log::is_quest_log_hash)
-                || result.opened.is_some_and(quest_log::is_quest_log_hash)
-            {
+            if result.opened.is_some_and(quest_log::is_quest_log_hash) {
+                world.social.quest_ui = quest_log::QuestLogUiState::default();
+                world
+                    .social
+                    .quest_ui
+                    .ensure_selection(&world.sim.session.quest_log_view());
+            } else if result.closed.is_some_and(quest_log::is_quest_log_hash) {
                 world.social.quest_ui = quest_log::QuestLogUiState::default();
             } else if result.closed == Some(quest_log::LEGACY_TASK_CANCEL_HASH) {
                 world.social.quest_ui.pending_cancel_task_id = None;
@@ -608,12 +612,19 @@ impl ScreenHost {
                     result.redraw = true;
                 } else {
                     let quest_view = world.sim.session.quest_log_view();
+                    let can_view = world
+                        .social
+                        .quest_ui
+                        .show_acceptable_tab
+                        .then(|| world.sim.session.acceptable_quests_view());
                     if quest_log::handle_quest_log_scroll(
                         &self.shell,
                         &quest_view,
+                        can_view.as_ref(),
                         self.last_cursor,
                         *delta_y,
-                        &mut world.social.quest_ui.scroll_offset,
+                        &mut world.social.quest_ui,
+                        metrics,
                     ) {
                         result.consumed = true;
                         result.redraw = true;

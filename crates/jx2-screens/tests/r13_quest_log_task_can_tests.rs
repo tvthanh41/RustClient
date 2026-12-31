@@ -22,6 +22,14 @@ const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (800, 600);
 
 fn item_vfs() -> Arc<VirtualFileSystem> {
+    fixture_vfs(
+        ["update_c.pak", "ui.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied()),
+    )
+}
+
+fn fixture_vfs(archives: impl IntoIterator<Item = &'static str>) -> Arc<VirtualFileSystem> {
     let client_path = Path::new(REAL_CLIENT_DIR);
     assert!(
         client_path.exists(),
@@ -29,10 +37,7 @@ fn item_vfs() -> Arc<VirtualFileSystem> {
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in ["update_c.pak", "ui.pak"]
-        .into_iter()
-        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
-    {
+    for pak_name in archives {
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
@@ -134,6 +139,13 @@ fn bind_local_player(host: &mut ScreenHost) {
 }
 
 fn legacy_pak_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
+    legacy_pak_host_with_detail_height(vfs, None)
+}
+
+fn legacy_pak_host_with_detail_height(
+    vfs: &Arc<VirtualFileSystem>,
+    detail_height: Option<i32>,
+) -> ScreenHost {
     let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
     let source = open_legacy_sprite_source(&data_dir)
         .expect("open_legacy_sprite_source")
@@ -154,7 +166,14 @@ fn legacy_pak_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
             load_layout_from_pak(qframe_pak, LEGACY_F11_QUEST_FRAME_HASH).expect("load 0x30cd8627");
         let qpage =
             load_layout_from_pak(qpage_pak, LEGACY_F11_QUEST_PAGE_HASH).expect("load 0x617a4d01");
-        docs.push(compose_legacy_quest_log_layout(&qframe, &qpage));
+        let mut quest_layout = compose_legacy_quest_log_layout(&qframe, &qpage);
+        if let Some(height) = detail_height {
+            let detail = quest_layout.index_of("MsgBox_TaskStep").unwrap();
+            quest_layout.sections[detail]
+                .explicit
+                .insert("Height", jx2_ui::RawValue::text(height.to_string()));
+        }
+        docs.push(quest_layout);
 
         let qcancel_pak = archives
             .iter()
@@ -174,10 +193,6 @@ fn legacy_pak_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
     shell.set_sprite_dimensions(Box::new(source));
     let mut host = world_host(vfs, shell);
     bind_local_player(&mut host);
-    host.world_session_mut()
-        .expect("world session")
-        .attach_quest_catalog_from_vfs(vfs)
-        .expect("attach_quest_catalog_from_vfs");
     host
 }
 
@@ -407,6 +422,15 @@ fn f11_selecting_new_quest_resets_detail_scroll_and_list_scroll_button_advances(
     let vfs = item_vfs();
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = legacy_pak_host(&vfs);
+    host.world_session_mut()
+        .unwrap()
+        .quest_catalog_mut()
+        .insert_main_event_desc(
+            700,
+            std::iter::repeat_n("Follow the path to the bridge.", 18)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
 
     for id in 700u16..712 {
         host.world_session_mut()
@@ -532,6 +556,122 @@ fn f11_selecting_new_quest_resets_detail_scroll_and_list_scroll_button_advances(
         .min_by_key(|t| t.rect.y)
         .expect("top visible row after ListIndex_Scroll_Btn click");
     assert_eq!(top_row_after.text.as_ref(), "MAIN 700 - IN PROGRESS");
+}
+
+#[test]
+fn f11_open_auto_selects_legacy_beginner_quest_with_brief_and_yellow_step() {
+    let vfs = fixture_vfs(["update_c.pak", "settings.pak", "ui.pak", "image.pak"]);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = legacy_pak_host(&vfs);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 1,
+            value: 100,
+        }),
+    );
+    let view = host.world_session().unwrap().quest_log_view();
+    let beginner = view
+        .entries
+        .iter()
+        .find(|entry| entry.task_value_id == Some(1))
+        .expect("beginner quest projected from the mounted archives");
+    assert!(!beginner.description.trim().is_empty());
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F11, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F11_QUEST_FRAME_HASH)
+    );
+    let (_, detail_area, _) =
+        widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "MsgBox_TaskStep");
+    let draw = host.draw_list(12, &metrics);
+    let detail_text = |label: &str| {
+        draw.texts()
+            .find(|text| {
+                text.text.as_ref() == label
+                    && !text.scissor.is_empty()
+                    && text.scissor.intersect(&detail_area) == text.scissor
+            })
+            .unwrap_or_else(|| panic!("missing quest detail: {label}"))
+    };
+    detail_text("Nhiệm vụ hướng dẫn Tân Thủ");
+    detail_text(&beginner.description);
+    assert_eq!(detail_text("*Bái kiến Dã Tẩu.").color, [255, 255, 0]);
+}
+
+#[test]
+fn f11_long_description_expands_preserves_color_tags_and_scrolls_by_wheel() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = legacy_pak_host(&vfs);
+    let tagged_line = "<color=yellow>Follow the path past the bridge.</color>";
+    let description = std::iter::repeat_n(tagged_line, 18)
+        .collect::<Vec<_>>()
+        .join("<enter>");
+    let catalog = host.world_session_mut().unwrap().quest_catalog_mut();
+    catalog.insert_main_event(
+        700,
+        MainEventDef {
+            title: "Bridge Crossing".to_string(),
+            finish_step: 3,
+        },
+    );
+    catalog.insert_main_event_desc(700, description.clone());
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 700,
+            value: 1,
+        }),
+    );
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F11, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F11_QUEST_FRAME_HASH)
+    );
+    let (_, detail_area, center) =
+        widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "MsgBox_TaskStep");
+    let draw = host.draw_list(12, &metrics);
+    let before = draw
+        .texts()
+        .find(|text| text.text.as_ref() == description)
+        .expect("description retains original rich-text markup");
+    assert_eq!(before.rect.height, 18 * 16 + 4);
+    assert_eq!(before.v_align, 0);
+    assert_eq!(before.scissor, before.rect.intersect(&detail_area));
+
+    host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (center.x as f32, center.y as f32),
+            physical: (f64::from(center.x), f64::from(center.y)),
+        },
+        20,
+        &metrics,
+    );
+    let wheel = host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        },
+        21,
+        &metrics,
+    );
+    assert!(wheel.consumed && wheel.redraw);
+    let scrolled = host.draw_list(22, &metrics);
+    let after = scrolled
+        .texts()
+        .find(|text| text.text.as_ref() == description)
+        .expect("description still visible after scrolling");
+    assert_eq!(after.rect.y, before.rect.y - 20);
+    let list_row_y = |draw: &jx2_ui::DrawList| {
+        draw.texts()
+            .find(|text| text.text.as_ref() == "Bridge Crossing - IN PROGRESS")
+            .expect("quest list row visible")
+            .rect
+            .y
+    };
+    assert_eq!(list_row_y(&scrolled), list_row_y(&draw));
 }
 
 fn configure_cross_map_100_to_200(host: &mut ScreenHost) {
@@ -836,49 +976,7 @@ fn f11_help_shifts_detail_action_hit_testing_with_rendered_buttons() {
         &metrics,
     );
 
-    // Scrolling detail up must keep hit-testing clipped below the F11 HELP header band.
-    let (_, _, scroll_down2_center) =
-        widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "BtnScrollDown2");
-    for t in 0..7u32 {
-        click_point(&mut host, scroll_down2_center, 50 + t * 2, &metrics);
-    }
-    let help_rect = draw_with_help
-        .texts()
-        .find(|t| t.text.contains("F11 HELP:"))
-        .expect("F11 HELP header drawn")
-        .rect;
-    let help_band_y = help_rect.y + help_rect.height / 2;
-    let help_band_res = host.handle_input(
-        &mouse_down((cancel_rect_after.x as f32 + 10.0, help_band_y as f32)),
-        70,
-        &metrics,
-    );
-    assert_ne!(
-        help_band_res.opened,
-        Some(LEGACY_TASK_CANCEL_HASH),
-        "help header band must not hit scrolled buttons"
-    );
-    assert!(!host.world_session().unwrap().has_active_cross_map_plan());
-    let _ = host.handle_input(
-        &mouse_up((cancel_rect_after.x as f32 + 10.0, help_band_y as f32)),
-        71,
-        &metrics,
-    );
-
-    // Reset detail scroll back to top and click the shifted rendered buttons.
-    let (_, _, scroll_up2_center) =
-        widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "BtnScrollUp2");
-    for t in 0..7u32 {
-        click_point(&mut host, scroll_up2_center, 80 + t * 2, &metrics);
-    }
-    let draw_reset = host.draw_list(100, &metrics);
-    let go_live_center = draw_reset
-        .texts()
-        .find(|t| t.text.as_ref().starts_with("GO TO:"))
-        .expect("GO TO drawn at reset scroll")
-        .rect
-        .center();
-    assert_eq!(go_live_center, go_rect_after.center());
+    let go_live_center = go_rect_after.center();
 
     let go_click = host.handle_input(
         &mouse_down((go_live_center.x as f32, go_live_center.y as f32)),
@@ -913,5 +1011,66 @@ fn f11_help_shifts_detail_action_hit_testing_with_rendered_buttons() {
         cancel_click.opened,
         Some(LEGACY_TASK_CANCEL_HASH),
         "shifted CANCEL QUEST rect must hit OpenCancelModal"
+    );
+}
+
+#[test]
+fn f11_scrolled_cancel_button_only_hits_below_help_band() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    // Leave one 20 px scroll row under the header so the 24 px button straddles the clip edge.
+    let mut host = legacy_pak_host_with_detail_height(&vfs, Some(40));
+    setup_cancellable_gtask_with_action_point(&mut host, 951, "Clipped Help Quest");
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F11, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F11_QUEST_FRAME_HASH)
+    );
+    let (_, _, help_center) = widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "BtnHelp");
+    click_point(&mut host, help_center, 20, &metrics);
+    assert!(!host
+        .draw_list(22, &metrics)
+        .texts()
+        .any(|t| t.text.as_ref() == "CANCEL QUEST"));
+
+    let (_, _, scroll_down_center) =
+        widget_rect_and_center(&host, LEGACY_F11_QUEST_FRAME_HASH, "BtnScrollDown2");
+    for step in 0..12 {
+        click_point(&mut host, scroll_down_center, 30 + step * 2, &metrics);
+    }
+    let scrolled = host.draw_list(55, &metrics);
+    let help = scrolled
+        .texts()
+        .find(|t| t.text.starts_with("F11 HELP:"))
+        .expect("help header drawn after scrolling");
+    let cancel = scrolled
+        .texts()
+        .find(|t| t.text.as_ref() == "CANCEL QUEST")
+        .expect("scrolling brings the cancel button into view");
+    let clipped_part = cancel.rect.intersect(&help.rect);
+    assert!(
+        !clipped_part.is_empty(),
+        "the scrolled button must overlap the help band"
+    );
+    assert_eq!(cancel.scissor.y, help.rect.bottom());
+
+    let clipped = clipped_part.center();
+    let clipped_cursor = (clipped.x as f32, clipped.y as f32);
+    assert_ne!(
+        host.handle_input(&mouse_down(clipped_cursor), 60, &metrics)
+            .opened,
+        Some(LEGACY_TASK_CANCEL_HASH),
+        "the help band must clip the cancel hitbox"
+    );
+    assert!(!host.world_session().unwrap().has_active_cross_map_plan());
+    let _ = host.handle_input(&mouse_up(clipped_cursor), 61, &metrics);
+
+    let visible = cancel.scissor.center();
+    let visible_cursor = (visible.x as f32, visible.y as f32);
+    assert_eq!(
+        host.handle_input(&mouse_down(visible_cursor), 70, &metrics)
+            .opened,
+        Some(LEGACY_TASK_CANCEL_HASH),
+        "the visible part of the scrolled cancel button must open the modal"
     );
 }

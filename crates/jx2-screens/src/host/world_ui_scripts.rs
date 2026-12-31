@@ -970,12 +970,26 @@ impl ScreenHost {
                 quest_log::SCRIPT_QUEST_HELP => {
                     world.social.quest_ui.toggle_help();
                 }
-                quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP => {
-                    world.social.quest_ui.step_detail_scroll(false, 8);
-                }
-                quest_log::SCRIPT_QUEST_DETAIL_SCROLL_DOWN
+                quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP
+                | quest_log::SCRIPT_QUEST_DETAIL_SCROLL_DOWN
                 | quest_log::SCRIPT_QUEST_STEP_SCROLL => {
-                    world.social.quest_ui.step_detail_scroll(true, 8);
+                    let quest_view = world.sim.session.quest_log_view();
+                    let can_view = world
+                        .social
+                        .quest_ui
+                        .show_acceptable_tab
+                        .then(|| world.sim.session.acceptable_quests_view());
+                    let max_scroll = quest_log::detail_max_scroll(
+                        &self.shell,
+                        &quest_view,
+                        can_view.as_ref(),
+                        &world.social.quest_ui,
+                        metrics,
+                    );
+                    world.social.quest_ui.step_detail_scroll(
+                        token != quest_log::SCRIPT_QUEST_DETAIL_SCROLL_UP,
+                        max_scroll,
+                    );
                 }
                 quest_log::SCRIPT_QUEST_SCROLL_INDEX => {
                     world.social.quest_ui.toggle_acceptable_tab();

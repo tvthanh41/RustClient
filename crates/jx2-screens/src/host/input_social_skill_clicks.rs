@@ -211,6 +211,7 @@ impl ScreenHost {
                     &quest_view,
                     &world.social.quest_ui,
                     self.last_cursor,
+                    metrics,
                 ),
             )
         };

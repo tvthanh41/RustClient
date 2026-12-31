@@ -392,6 +392,7 @@ impl ScreenHost {
                             quest_view,
                             quest_can_view.as_ref(),
                             &world.social.quest_ui,
+                            metrics,
                         );
                     }
                 } else if screen.hash == quest_log::LEGACY_TASK_CANCEL_HASH {

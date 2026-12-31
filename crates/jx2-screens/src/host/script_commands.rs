@@ -451,6 +451,10 @@ impl ScreenHost {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                         }
                         world.social.quest_ui = quest_log::QuestLogUiState::default();
+                        world
+                            .social
+                            .quest_ui
+                            .ensure_selection(&world.sim.session.quest_log_view());
                     } else if result.closed == Some(quest_hash) {
                         world.social.quest_ui = quest_log::QuestLogUiState::default();
                     }
