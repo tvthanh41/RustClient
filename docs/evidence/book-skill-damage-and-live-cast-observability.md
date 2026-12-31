@@ -4,7 +4,7 @@
 - **Date** — 2026-12-31.
 - **Confidence** — Observed for the data, server disassembly, existing log and offline probes at commit `e662fdfa7285cc562fd1e234f3b7830d22a2bed7`. Derived for the effect of the client defects on presentation and the attack request. The current report's authoritative damage outcome remains open.
 - **Reproduce** — Use the read-only steps in §§1–4 and the retained probe linked in §3.
-- **Used by** — [TASK-22-104A](../tasks/FEAT-22/Task-22-104A.md), [TASK-22-104B](../tasks/FEAT-22/Task-22-104B.md), [TASK-22-105](../tasks/FEAT-22/Task-22-105.md), [TASK-22-106](../tasks/FEAT-22/Task-22-106.md).
+- **Used by** — [TASK-22-104A](../tasks/FEAT-22/Task-22-104A.md), [TASK-22-105](../tasks/FEAT-22/Task-22-105.md), [TASK-22-106](../tasks/FEAT-22/Task-22-106.md).
 
 ## 1. Installed and live test VM data
 
@@ -53,3 +53,7 @@ The existing installed log `logs/jx2-client.log` is 43,877 bytes, SHA-256 `6fdf2
 The real `451` fixture granted effective mastery 6 without a learned-skill record. With the hostile NPC 700 MPS away, the 80-tick simulation ended after movement was queued but before the first attack. A 180-tick bound passed on the same fixture. Extending the simulation window preserves the prescribed target distance and uses the session's ordinary movement timing. The test stops at the first attack for successful chases and runs the full bound after book removal.
 
 Reproduce with `cargo test -p jx2-app --test equipped_book_skills_tests book_mouse_cast_uses_invoking_slot_level`.
+
+## Addendum (2026-12-31) — Live verification and retirement of `TASK-22-104B`
+
+After `TASK-22-104A`, `TASK-22-105`, and `TASK-22-106` merged to `main` (`bf02fd8b`), the user confirmed in live play that book skill `30235` ("Hỗn Độn Trấn Nhạc Chưởng") works normally. `U-22-104-1` is closed as no longer reproducing, and the non-code live-playtest ticket `TASK-22-104B` has been retired and removed from `FEAT-22/INDEX.md`. Opt-in `jx2::combat_trace` logging from `TASK-22-104A` remains available if a live cast discrepancy recurs.
