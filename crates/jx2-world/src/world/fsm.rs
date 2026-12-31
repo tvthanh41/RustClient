@@ -90,15 +90,13 @@ impl WorldState {
         }
     }
 
-    /// Stops an active local `Walk`/`Run`/`Jump` and clears its target; clears any active `rush` on snap.
+    /// Stops voluntary movement after a position correction and preserves active attacks.
     pub fn halt_local_movement(&mut self, key: EntityKey) {
         if matches!(
             self.entities.get(key).map(|e| e.doing),
             Some(NpcDoing::Walk | NpcDoing::Run | NpcDoing::Jump)
         ) {
             self.reset_entity_to_stand(key);
-        } else if let Some(entity) = self.entities.get_mut(key) {
-            entity.rush = None;
         }
     }
 
