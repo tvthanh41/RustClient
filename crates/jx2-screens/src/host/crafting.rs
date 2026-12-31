@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_item::{BaGuaComposeArgs, CraftCatalog};
+use jx2_item::{BaGuaComposeArgs, CraftCatalog, ItemKey};
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCatchLifeSkill, C2sComposeSilingMountBegin, C2sComposeSilingMountCancel,
     C2sItemCompose, C2sNotifyEnvelope, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
@@ -15,8 +15,8 @@ use jx2_protocol::{
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    list_spec, parse_layout, DawnUiShell, LayoutDoc, ListModel, OpenScreen, ShellResult, UiAction,
-    WidgetFlags, WndClass,
+    list_spec, parse_layout, DawnUiShell, LayoutDoc, ListModel, OpenScreen, RawValue, ShellResult,
+    UiAction, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
@@ -105,6 +105,9 @@ pub(crate) struct CraftingUiState {
     active_screen: Option<ActiveCraftScreen>,
     selected_recipe_id: u32,
     selected_gather_skill_id: u32,
+    selected_gather_recipe_index: usize,
+    last_synced_gather_selected: Option<usize>,
+    last_synced_gather_scroll: i32,
     selected_item_id: Option<u32>,
     craft_count: u16,
     bagua_compose_args: [u32; 4],
@@ -122,6 +125,9 @@ impl Default for CraftingUiState {
             active_screen: None,
             selected_recipe_id: 1,
             selected_gather_skill_id: 1,
+            selected_gather_recipe_index: 0,
+            last_synced_gather_selected: None,
+            last_synced_gather_scroll: 0,
             selected_item_id: None,
             craft_count: 1,
             bagua_compose_args: [0; 4],
@@ -145,7 +151,6 @@ struct CraftDisplaySnapshot {
     compose_price: Option<u32>,
     compose_rate_first: Option<u32>,
     gather_skill_name: String,
-    gather_exp: i32,
     gather_desc: String,
     gather_tool_names: Vec<String>,
     matched_bag_tool: Option<String>,
@@ -199,7 +204,6 @@ impl CraftingUiState {
         }
         if let Some(g) = cat.gather_skill(self.selected_gather_skill_id) {
             snap.gather_skill_name = g.name.clone();
-            snap.gather_exp = g.item_exp;
             snap.gather_desc = g.desc.clone();
         }
         snap.gather_tool_names = cat
@@ -430,6 +434,9 @@ impl CraftingUiState {
                 .is_some_and(|catalog| catalog.gather_skill(skill_id).is_some()),
         };
         if is_gather {
+            if self.selected_gather_skill_id != skill_id {
+                self.reset_gather_selection();
+            }
             self.selected_gather_skill_id = skill_id;
             self.open_craft_screen(ActiveCraftScreen::NewGather, ctx);
         } else {
@@ -521,16 +528,16 @@ impl CraftingUiState {
         true
     }
 
-    fn sync_craft_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
+    fn sync_craft_widgets(&mut self, shell: &mut DawnUiShell, session: &GameSession) {
         let Some(active) = self.active_screen else {
             return;
         };
         let (legacy, fallback) = Self::preferred_hashes_for(active);
         let snap = self.build_display_snapshot(session);
+        let selected_item_id = self.selected_item_id;
         let selected_item_label = || -> String {
             let items = collect_enhance_and_bag_items(session);
-            let found = self
-                .selected_item_id
+            let found = selected_item_id
                 .and_then(|id| items.iter().find(|(item_id, _)| *item_id == id))
                 .or_else(|| items.first());
             match found {
@@ -549,9 +556,9 @@ impl CraftingUiState {
             .iter_mut()
             .filter(|s| s.hash == legacy || s.hash == fallback)
         {
-            let banner = self.status_banner.as_deref().unwrap_or("Ready");
             match active {
                 ActiveCraftScreen::ComposeItem => {
+                    let banner = self.status_banner.as_deref().unwrap_or("Ready");
                     if !snap.compose_skill_name.is_empty() {
                         let title =
                             match snap.compose_type_name.as_deref().filter(|t| !t.is_empty()) {
@@ -600,52 +607,7 @@ impl CraftingUiState {
                     }
                 }
                 ActiveCraftScreen::NewGather => {
-                    let tool = snap
-                        .matched_bag_tool
-                        .as_ref()
-                        .or_else(|| snap.gather_tool_names.first())
-                        .map_or("No tool", String::as_str);
-                    let recipe_labels: Vec<String> = self
-                        .catalog
-                        .as_ref()
-                        .map(|c| {
-                            let matching: Vec<String> = c
-                                .recipes
-                                .iter()
-                                .filter(|r| r.belong_skill_id == self.selected_gather_skill_id)
-                                .map(|r| r.name.clone())
-                                .collect();
-                            if matching.is_empty() {
-                                c.recipes.iter().map(|r| r.name.clone()).collect()
-                            } else {
-                                matching
-                            }
-                        })
-                        .unwrap_or_default();
-                    set_text_prop(screen, "txtSkillName", &snap.gather_skill_name);
-                    set_text_prop(screen, "txtProductName", tool);
-                    set_text_prop(screen, "txtExp", &format!("Exp: {}", snap.gather_exp));
-                    set_text_prop(
-                        screen,
-                        "info_0",
-                        self.status_banner
-                            .as_deref()
-                            .or(snap.gather_map_summary.as_deref())
-                            .unwrap_or("Ready"),
-                    );
-                    set_text_prop(screen, "info_1", &snap.gather_desc);
-                    if let Some(id) = screen.tree.find("ListRecipe_List") {
-                        let model = screen.tree.widget(id).map(|w| {
-                            ListModel::new(
-                                list_spec(w).unwrap_or_default(),
-                                recipe_labels,
-                                w.absolute.height,
-                            )
-                        });
-                        if let Some(model) = model {
-                            screen.set_list_model(id, model);
-                        }
-                    }
+                    self.sync_new_gather_widgets(screen, session, &snap)
                 }
                 ActiveCraftScreen::SwordCollector => {
                     let label = selected_item_label();
@@ -661,6 +623,7 @@ impl CraftingUiState {
                     }
                 }
                 ActiveCraftScreen::ComposeMount => {
+                    let banner = self.status_banner.as_deref().unwrap_or("Ready");
                     let label = selected_item_label();
                     set_widget_visible(screen, "ImgEffect", false);
                     set_text_prop(
@@ -691,6 +654,7 @@ impl CraftingUiState {
                     }
                 }
                 ActiveCraftScreen::BaguaCompose => {
+                    let banner = self.status_banner.as_deref().unwrap_or("Ready");
                     let label = selected_item_label();
                     set_text_prop(screen, "txtItemName", &label);
                     set_text_prop(screen, "txtDescription", banner);
@@ -729,6 +693,7 @@ impl CraftingUiState {
                     | COMPOSE_MOUNT_PANEL_HASH
                     | BAGUA_COMPOSE_PANEL_HASH
             ) {
+                let banner = self.status_banner.as_deref().unwrap_or("Ready");
                 set_text_prop(screen, "txtTitle", banner);
                 set_text_prop(screen, "txtCaption", banner);
             }
@@ -738,7 +703,209 @@ impl CraftingUiState {
         }
     }
 
-    /// Mirrors `KUiNewGather` (`0x006cb4a0`): swaps `BtnStartGather`/`BtnStopGather` at shared rect `(143,370,68,19)`.
+    fn reset_gather_selection(&mut self) {
+        self.selected_gather_recipe_index = 0;
+        self.last_synced_gather_selected = None;
+        self.last_synced_gather_scroll = 0;
+    }
+
+    fn sync_gather_recipe_list(
+        &mut self,
+        screen: &mut OpenScreen,
+        labels: Vec<String>,
+    ) -> Option<usize> {
+        let list_id = screen.tree.find("ListRecipe_List")?;
+        let widget = screen.tree.widget(list_id)?;
+        let bar_id = screen.tree.find("ListRecipe_Scroll");
+        let bar_pos = bar_id
+            .and_then(|id| screen.scrolls().model(id))
+            .map(|model| model.pos);
+        let existing = screen.tree.list_model(list_id);
+        let mut selected = self.last_synced_gather_selected;
+        if let Some(model) = existing {
+            if model.selected != self.last_synced_gather_selected {
+                selected = model.selected;
+                if let Some(index) = selected {
+                    self.selected_gather_recipe_index = index;
+                }
+            }
+        }
+        let mut model = ListModel::new(
+            list_spec(widget).unwrap_or_default(),
+            labels,
+            widget.absolute.height,
+        );
+        model.selected = selected.and_then(|_| {
+            let index = self
+                .selected_gather_recipe_index
+                .min(model.len().checked_sub(1)?);
+            self.selected_gather_recipe_index = index;
+            Some(index)
+        });
+        let pos = bar_pos
+            .filter(|&pos| pos != self.last_synced_gather_scroll)
+            .or_else(|| existing.map(|model| model.scroll.pos))
+            .unwrap_or(0);
+        model.scroll.set_pos(pos);
+        let (max, page, pos) = (model.scroll.max, model.scroll.page, model.scroll.pos);
+        self.last_synced_gather_selected = model.selected;
+        self.last_synced_gather_scroll = pos;
+        screen.set_list_model(list_id, model);
+        if let Some(bar_id) = bar_id {
+            screen.set_scroll_range(bar_id, 0, max, page, pos, None);
+        }
+        self.last_synced_gather_selected
+    }
+
+    fn sync_new_gather_widgets(
+        &mut self,
+        screen: &mut OpenScreen,
+        session: &GameSession,
+        snap: &CraftDisplaySnapshot,
+    ) {
+        let (recipe_ids, labels): (Vec<_>, Vec<_>) = self
+            .catalog
+            .as_ref()
+            .into_iter()
+            .flat_map(|catalog| {
+                session
+                    .life_skill_recipes()
+                    .iter()
+                    .filter_map(|&id| catalog.recipe(id))
+                    .map(|recipe| (recipe.id, recipe.name.clone()))
+            })
+            .unzip();
+        let selected = self.sync_gather_recipe_list(screen, labels);
+
+        let skill = session.life_skills().iter().find(|entry| {
+            entry.skill_type == 0 && u32::from(entry.skill_id) == self.selected_gather_skill_id
+        });
+        let common = screen
+            .tree
+            .find("CommonString")
+            .and_then(|id| screen.tree.widget(id));
+        let common_string = |key: &str| {
+            common
+                .and_then(|widget| {
+                    widget
+                        .props
+                        .get_text(key)
+                        .or_else(|| widget.props.get_text(&format!("${key}")))
+                })
+                .filter(|value| !value.is_empty())
+                .map(|value| value.into_owned())
+        };
+        let mut skill_text = String::new();
+        let mut exp_text = String::new();
+        if let Some(entry) = skill {
+            let skill_template = common_string("GatherSkillInfo");
+            skill_text = fill_gather_template(
+                skill_template
+                    .as_deref()
+                    .unwrap_or("Kỹ năng::%s đẳng cấp:%d/%d"),
+                &[
+                    &snap.gather_skill_name,
+                    &entry.level.to_string(),
+                    &entry.max_level.to_string(),
+                ],
+            );
+            let up_exp = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.gather_up_exp(u16::from(entry.level)))
+                .unwrap_or(0);
+            let exp_template = common_string("ExpInfo");
+            exp_text = fill_gather_template(
+                exp_template.as_deref().unwrap_or("Kinh nghiệm: %d/%d"),
+                &[&entry.exp.to_string(), &up_exp.to_string()],
+            );
+        }
+        let quest_template = common_string("QuestItemGather");
+        let cannot_gather = common_string("CanNotGather");
+        set_text_prop(screen, "txtSkillName", &skill_text);
+        set_text_prop(screen, "txtExp", &exp_text);
+        set_text_prop(screen, "txtProductName", "");
+        for info in ["info_0", "info_1", "info_2", "info_3"] {
+            set_text_prop(screen, info, "");
+        }
+
+        let recipe =
+            selected.and_then(|index| self.catalog.as_ref()?.recipe(*recipe_ids.get(index)?));
+        let item_name = |key: ItemKey| {
+            session
+                .item_catalog()
+                .and_then(|catalog| catalog.get(key))
+                .map(|template| template.name())
+                .filter(|name| !name.is_empty())
+        };
+        bind_gather_object(
+            screen,
+            session,
+            "objProduct",
+            0,
+            recipe.map(|recipe| recipe.produce),
+        );
+        for (index, (object, info)) in [
+            ("objStuff_0", "info_0"),
+            ("objStuff_1", "info_1"),
+            ("objStuff_2", "info_2"),
+            ("objStuff_3", "info_3"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stuff = recipe.and_then(|recipe| recipe.stuffs.get(index));
+            bind_gather_object(screen, session, object, index, stuff.map(|stuff| stuff.key));
+            if let Some((recipe, stuff)) = recipe.zip(stuff) {
+                let key = stuff.key;
+                let fallback_name = format!("{}/{}/{}", key.genre, key.detail, key.particular);
+                let name = item_name(key).unwrap_or(&fallback_name);
+                // TODO(FEAT-22-109B): U-22-109-2 server OperationRequest(0x80) per-map drop weights
+                let status = if recipe.belong_skill_id == 50 {
+                    fill_gather_template(
+                        quest_template.as_deref().unwrap_or("Vật phẩm nhiệm vụ"),
+                        &[name],
+                    )
+                } else if skill.is_none() {
+                    fill_gather_template(
+                        cannot_gather
+                            .as_deref()
+                            .unwrap_or("Không thể thu thập bằng kỹ năng %s"),
+                        &[&snap.gather_skill_name],
+                    )
+                } else {
+                    "Chưa rõ khả năng thu thập".to_owned()
+                };
+                set_text_prop(screen, info, &format!("{name}: {status}"));
+            }
+        }
+        if let Some(recipe) = recipe {
+            let name = item_name(recipe.produce).unwrap_or(&recipe.name);
+            set_text_prop(
+                screen,
+                "txtProductName",
+                &format!("{name}[{}]", recipe.level),
+            );
+        } else {
+            let map = self
+                .status_banner
+                .as_deref()
+                .or(snap.gather_map_summary.as_deref())
+                .unwrap_or("");
+            set_text_prop(screen, "info_0", map);
+            let summary = if snap.gather_desc.is_empty() {
+                snap.matched_bag_tool
+                    .as_ref()
+                    .or_else(|| snap.gather_tool_names.first())
+                    .map_or("", String::as_str)
+            } else {
+                &snap.gather_desc
+            };
+            set_text_prop(screen, "info_1", summary);
+        }
+    }
+
+    /// Mirrors the `KUiNewGather` button swap at `0x006cb4a0`.
     fn sync_gather_buttons(&self, shell: &mut DawnUiShell) {
         if let Some(screen) = shell
             .screens_mut()
@@ -775,6 +942,45 @@ impl CraftingUiState {
         self.sync_gather_buttons(ctx.shell);
         self.sync_craft_widgets(ctx.shell, ctx.session);
         true
+    }
+}
+
+fn fill_gather_template(template: &str, args: &[&str]) -> String {
+    let mut result = String::new();
+    let mut chars = template.chars().peekable();
+    let mut args = args.iter();
+    while let Some(ch) = chars.next() {
+        if ch == '%' && matches!(chars.peek(), Some('s' | 'd')) {
+            chars.next();
+            result.push_str(args.next().copied().unwrap_or_default());
+        } else {
+            if ch == '%' && chars.peek() == Some(&'%') {
+                chars.next();
+            }
+            result.push(ch);
+        }
+    }
+    result
+}
+
+fn bind_gather_object(
+    screen: &mut OpenScreen,
+    session: &GameSession,
+    name: &str,
+    slot: usize,
+    key: Option<ItemKey>,
+) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if key.is_some() {
+        screen.set_object_box_slot(id, slot);
+    }
+    let icon = key
+        .and_then(|key| session.item_catalog()?.get(key)?.resource_path())
+        .unwrap_or_default();
+    if let Some(widget) = screen.tree.widget_mut(id) {
+        widget.props.insert("Image", RawValue::raw(icon.to_vec()));
     }
 }
 
@@ -868,6 +1074,27 @@ fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
     reparent_unlinked_to_root(&mut doc, &root_name);
     if matches!(hash, LEGACY_COMPOSE_ITEM_HASH | LEGACY_NEW_GATHER_HASH) {
         reparent_section(&mut doc, "ListRecipe_List", "ListRecipe");
+        reparent_section(&mut doc, "ListRecipe_Scroll", "ListRecipe");
+        reparent_section(&mut doc, "ListRecipe_Scroll_Btn", "ListRecipe_Scroll");
+    }
+    if hash == LEGACY_NEW_GATHER_HASH {
+        for section in doc.sections.iter_mut().filter(|section| {
+            section.name.eq_ignore_ascii_case("BtnStartGather")
+                || section.name.eq_ignore_ascii_case("BtnStopGather")
+        }) {
+            if section
+                .props()
+                .get_i32("Width")
+                .is_some_and(|width| width < 108)
+            {
+                for (key, value) in [("Left", "112"), ("Width", "108"), ("Strentch", "1")] {
+                    section.explicit.insert(key, RawValue::text(value));
+                    if let Some(resolved) = section.resolved.as_mut() {
+                        resolved.insert(key, RawValue::text(value));
+                    }
+                }
+            }
+        }
     }
     let (texts, boxes, lists, scrolls, buttons): CraftWidgetGroups<'_> = match hash {
         LEGACY_COMPOSE_ITEM_HASH => (
@@ -1207,6 +1434,9 @@ impl ParityScreenModule for CraftingUiState {
         _result: &mut ShellResult,
     ) -> bool {
         self.reconcile_open_state(ctx.shell);
+        if self.active_screen == Some(ActiveCraftScreen::NewGather) {
+            self.sync_craft_widgets(ctx.shell, ctx.session);
+        }
         false
     }
 
@@ -1229,6 +1459,7 @@ impl ParityScreenModule for CraftingUiState {
     }
 
     fn reset(&mut self) {
+        self.reset_gather_selection();
         self.compose_hud_active = false;
         self.active_screen = None;
         self.selected_item_id = None;
@@ -1423,7 +1654,6 @@ mod tests {
                 compose_price: Some(250),
                 compose_rate_first: Some(75),
                 gather_skill_name: "Mining".into(),
-                gather_exp: 12,
                 gather_desc: "Ore".into(),
                 gather_tool_names: vec!["Iron Pick".into()],
                 matched_bag_tool: Some("Iron Pick".into()),

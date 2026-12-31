@@ -1,17 +1,26 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::path::Path;
 use std::sync::Arc;
 
+use economy_legacy_common::{enter_legacy_economy_world, feed_world_s2c};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_item::CraftCatalog;
-use jx2_protocol::{ProtocolDispatcher, S2cLifeSkillSync, ServerPacket};
+use jx2_protocol::{
+    ProtocolDispatcher, S2cLifeSkillRecipeAdd, S2cLifeSkillRecipeRemove, S2cLifeSkillSync,
+    ServerPacket,
+};
 use jx2_screens::host::{
     compose_legacy_f5_layout_with_tabs, world_item_layouts, ScreenHost, LEGACY_F5_FRAME_HASH,
     LEGACY_F5_LIVE_SKILL_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, DrawList, LayoutLoader, OpenScreen, SpriteKey, WidgetId};
+use jx2_ui::{
+    DawnUiShell, DrawList, LayoutLoader, OpenScreen, PointI, SpriteKey, Widget, WidgetId, WndClass,
+};
 use jx2_vfs::{FindFileMode, PakArchive, Vfs};
 use jx2_world::WorldSimulation;
 
@@ -109,7 +118,11 @@ fn click_f5(host: &mut ScreenHost, name: &str, time: u32) {
         .unwrap()
         .absolute
         .center();
-    let logical = (center.x as f32, center.y as f32);
+    click_point(host, center, time);
+}
+
+fn click_point(host: &mut ScreenHost, point: PointI, time: u32) {
+    let logical = (point.x as f32, point.y as f32);
     host.handle_input(
         &InputEvent::MouseDown {
             button: MouseButton::Left,
@@ -285,4 +298,199 @@ fn live_skill_tab_three_section_partition_and_gather_pagination() {
     click_f5(&mut host, "TabPage_1_btnForward", 24);
     let page = host.draw_list(26, &METRICS);
     assert_eq!(text(&page, &host, "TabPage_1_txtName2"), Some("Đốn cây"));
+}
+
+fn crafting_screen(host: &ScreenHost, hash: u32) -> &OpenScreen {
+    host.shell()
+        .screens()
+        .iter()
+        .find(|screen| screen.hash == hash)
+        .unwrap()
+}
+
+fn crafting_widget<'a>(screen: &'a OpenScreen, name: &str) -> &'a Widget {
+    screen.tree.widget(screen.tree.find(name).unwrap()).unwrap()
+}
+
+fn crafting_text(screen: &OpenScreen, name: &str) -> String {
+    crafting_widget(screen, name)
+        .props
+        .get_text("$Text")
+        .unwrap()
+        .into_owned()
+}
+
+fn assert_no_gather_placeholders(screen: &OpenScreen) {
+    for index in 0..4 {
+        let text = crafting_text(screen, &format!("info_{index}"));
+        assert!(
+            !text.contains("%s") && !text.contains("%d"),
+            "unexpected placeholder in {text:?}"
+        );
+    }
+}
+
+fn open_pak_live_skill_tab(host: &mut ScreenHost, now_ms: u32) {
+    let result = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F5,
+            is_repeat: false,
+        },
+        now_ms,
+        &METRICS,
+    );
+    assert_eq!(result.opened, Some(LEGACY_F5_FRAME_HASH));
+    click_f5(host, "BtnInfoPad_1", now_ms + 2);
+}
+
+#[test]
+fn new_gather_and_compose_reparent_list_recipe_scroll() {
+    let data = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+    let mut harness = enter_legacy_economy_world(data);
+    let host = &mut harness.host;
+    let start = harness.now_ms + 10;
+    sync_skill(host, 1, 1, 1, 5);
+    sync_skill(host, 0, 1, 2, 37);
+    open_pak_live_skill_tab(host, start);
+    for (hash, source_button) in [
+        (LEGACY_COMPOSE_ITEM_HASH, "TabPage_1_btnBaseSkill1"),
+        (LEGACY_NEW_GATHER_HASH, "TabPage_1_btnSkill2"),
+    ] {
+        click_f5(host, source_button, start + 4);
+        let screen = crafting_screen(host, hash);
+        let list = crafting_widget(screen, "ListRecipe");
+        let track = crafting_widget(screen, "ListRecipe_Scroll");
+        let thumb = crafting_widget(screen, "ListRecipe_Scroll_Btn");
+        assert_eq!(track.parent, Some(list.id));
+        assert_eq!(thumb.parent, Some(track.id));
+        for button in ["BtnHelp", "Exit"] {
+            let bounds = crafting_widget(screen, button).absolute;
+            for widget in [track, thumb] {
+                let overlap = widget.absolute.intersect(&bounds);
+                assert!(
+                    overlap.width <= 0 || overlap.height <= 0,
+                    "{hash:#010x}: scrollbar overlaps {button}"
+                );
+            }
+        }
+        host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::Escape,
+                is_repeat: false,
+            },
+            start + 6,
+            &METRICS,
+        );
+    }
+}
+
+#[test]
+fn new_gather_learned_recipes_clears_placeholders_and_fits_labeled_btn() {
+    let data = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+    let mut harness = enter_legacy_economy_world(data);
+    let host = &mut harness.host;
+    let catalog = CraftCatalog::from_vfs(host.world_vfs().unwrap()).unwrap();
+    let start = harness.now_ms + 10;
+    sync_skill(host, 0, 1, 2, 37);
+    open_pak_live_skill_tab(host, start);
+    click_f5(host, "TabPage_1_btnSkill2", start + 4);
+
+    let screen = crafting_screen(host, LEGACY_NEW_GATHER_HASH);
+    let list_id = crafting_widget(screen, "ListRecipe_List").id;
+    assert!(screen.tree.list_model(list_id).unwrap().is_empty());
+    assert_no_gather_placeholders(screen);
+    assert_eq!(crafting_text(screen, "info_2"), "");
+    assert_eq!(crafting_text(screen, "info_3"), "");
+    assert!(crafting_text(screen, "txtSkillName").contains("2/10"));
+    let up_exp = catalog.gather_up_exp(2).unwrap();
+    assert!(crafting_text(screen, "txtExp").contains(&format!("37/{up_exp}")));
+
+    let main = crafting_widget(screen, "Main");
+    let start_button = crafting_widget(screen, "BtnStartGather");
+    let stop_button = crafting_widget(screen, "BtnStopGather");
+    for (button, script) in [
+        (start_button, "__jx2_craft_gather_start()"),
+        (stop_button, "__jx2_craft_gather_stop()"),
+    ] {
+        assert_eq!(button.class, WndClass::WndLabeledBtn);
+        assert!(main.absolute.contains_rect(&button.absolute));
+        assert_eq!(button.props.get_text("Script").as_deref(), Some(script));
+    }
+    let start_id = start_button.id;
+    let stop_id = stop_button.id;
+    let button_center = start_button.absolute.center();
+    let draw = jx2_ui::render::build_draw_list_at(&screen.tree, start + 5);
+    assert!(draw
+        .texts()
+        .any(|text| text.widget == start_id && text.text.as_ref() == "Bắt đầu thu thập"));
+    click_point(host, button_center, start + 6);
+    let screen = crafting_screen(host, LEGACY_NEW_GATHER_HASH);
+    let draw = jx2_ui::render::build_draw_list_at(&screen.tree, start + 7);
+    assert!(draw
+        .texts()
+        .any(|text| text.widget == stop_id && text.text.as_ref() == "Ngừng thu thập"));
+    click_point(host, button_center, start + 8);
+
+    let recipe = catalog
+        .recipes
+        .iter()
+        .find(|recipe| !recipe.stuffs.is_empty())
+        .unwrap();
+    feed_world_s2c(
+        host,
+        &ServerPacket::LifeSkillRecipeAdd(S2cLifeSkillRecipeAdd::new(recipe.id)),
+    );
+    host.tick_with(start + 20, &METRICS);
+    let screen = crafting_screen(host, LEGACY_NEW_GATHER_HASH);
+    let list = crafting_widget(screen, "ListRecipe_List");
+    let model = screen.tree.list_model(list.id).unwrap();
+    assert_eq!(model.items, [recipe.name.as_str()]);
+    assert_eq!(model.selected, None);
+    assert_eq!(crafting_text(screen, "txtProductName"), "");
+    let row_center = model.visible_rows(list.absolute)[0].rect.center();
+    click_point(host, row_center, start + 21);
+
+    let product_name = host
+        .world_session()
+        .unwrap()
+        .item_catalog()
+        .and_then(|items| items.get(recipe.produce))
+        .map(|item| item.name())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&recipe.name);
+    let screen = crafting_screen(host, LEGACY_NEW_GATHER_HASH);
+    assert_eq!(screen.tree.list_model(list_id).unwrap().selected, Some(0));
+    assert_eq!(
+        crafting_text(screen, "txtProductName"),
+        format!("{product_name}[{}]", recipe.level)
+    );
+    assert_eq!(
+        screen
+            .tree
+            .object_box_slot(crafting_widget(screen, "objProduct").id),
+        Some(0)
+    );
+    assert_eq!(
+        screen
+            .tree
+            .object_box_slot(crafting_widget(screen, "objStuff_0").id),
+        Some(0)
+    );
+    assert_no_gather_placeholders(screen);
+
+    feed_world_s2c(
+        host,
+        &ServerPacket::LifeSkillRecipeRemove(S2cLifeSkillRecipeRemove::new(recipe.id)),
+    );
+    host.tick_with(start + 35, &METRICS);
+    let screen = crafting_screen(host, LEGACY_NEW_GATHER_HASH);
+    assert!(screen.tree.list_model(list_id).unwrap().is_empty());
+    assert_eq!(crafting_text(screen, "txtProductName"), "");
+    assert_eq!(
+        crafting_widget(screen, "objStuff_0")
+            .props
+            .get_bytes("Image"),
+        Some(&[][..])
+    );
+    assert_no_gather_placeholders(screen);
 }
