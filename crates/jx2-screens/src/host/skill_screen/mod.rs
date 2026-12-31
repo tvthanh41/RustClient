@@ -35,7 +35,8 @@ pub(crate) use book_appendix::{
     handle_book_appendix_script, resolve_hovered_book_appendix, sync_book_appendix_button_states,
 };
 pub(crate) use f5_book::{
-    step_book_scroll, sync_book_scroll_from_scrollbar, sync_legacy_f5_book_widgets,
+    partition_live_skills, resolve_live_skill_recipe_open_with_catalog, step_book_scroll,
+    sync_book_scroll_from_scrollbar, sync_legacy_f5_book_widgets,
 };
 pub(crate) use f5_hit::{
     handle_f5_scroll, hit_f5_info, hit_f5_learn, hit_f5_skill_row, hit_legacy_f5_active_skill,

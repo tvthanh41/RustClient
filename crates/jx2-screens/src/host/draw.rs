@@ -277,6 +277,7 @@ impl ScreenHost {
                         viewport,
                         &world.sim.session,
                         &world.social.skill_ui,
+                        world.parity.crafting.catalog(),
                         metrics,
                     );
                 } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {

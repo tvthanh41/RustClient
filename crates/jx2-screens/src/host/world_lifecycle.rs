@@ -234,6 +234,8 @@ impl ScreenHost {
             selector: self.build_skill_tree_popup_selector(None),
             ..Default::default()
         };
+        let mut parity = ParityHostStates::default();
+        parity.crafting.ensure_loaded_from_vfs(vfs);
         self.world = Some(WorldItems {
             sim: WorldSimState {
                 sys_msg_centre: SysMsgCentreState::default(),
@@ -312,7 +314,7 @@ impl ScreenHost {
                 player_menu: None,
                 cached_chat_view: RefCell::new(None),
             },
-            parity: ParityHostStates::default(),
+            parity,
         });
         self.drain_shortcut_runtime_outputs();
         Ok(())

@@ -269,10 +269,17 @@ impl CraftingUiState {
         }
     }
 
+    pub(crate) fn catalog(&self) -> Option<&CraftCatalog> {
+        self.catalog.as_ref()
+    }
+
     fn ensure_loaded(&mut self, vfs: Option<&Arc<VirtualFileSystem>>) {
-        let Some(vfs) = vfs else {
-            return;
-        };
+        if let Some(vfs) = vfs {
+            self.ensure_loaded_from_vfs(vfs);
+        }
+    }
+
+    pub(crate) fn ensure_loaded_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
         if self.catalog.is_none() {
             match CraftCatalog::from_vfs(vfs) {
                 Ok(cat) => {
@@ -410,15 +417,17 @@ impl CraftingUiState {
         open: &LiveSkillRecipeOpen,
         ctx: &mut ParityModuleCtx<'_>,
     ) -> bool {
-        self.ensure_loaded(ctx.vfs);
         let Some(skill_id) = open.skill_id.map(u32::from) else {
-            self.open_craft_screen(ActiveCraftScreen::ComposeItem, ctx);
-            return true;
+            return false;
         };
-        let is_gather = match self.catalog.as_ref() {
-            Some(catalog) if catalog.gather_skill(skill_id).is_some() => true,
-            Some(catalog) if catalog.compose_skill(skill_id).is_some() => false,
-            _ => open.skill_type == Some(0),
+        self.ensure_loaded(ctx.vfs);
+        // The wire type disambiguates IDs shared by both catalogs. See docs/evidence/f5-life-skill-and-new-gather-evidence.md.
+        let is_gather = match open.skill_type {
+            Some(0) => true,
+            Some(1) => false,
+            _ => self
+                .catalog()
+                .is_some_and(|catalog| catalog.gather_skill(skill_id).is_some()),
         };
         if is_gather {
             self.selected_gather_skill_id = skill_id;

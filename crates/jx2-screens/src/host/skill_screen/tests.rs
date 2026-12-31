@@ -151,26 +151,20 @@ fn f5_bg_btn_and_live_skill_recipe_helpers_resolve_real_widgets() {
         return;
     };
     let mut dispatcher = jx2_protocol::ProtocolDispatcher::new();
-    let frame = dispatcher
-        .encode_s2c(&jx2_protocol::ServerPacket::LifeSkillSync(
-            jx2_protocol::S2cLifeSkillSync {
-                skill_type: 2,
-                skill_id: 42,
-                level: 5,
-                max_level: 10,
-                exp: 80,
-                flag: 1,
-            },
-        ))
-        .unwrap()
-        .to_vec();
-    assert!(session.feed_network_frame(&frame));
+    for id in [1, 2] {
+        let frame = dispatcher
+            .encode_s2c(&jx2_protocol::ServerPacket::LifeSkillSync(
+                jx2_protocol::S2cLifeSkillSync::new(1, id, 5, 10, 80, 1),
+            ))
+            .unwrap();
+        assert!(session.feed_network_frame(&frame));
+    }
     let r0 = resolve_live_skill_recipe_open(&session, 0, "TabPage_1_btnBaseSkill1").unwrap();
     assert_eq!(r0.target_screen, "crafting");
-    assert_eq!(r0.skill_id, Some(42));
+    assert_eq!((r0.skill_type, r0.skill_id), (Some(1), Some(1)));
     let r1 = resolve_live_skill_recipe_open(&session, 0, "TabPage_1_btnSkill1").unwrap();
     assert_eq!(r1.target_screen, "crafting");
-    assert_eq!(r1.skill_id, Some(42));
+    assert_eq!((r1.skill_type, r1.skill_id), (Some(1), Some(2)));
     assert!(resolve_live_skill_recipe_open(&session, 0, "OtherWidget").is_none());
 }
 

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use jx2_app::GameSession;
+use jx2_app::{GameSession, LifeSkillEntry};
+use jx2_item::CraftCatalog;
 use jx2_text::layout::{layout, LayoutOptions, TextMeasurer, WrapMode};
 use jx2_text::{RichText, TextContext};
 use jx2_ui::render::append_solid_box;
@@ -15,28 +16,85 @@ use super::{
     LEGACY_F5_FRAME_HASH,
 };
 
-/// Resolves F5 Tab 1 `TabPage_1_btnBaseSkill1` or `TabPage_1_btnSkill1..4` to the `"crafting"`
-/// recipe screen and optional active `LifeSkillEntry` on `live_skill_page`.
+const GATHER_SKILLS_PER_PAGE: usize = 3;
+
+#[derive(Default)]
+pub(crate) struct PartitionedLiveSkills<'a> {
+    pub base: Option<&'a LifeSkillEntry>,
+    pub production: Option<&'a LifeSkillEntry>,
+    pub gather: Vec<&'a LifeSkillEntry>,
+}
+
+impl<'a> PartitionedLiveSkills<'a> {
+    pub(crate) fn max_page(&self) -> usize {
+        self.gather
+            .len()
+            .div_ceil(GATHER_SKILLS_PER_PAGE)
+            .saturating_sub(1)
+    }
+
+    fn gather_page(&self, page: usize) -> &[&'a LifeSkillEntry] {
+        let start = page.min(self.max_page()) * GATHER_SKILLS_PER_PAGE;
+        let end = (start + GATHER_SKILLS_PER_PAGE).min(self.gather.len());
+        &self.gather[start..end]
+    }
+}
+
+pub(crate) fn partition_live_skills<'a>(
+    entries: &'a [LifeSkillEntry],
+    catalog: Option<&CraftCatalog>,
+) -> PartitionedLiveSkills<'a> {
+    let mut skills = PartitionedLiveSkills::default();
+    for entry in entries {
+        match entry.skill_type {
+            0 => skills.gather.push(entry),
+            1 => {
+                let is_base = catalog.map_or(entry.skill_id == 1, |catalog| {
+                    catalog
+                        .compose_skill(u32::from(entry.skill_id))
+                        .is_some_and(|skill| skill.belong == 1)
+                });
+                let slot = if is_base {
+                    &mut skills.base
+                } else {
+                    &mut skills.production
+                };
+                slot.get_or_insert(entry);
+            }
+            _ => {}
+        }
+    }
+    skills
+}
+
+/// Resolves F5 Tab 1 recipe buttons for callers without a crafting catalog.
 pub fn resolve_live_skill_recipe_open(
     session: &GameSession,
     live_skill_page: usize,
     widget_name: &str,
 ) -> Option<LiveSkillRecipeOpen> {
+    resolve_live_skill_recipe_open_with_catalog(session, live_skill_page, widget_name, None)
+}
+
+pub(crate) fn resolve_live_skill_recipe_open_with_catalog(
+    session: &GameSession,
+    live_skill_page: usize,
+    widget_name: &str,
+    catalog: Option<&CraftCatalog>,
+) -> Option<LiveSkillRecipeOpen> {
     let normalized = widget_name
         .strip_prefix("TabPage_1_")
         .unwrap_or(widget_name);
-    let entries = session.life_skills();
-    let total_pages = entries.len().div_ceil(4).max(1);
-    let page = live_skill_page.min(total_pages.saturating_sub(1));
+    let skills = partition_live_skills(session.life_skills(), catalog);
     let entry = if normalized.eq_ignore_ascii_case("btnBaseSkill1") {
-        entries.first()
+        skills.base
     } else {
-        let slot_str = normalized.strip_prefix("btnSkill")?;
-        let slot_idx = slot_str.parse::<usize>().ok()?.checked_sub(1)?;
-        if slot_idx >= 4 {
-            return None;
+        let slot = normalized.strip_prefix("btnSkill")?.parse::<usize>().ok()?;
+        match slot {
+            1 => skills.production,
+            2..=4 => skills.gather_page(live_skill_page).get(slot - 2).copied(),
+            _ => return None,
         }
-        entries.get(page * 4 + slot_idx)
     };
     Some(LiveSkillRecipeOpen {
         widget_name: widget_name.to_owned(),
@@ -110,6 +168,7 @@ fn emit_tab_widget_text(
         .filter(|&f| f > 0)
         .unwrap_or(12);
     let color = w.props.get_color("Color").unwrap_or([240, 240, 240]);
+    let multiline = text.contains('\n');
     part.items.push(DrawItem::Text(UiTextCmd {
         widget: wid,
         text: Arc::from(text),
@@ -119,7 +178,7 @@ fn emit_tab_widget_text(
         rect,
         h_align,
         v_align: 1,
-        multiline: false,
+        multiline,
         row_space: 0,
         scissor,
     }));
@@ -199,67 +258,147 @@ fn tab_page_rect_and_clip(
         })
 }
 
+fn draw_live_skill_icon(ctx: TabDrawCtx<'_>, part: &mut DrawList, button: &str, icon: &str) {
+    if icon.is_empty() {
+        return;
+    }
+    let Some(id) = ctx.screen.tree.find(button) else {
+        return;
+    };
+    let Some(widget) = ctx
+        .screen
+        .tree
+        .widget(id)
+        .filter(|_| is_widget_tree_visible(&ctx.screen.tree, id))
+    else {
+        return;
+    };
+    let bounds = ctx
+        .page_rect_and_clip
+        .map_or(ctx.viewport_rect, |(_, clip)| clip);
+    let scissor = widget.absolute.intersect(&widget.clip).intersect(&bounds);
+    if !scissor.is_empty() {
+        let path = jx2_render::encode_gbk_bytes(icon);
+        draw_sprite_or_solid_box(part, id, widget.absolute, scissor, Some(&path), [255; 4]);
+    }
+}
+
 pub(super) fn draw_legacy_f5_live_skill_tab(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport_rect: RectI,
     session: &GameSession,
     live_skill_page: usize,
+    catalog: Option<&CraftCatalog>,
 ) {
-    const PAGE_SIZE: usize = 4;
     let ctx = TabDrawCtx {
         screen,
         viewport_rect,
         page_rect_and_clip: tab_page_rect_and_clip(screen, viewport_rect, 1),
     };
-    let entries = session.life_skills();
-    let total_pages = entries.len().div_ceil(PAGE_SIZE).max(1);
-    let page = live_skill_page.min(total_pages.saturating_sub(1));
-    let start = page * PAGE_SIZE;
-
-    for slot_idx in 0..PAGE_SIZE {
-        let Some(entry) = entries.get(start + slot_idx) else {
-            continue;
-        };
-        let slot_num = slot_idx + 1;
+    let skills = partition_live_skills(session.life_skills(), catalog);
+    let gather_page = skills.gather_page(live_skill_page);
+    let mut empty_widgets = Vec::new();
+    if let Some(entry) = skills.base {
+        let skill = catalog.and_then(|c| c.compose_skill(u32::from(entry.skill_id)));
+        let description = skill.map_or_else(
+            || format!("Kỹ năng #1-{}", entry.skill_id),
+            |skill| {
+                draw_live_skill_icon(ctx, part, "TabPage_1_btnBaseSkill1", &skill.icon);
+                if skill.desc.is_empty() {
+                    skill.name.clone()
+                } else {
+                    format!("{}\n{}", skill.name, skill.desc)
+                }
+            },
+        );
         emit_tab_widget_text(
             ctx,
             part,
-            &format!("TabPage_1_txtName{slot_num}"),
-            format!("Kỹ năng #{}-{}", entry.skill_type, entry.skill_id),
+            "TabPage_1_txtBaseSkillDesc1",
+            description,
+            0,
+            &|rect| rect,
+        );
+    } else {
+        empty_widgets.extend(screen.tree.find("TabPage_1_imgBaseSkill1"));
+    }
+
+    let entries = std::iter::once(skills.production)
+        .chain((0..GATHER_SKILLS_PER_PAGE).map(|idx| gather_page.get(idx).copied()));
+    for (index, entry) in entries.enumerate() {
+        let slot = index + 1;
+        let progress = format!("TabPage_1_ExpProgress{slot}");
+        let Some(entry) = entry else {
+            empty_widgets.extend(screen.tree.find(&format!("TabPage_1_imgExpProgress{slot}")));
+            empty_widgets.extend(screen.tree.find(&progress));
+            continue;
+        };
+        let id = u32::from(entry.skill_id);
+        let level = u16::from(entry.level);
+        let (details, up_exp) = match (catalog, entry.skill_type) {
+            (Some(catalog), 0) => (
+                catalog
+                    .gather_skill(id)
+                    .map(|skill| (&skill.name, &skill.icon)),
+                catalog.gather_up_exp(level),
+            ),
+            (Some(catalog), _) => (
+                catalog
+                    .compose_skill(id)
+                    .map(|skill| (&skill.name, &skill.icon)),
+                catalog.compose_up_exp(level),
+            ),
+            (None, _) => (None, None),
+        };
+        let name = details.map_or_else(
+            || format!("Kỹ năng #{}-{}", entry.skill_type, entry.skill_id),
+            |(name, icon)| {
+                draw_live_skill_icon(ctx, part, &format!("TabPage_1_btnSkill{slot}"), icon);
+                name.clone()
+            },
+        );
+        let level_text = if entry.max_level == 0 {
+            "-/-".to_owned()
+        } else {
+            format!("{}/{}", entry.level, entry.max_level)
+        };
+        let (exp_text, ratio) = up_exp.filter(|&exp| exp > 0).map_or_else(
+            || (entry.exp.to_string(), 0.0),
+            |up_exp| {
+                (
+                    format!("{}/{up_exp}", entry.exp),
+                    entry.exp as f32 / up_exp as f32,
+                )
+            },
+        );
+        emit_tab_widget_text(
+            ctx,
+            part,
+            &format!("TabPage_1_txtName{slot}"),
+            name,
             0,
             &|abs| RectI::new(abs.x, abs.y, abs.width.max(96), abs.height.max(14)),
         );
         emit_tab_widget_text(
             ctx,
             part,
-            &format!("TabPage_1_txtLevel{slot_num}"),
-            format!("{}/{}", entry.level, entry.max_level),
+            &format!("TabPage_1_txtLevel{slot}"),
+            level_text,
             1,
             &|abs| RectI::new(abs.x, abs.y, abs.width.max(40), abs.height.max(14)),
         );
         emit_tab_widget_text(
             ctx,
             part,
-            &format!("TabPage_1_txtExp{slot_num}"),
-            entry.exp.to_string(),
+            &format!("TabPage_1_txtExp{slot}"),
+            exp_text,
             1,
             &|abs| RectI::new(abs.x, abs.y, abs.width.max(48), abs.height.max(14)),
         );
-        let ratio = if entry.exp > 0 {
-            (entry.exp as f32 / 100.0).clamp(0.05, 1.0)
-        } else if entry.max_level > 0 {
-            (f32::from(entry.level) / f32::from(entry.max_level)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        draw_tab_progress_bar(
-            ctx,
-            part,
-            &format!("TabPage_1_ExpProgress{slot_num}"),
-            ratio,
-        );
+        draw_tab_progress_bar(ctx, part, &progress, ratio);
     }
+    strip_widgets_from_draw_list(part, &empty_widgets);
 }
 
 pub(super) fn book_equip_slot_for_tab(tab: u8) -> Option<u8> {
