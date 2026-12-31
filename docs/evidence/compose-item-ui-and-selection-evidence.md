@@ -123,3 +123,9 @@ Extracted from `\ui\第三版\物品合成.ini` (`7,985` B, TCVN3 decoded to UTF
 
 3. **Additional Rust Anchor (`observed`):**
    - `CraftingUiState::on_input` (`crates/jx2-screens/src/host/crafting.rs:1430-1441`) only calls `self.sync_craft_widgets(ctx.shell, ctx.session)` when `self.active_screen == Some(ActiveCraftScreen::NewGather)`, omitting `ActiveCraftScreen::ComposeItem`. Clicking a `ComposeItem` recipe row therefore does not synchronize until a subsequent `tick()`.
+
+
+## Addendum (2026-12-31) — ComposeItem INI Encoding and Experience Label
+
+- **Observed source:** `ui.pak` entry `0x082c4d08` (`\ui\第三版\物品合成.ini`). In `[prefixProductExp]`, `$PrefixText` decodes as `Nhận điểm:`. The `0xAE` byte in the TCVN3 value represents lowercase `đ`. The `Nhận Điểm:` spelling in the earlier sections is a transcription error.
+- **Encoding:** The shipped `$PrefixText` and `$BuildAllTip` values use TCVN3. The generic layout text decoder can misclassify these byte sequences as GBK. Decode the non-UTF-8 values for those keys as TCVN3 before passing this PAK entry to the layout parser. The draw-list regression test checks the resulting `Nhận điểm:` label with the recipe experience value appended.
