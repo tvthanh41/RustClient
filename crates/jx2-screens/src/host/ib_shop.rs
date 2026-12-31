@@ -1114,20 +1114,18 @@ impl IbShopUiState {
             }
             self.cart = failed;
             if !succeeded.is_empty() {
-                let count = succeeded.len();
                 self.last_pay = succeeded;
-                let msg = match last_err {
-                    Some(err) => format!(
-                        "Purchased {count} cart item(s); {} failed: {err}",
-                        self.cart.len()
-                    ),
-                    None => format!("Purchased {count} cart item(s) (C2S 0x55 sub 0x00)"),
-                };
+                let msg = format_ib_purchase_result(
+                    ctx.session,
+                    &self.last_pay,
+                    self.cart.len(),
+                    last_err.as_deref(),
+                );
                 self.last_result_text = msg.clone();
                 self.status_banner = Some(msg);
                 self.switch_tab(IbShopTab::Result, ctx);
             } else if let Some(err) = last_err {
-                let msg = format!("IBShop checkout blocked: {err}");
+                let msg = format!("Purchase failed: {err}");
                 self.last_result_text = msg.clone();
                 self.status_banner = Some(msg);
             }
@@ -1150,22 +1148,73 @@ impl IbShopUiState {
                         buy_count: self.quantity,
                         want_count: unit_price,
                     }];
-                    let msg = format!(
-                        "Purchased sort={} page={} pos={} x{} (C2S 0x55 sub 0x00)",
-                        self.active_sort, self.active_page, self.selected_pos, self.quantity
-                    );
+                    let msg = format_ib_purchase_result(ctx.session, &self.last_pay, 0, None);
                     self.last_result_text = msg.clone();
                     self.status_banner = Some(msg);
                     self.switch_tab(IbShopTab::Result, ctx);
                 }
                 Err(err) => {
-                    self.status_banner = Some(format!("IBShop checkout blocked: {err}"));
+                    let msg = format!("Purchase failed: {err}");
+                    self.last_result_text = msg.clone();
+                    self.status_banner = Some(msg);
                 }
             }
             return true;
         }
         false
     }
+}
+
+fn ib_currency_label(item: Option<&IbShopItem>) -> &'static str {
+    match item.map(|i| i.want_type) {
+        Some(7) => "Silver",
+        Some(8) => "Little Yinpiao",
+        Some(9) => "Big Yinpiao",
+        _ => "Xu",
+    }
+}
+
+fn format_ib_purchase_line(session: &GameSession, entry: &IbLastPayEntry) -> String {
+    let item = session.ib_shop_state().resolve_item(
+        session.ib_shop_catalog(),
+        entry.class_no,
+        entry.page,
+        entry.index,
+    );
+    let total = u64::from(entry.buy_count).saturating_mul(u64::from(entry.want_count));
+    let unit = ib_currency_label(item);
+    let name = item.map(|i| i.name.trim()).filter(|n| !n.is_empty());
+    match (name, total > 0) {
+        (Some(name), true) => format!("{name} x{} ({total} {unit})", entry.buy_count),
+        (Some(name), false) => format!("{name} x{}", entry.buy_count),
+        (None, true) => format!("{} item(s) ({total} {unit})", entry.buy_count),
+        (None, false) => format!("{} item(s)", entry.buy_count),
+    }
+}
+
+fn format_ib_purchase_result(
+    session: &GameSession,
+    purchased: &[IbLastPayEntry],
+    failed_count: usize,
+    last_err: Option<&str>,
+) -> String {
+    let mut msg = if let [single] = purchased {
+        format!("Purchased {}", format_ib_purchase_line(session, single))
+    } else {
+        let mut out = format!("Purchased {} items:", purchased.len());
+        for entry in purchased {
+            let _ = write!(out, "\n- {}", format_ib_purchase_line(session, entry));
+        }
+        out
+    };
+    if failed_count > 0 {
+        if let Some(err) = last_err {
+            let _ = write!(msg, "\n{failed_count} item(s) failed: {err}");
+        } else {
+            let _ = write!(msg, "\n{failed_count} item(s) failed");
+        }
+    }
+    msg
 }
 
 fn category_tab(id: u8) -> IbShopTab {
@@ -2244,6 +2293,11 @@ mod tests {
             ]
         );
 
+        assert_eq!(state.last_result_text, "Purchased TestScroll x2 (100 Xu)");
+        assert!(!state.last_result_text.contains("C2S"));
+        assert!(!state.last_result_text.contains("0x55"));
+        assert!(!state.last_result_text.contains("sort="));
+
         // First confirm switches to Result tab; switch back to OtherType(1) before next checkout.
         state.switch_tab(IbShopTab::OtherType(1), &mut ctx);
         // Next checkout (2 * 50 = 100; note client inventory still has 120 until server sync,
@@ -2527,5 +2581,124 @@ mod tests {
             post_frame < post_child && post_child < post_preview,
             "expected frame < child < preview, got frame={post_frame}, child={post_child}, preview={post_preview}"
         );
+    }
+
+    #[test]
+    fn ibshop_purchase_result_omits_protocol_details_for_single_and_multi_item_cart() {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("sim");
+        let mut session = GameSession::new(sim);
+        let mut d = ProtocolDispatcher::new();
+        let page = ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![
+                S2cIbShopPageEntry {
+                    label_type: 1,
+                    flag_b: 1,
+                    name: "AlphaScroll".into(),
+                    desc: "25 Xu".into(),
+                    wants: vec![IbShopWireComponent::Currency {
+                        kind: 10,
+                        count: 25,
+                    }],
+                    gives: vec![IbShopWireComponent::Item {
+                        genre: 2,
+                        detail: 1,
+                        particular: 50001,
+                        count: 1,
+                        param: 0,
+                        time_limit: 0,
+                        exp_mul: 0,
+                        jinjuan_mul: 0,
+                    }],
+                },
+                S2cIbShopPageEntry {
+                    label_type: 2,
+                    flag_b: 1,
+                    name: "BetaCharm".into(),
+                    desc: "40 Xu".into(),
+                    wants: vec![IbShopWireComponent::Currency {
+                        kind: 10,
+                        count: 40,
+                    }],
+                    gives: vec![IbShopWireComponent::Item {
+                        genre: 2,
+                        detail: 1,
+                        particular: 50002,
+                        count: 1,
+                        param: 0,
+                        time_limit: 0,
+                        exp_mul: 0,
+                        jinjuan_mul: 0,
+                    }],
+                },
+            ],
+        });
+        let bytes = d.encode_s2c(&page).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+
+        let multi = vec![
+            IbLastPayEntry {
+                index: 0,
+                page: 1,
+                class_no: 1,
+                buy_count: 2,
+                want_count: 25,
+            },
+            IbLastPayEntry {
+                index: 1,
+                page: 1,
+                class_no: 1,
+                buy_count: 1,
+                want_count: 40,
+            },
+        ];
+        let multi_msg = format_ib_purchase_result(&session, &multi, 0, None);
+        assert_eq!(
+            multi_msg,
+            "Purchased 2 items:\n- AlphaScroll x2 (50 Xu)\n- BetaCharm x1 (40 Xu)"
+        );
+
+        let partial_msg =
+            format_ib_purchase_result(&session, &multi[..1], 1, Some("insufficient bag coins"));
+        assert_eq!(
+            partial_msg,
+            "Purchased AlphaScroll x2 (50 Xu)\n1 item(s) failed: insufficient bag coins"
+        );
+
+        let missing = [IbLastPayEntry {
+            index: 99,
+            page: 3,
+            class_no: 2,
+            buy_count: 2,
+            want_count: 15,
+        }];
+        let fallback_msg = format_ib_purchase_result(&session, &missing, 0, None);
+        assert_eq!(fallback_msg, "Purchased 2 item(s) (30 Xu)");
+
+        for msg in [&multi_msg, &partial_msg, &fallback_msg] {
+            for forbidden in ["C2S", "0x55", "sub 0x", "sort=", "page=", "pos="] {
+                assert!(
+                    !msg.contains(forbidden),
+                    "unexpected {forbidden:?} in purchase message: {msg}"
+                );
+            }
+        }
     }
 }

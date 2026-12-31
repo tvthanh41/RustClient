@@ -1141,10 +1141,13 @@ fn ib_shop_cart_reconciles_on_s2c_0x71_and_checkout_emits_per_unit_packets_and_l
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     let result_text = widget_prop_text(&h.host, LEGACY_IB_RESULT_HASH, "OutputResult", "$Text");
-    assert!(
-        !result_text.is_empty(),
-        "OutputResult must be non-empty after checkout"
-    );
+    assert_eq!(result_text, "Purchased ValidItem x2 (150 Xu)");
+    for forbidden in ["C2S", "0x55", "sub 0x", "sort=", "page=", "pos="] {
+        assert!(
+            !result_text.contains(forbidden),
+            "OutputResult must not expose {forbidden:?}: {result_text}"
+        );
+    }
     assert!(
         !result_text.contains("failed"),
         "OutputResult must not report failed items after stale cart reconciliation: {result_text}"
