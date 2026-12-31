@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
-use jx2_app::GameSession;
+use jx2_app::game_loop::TICK_DURATION;
+use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
 use jx2_combat::{AdmittedCast, CastDecision, CastRejection, CastTarget, SkillDef};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::combat::S2cSkillModifierRecord;
@@ -19,7 +21,7 @@ use jx2_protocol::{
     ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync, S2cSyncWorld,
     ServerPacket, WireAttackTarget,
 };
-use jx2_render::RegionCoord;
+use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -709,6 +711,143 @@ fn book_skill_cast_and_cooldown() {
         session.drain_outbound_packets().is_empty(),
         "unequipped book skill cast must not queue an attack packet"
     );
+}
+
+#[test]
+fn book_mouse_cast_uses_invoking_slot_level() {
+    const SKILL_ID: u16 = 451;
+    const BOOK_ID: u32 = 9301;
+
+    let vfs = real_vfs();
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let left_click = CombatAction::MouseAction {
+        logical: (640.0, 360.0),
+    };
+    let right_click = CombatAction::MouseForce1 {
+        logical: (688.0, 360.0),
+    };
+    let entity_target = WireAttackTarget::EntityId(HOSTILE_NPC_ID);
+    let setup = |left, right, target_dx| {
+        let mut session = setup_session(&vfs, 50, 11);
+        feed_s2c(&mut session, &make_book_sync(BOOK_ID, 0x6b, 52, 6, 0x0b));
+        let mut gloves =
+            S2cItemSync::new(9300, 0, 0, 1, 1, 0, ItemGridCoord::new(ROOM_EQUIP, 0, 2));
+        gloves.cur_durability = 100;
+        gloves.max_durability = 100;
+        feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(gloves)));
+        assert_eq!(session.sim.world.local_skills.base_level(SKILL_ID), None);
+        assert_eq!(session.effective_skill_level(SKILL_ID), Some(6));
+        assert!(session.select_left_skill(SKILL_ID, Some(left)));
+        assert!(session.select_right_skill(SKILL_ID, Some(right)));
+        feed_s2c(
+            &mut session,
+            &npc_sync_packet(
+                HOSTILE_NPC_ID,
+                (ACTIVE_MPS.0 + target_dx, ACTIVE_MPS.1),
+                0,
+                2,
+            ),
+        );
+        feed_s2c(&mut session, &ServerPacket::SyncEnd);
+        let _ = session.drain_sendable_outbound_packets();
+        session
+    };
+    let attacks = |packets: Vec<ClientPacket>| {
+        packets
+            .into_iter()
+            .filter_map(|packet| match packet {
+                ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack => {
+                    let attack = cmd.decode_attack().expect("attack command");
+                    Some((attack.skill_id, attack.skill_level, attack.target))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (left, right) in [(2, 5), (5, 2)] {
+        for (action, expected_level) in [(left_click, left), (right_click, right)] {
+            let mut session = setup(left, right, 48);
+            let outcome = session.handle_combat_action(action, &camera, Some(HOSTILE_NPC_ID), None);
+            assert!(
+                matches!(outcome, CombatInputOutcome::Cast(CastDecision::Admitted(_))),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                attacks(session.drain_sendable_outbound_packets()),
+                [(SKILL_ID, expected_level, entity_target)]
+            );
+        }
+    }
+
+    let mut ground = setup(5, 2, 48);
+    let outcome = ground.handle_combat_action(right_click, &camera, None, None);
+    assert!(
+        matches!(outcome, CombatInputOutcome::Cast(CastDecision::Admitted(_))),
+        "{outcome:?}"
+    );
+    assert!(matches!(
+        attacks(ground.drain_sendable_outbound_packets()).as_slice(),
+        [(SKILL_ID, 2, WireAttackTarget::GroundMps { .. })]
+    ));
+
+    let start_chase = |session: &mut GameSession| {
+        assert_eq!(
+            session.handle_combat_action(left_click, &camera, Some(HOSTILE_NPC_ID), None),
+            CombatInputOutcome::Moved(true),
+        );
+        let packets = session.drain_sendable_outbound_packets();
+        assert!(packets.iter().any(|packet| matches!(packet, ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo)));
+        assert!(attacks(packets).is_empty());
+    };
+    let advance_chase = |session: &mut GameSession| {
+        let mut now = Instant::now();
+        for _ in 0..180 {
+            now += TICK_DURATION;
+            let _ = session.update_simulated(TICK_DURATION, now, &camera);
+            let emitted = attacks(session.drain_sendable_outbound_packets());
+            if !emitted.is_empty() {
+                return emitted;
+            }
+        }
+        Vec::new()
+    };
+
+    let mut chase = setup(2, 5, 700);
+    start_chase(&mut chase);
+    let emitted = advance_chase(&mut chase);
+    let player = chase
+        .sim
+        .world
+        .get(chase.sim.world.local_player.unwrap())
+        .unwrap();
+    assert_eq!(
+        emitted,
+        [(SKILL_ID, 2, entity_target)],
+        "chase ended at {:?} ({:?}, walk {}, run {}, tick {}), check: {:?}",
+        player.mps_pos(),
+        player.doing,
+        player.walk_speed,
+        player.run_speed,
+        chase.sim.loop_rate,
+        chase.check_cast(SKILL_ID, CastTarget::Entity(HOSTILE_NPC_ID))
+    );
+    assert_eq!(chase.selected_right_skill(), Some((SKILL_ID, 5)));
+
+    let mut reduced = setup(5, 2, 700);
+    start_chase(&mut reduced);
+    feed_s2c(&mut reduced, &make_book_sync(BOOK_ID, 0x6b, 52, 3, 0x0b));
+    assert_eq!(reduced.effective_skill_level(SKILL_ID), Some(3));
+    assert_eq!(advance_chase(&mut reduced), [(SKILL_ID, 3, entity_target)]);
+
+    let mut removed = setup(5, 2, 700);
+    start_chase(&mut removed);
+    feed_s2c(
+        &mut removed,
+        &ServerPacket::ItemRemove(S2cItemRemove { item_id: BOOK_ID }),
+    );
+    assert_eq!(removed.effective_skill_level(SKILL_ID), None);
+    assert!(advance_chase(&mut removed).is_empty());
 }
 
 #[test]
