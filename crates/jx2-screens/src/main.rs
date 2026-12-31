@@ -1006,8 +1006,6 @@ impl ApplicationHandler for ScreenApp {
                                             active.host.world_render_inputs(),
                                         ) {
                                             let t_world = Instant::now();
-                                            world_renderer
-                                                .set_server_frame(active.host.world_server_frame());
                                             world_renderer.set_light_switch(
                                                 active.host.options_runtime_toggles().light_switch,
                                             );

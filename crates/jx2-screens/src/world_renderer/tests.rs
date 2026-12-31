@@ -82,14 +82,7 @@ fn world_entity_lighting_matches_legacy_unlit_ambient_parity() {
 }
 
 #[test]
-fn resolve_world_hour_and_point_light_color_helpers_work() {
-    assert!((super::resolve_world_hour_of_day(0) - 12.0).abs() < 1e-6);
-    let tick1_hour = super::resolve_world_hour_of_day(1);
-    assert!(tick1_hour > 12.0 && tick1_hour < 12.01);
-    assert!((super::resolve_world_hour_of_day(36_000) - 18.0).abs() < 1e-6);
-    assert!((super::resolve_world_hour_of_day(72_000) - 0.0).abs() < 1e-6);
-    assert!((super::resolve_world_hour_of_day(144_000) - 12.0).abs() < 1e-6);
-
+fn point_light_color_helpers_work() {
     let hex_rgb = super::parse_missile_light_color(b"0xFF804020");
     assert!((hex_rgb[0] - 128.0 / 255.0).abs() < 1e-4);
     assert!((hex_rgb[1] - 64.0 / 255.0).abs() < 1e-4);

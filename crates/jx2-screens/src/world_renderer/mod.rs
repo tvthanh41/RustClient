@@ -22,9 +22,9 @@ use jx2_render::{
     GraphicsContext, IsometricCamera, MaterialFile, MeshFile, MeshId, MeshSubset, MeshVertex,
     Model3D, SceneItem, SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose,
     SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
-    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherKind,
-    WeatherTable, WorldMpsCoord, BLADE_BINARY_MAGIC, DEFAULT_TICK_MS, MAX_POINT_LIGHTS,
-    WEATHER_INI_PATH, Z_ELEVATION_SCREEN_FACTOR,
+    TerrainRenderer, TerrainTextureAtlas, WeatherConfig, WeatherKind, WeatherTable, WorldMpsCoord,
+    BLADE_BINARY_MAGIC, DEFAULT_TICK_MS, MAX_POINT_LIGHTS, WEATHER_INI_PATH,
+    Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -52,10 +52,10 @@ mod vfx_math;
 use afterimage_shadow::SHADOW_TEX_KEY_BASE;
 use cache::{CachedSprFrame, LruCacheMap, SPR_FRAME_CACHE_CAP, TEX_CACHE_CAP, VFX_CACHE_CAP};
 pub use cache::{WorldCacheStatsForTest, DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME};
+pub use environment::weather_lightning_flash_boost;
 pub(crate) use environment::world_entity_lighting;
 #[cfg(test)]
 use environment::{parse_missile_light_color, WEATHER_SNOW_TEX_KEY, WEATHER_TEX_KEY};
-pub use environment::{resolve_world_hour_of_day, weather_lightning_flash_boost};
 use trails::ActiveBladeTrailState;
 #[cfg(test)]
 use vfx_3e::MISSILE_BLUR_FALLBACK_TEX_KEY;
@@ -126,7 +126,6 @@ pub struct WorldGpuRenderer {
     unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
     type6_model_cache: LruCacheMap<(u32, u32), Model3D>,
     vfx_scene: SceneQueue,
-    time_ambient: Option<TimeAmbientTable>,
     weather_table: Option<WeatherTable>,
     weather_tex_uploaded: bool,
     weather_snow_tex_uploaded: bool,
@@ -138,7 +137,6 @@ pub struct WorldGpuRenderer {
     trail_batches_scratch: Vec<(Range<usize>, Option<u32>, bool)>,
     entity_afterimages: HashMap<u32, AfterimageTrail<Vec<SceneMeshItem>>>,
     missile_afterimages: HashMap<MissileKey, AfterimageTrail<MissileBlurDescriptor>>,
-    server_frame: Option<u32>,
     last_ambient_rgba: Option<[f32; 4]>,
     light_switch: bool,
     last_point_light_count: usize,
@@ -191,7 +189,6 @@ impl WorldGpuRenderer {
             unit_cylinder_cache: HashMap::new(),
             type6_model_cache: LruCacheMap::new(VFX_CACHE_CAP),
             vfx_scene: SceneQueue::new(),
-            time_ambient: None,
             weather_table: None,
             weather_tex_uploaded: false,
             weather_snow_tex_uploaded: false,
@@ -203,7 +200,6 @@ impl WorldGpuRenderer {
             trail_batches_scratch: Vec::new(),
             entity_afterimages: HashMap::new(),
             missile_afterimages: HashMap::new(),
-            server_frame: None,
             last_ambient_rgba: None,
             light_switch: true,
             last_point_light_count: 0,
@@ -333,12 +329,6 @@ impl WorldGpuRenderer {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.tex_cache.touch_frame(self.frame_counter);
         self.prune_map_caches();
-    }
-
-    /// Updates the authoritative `S2C 0x60` server frame used for day/night ambient lighting.
-    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
-    pub fn set_server_frame(&mut self, server_frame: Option<u32>) {
-        self.server_frame = server_frame;
     }
 
     /// Returns the last sampled world ambient color `[R, G, B, A]` from `record_world`.
