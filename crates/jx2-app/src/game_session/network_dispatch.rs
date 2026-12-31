@@ -108,6 +108,18 @@ fn resolve_show_chat_text(table: &StringResourceTable, p: &S2cPlayerShowChat) ->
     Some(strip_color_tags(&raw_text))
 }
 
+fn combat_hp_sync_wire(packet: &ServerPacket) -> Option<(u8, u32, u8, bool)> {
+    match packet {
+        ServerPacket::NpcPosMinSync(p) => {
+            Some((packet.opcode(), p.id, p.position.life_percent, true))
+        }
+        ServerPacket::NpcMinSync(p) => Some((packet.opcode(), p.id, p.life_percent, true)),
+        ServerPacket::NpcMedSync(p) => Some((packet.opcode(), p.id, p.life_percent, false)),
+        ServerPacket::NpcSyncWithoutPos(p) => Some((packet.opcode(), p.id, p.life_percent, false)),
+        _ => None,
+    }
+}
+
 impl GameSession {
     /// Drains queued `S2C 0x28` `msg_type 6/7` and `DoScript` audio events (public API for `FEAT-15` / `jx2-screens` audio wiring).
     pub fn drain_audio_effects(&mut self) -> Vec<ShowChatAudioEvent> {
@@ -252,8 +264,50 @@ impl GameSession {
         };
         self.trace_s2c_packet(&packet, frame.len());
         let before = self.pre_packet_snapshot(&packet);
+        let hp_sync_before = if tracing::enabled!(target: "jx2::combat_trace", tracing::Level::DEBUG)
+        {
+            combat_hp_sync_wire(&packet)
+                .filter(|&(_, target_id, _, skips_local_life)| {
+                    !skips_local_life || self.local_player_dw_id() != Some(target_id)
+                })
+                .map(|(opcode, target_id, wire_life_percent, _)| {
+                    let world = &self.sim.world;
+                    let prev_life_percent = world
+                        .get_by_dw_id(target_id)
+                        .and_then(|key| world.get(key))
+                        .map(|entity| entity.life_percent);
+                    (
+                        opcode,
+                        target_id,
+                        prev_life_percent,
+                        wire_life_percent,
+                        self.sim.sync.stats.updated,
+                    )
+                })
+        } else {
+            None
+        };
         let applied = self.dispatch_s2c_packet(&packet, frame);
         self.reconcile_post_packet_state(&packet, before);
+        if let Some((opcode, target_id, prev_life_percent, wire_life_percent, _)) = hp_sync_before
+            .filter(|&(_, _, _, _, updated_before)| {
+                applied && self.sim.sync.stats.updated > updated_before
+            })
+        {
+            let world = &self.sim.world;
+            if let Some(entity) = world.get_by_dw_id(target_id).and_then(|key| world.get(key)) {
+                tracing::debug!(
+                    target: "jx2::combat_trace",
+                    opcode = format_args!("{opcode:#04x}"),
+                    tick = world.current_tick,
+                    target_id,
+                    prev_life_percent = ?prev_life_percent,
+                    wire_life_percent,
+                    applied_life_percent = entity.life_percent,
+                    "combat_hp_sync"
+                );
+            }
+        }
         Ok(applied)
     }
 

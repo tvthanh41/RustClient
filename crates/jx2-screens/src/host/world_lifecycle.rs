@@ -724,7 +724,23 @@ impl ScreenHost {
                             } else {
                                 tracing::info!(opcode, len, "C2S sent");
                             }
-                            if !self.game_transport.send_frame(bytes.to_vec()) {
+                            if self.game_transport.send_frame(bytes.to_vec()) {
+                                if tracing::enabled!(target: "jx2::combat_trace", tracing::Level::DEBUG)
+                                {
+                                    if let ClientPacket::NpcCommandSync(cmd) = &packet {
+                                        if let Some(attack) = cmd.decode_attack() {
+                                            tracing::debug!(
+                                                target: "jx2::combat_trace",
+                                                tick = world.sim.session.sim.world.current_tick,
+                                                skill_id = attack.skill_id,
+                                                skill_level = attack.skill_level,
+                                                target = ?attack.target,
+                                                "combat_attack_enqueued"
+                                            );
+                                        }
+                                    }
+                                }
+                            } else {
                                 tracing::warn!(opcode, "C2S dropped: GameServer channel closed");
                             }
                         }

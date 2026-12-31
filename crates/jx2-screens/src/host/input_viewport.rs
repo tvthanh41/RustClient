@@ -555,6 +555,18 @@ impl ScreenHost {
                         Some(dw_id),
                         None,
                     );
+                    if tracing::enabled!(target: "jx2::combat_trace", tracing::Level::DEBUG) {
+                        tracing::debug!(
+                            target: "jx2::combat_trace",
+                            slot = "left",
+                            tick = world.sim.session.sim.world.current_tick,
+                            selected = ?world.sim.session.selected_left_skill(),
+                            picked = ?Some(dw_id),
+                            shift = modifiers.shift,
+                            outcome = ?outcome,
+                            "combat_input"
+                        );
+                    }
                     push_cast_rejection_notice(world, outcome, now_ms);
                     result.consumed = true;
                     result.redraw = true;
@@ -701,6 +713,18 @@ impl ScreenHost {
                             picked,
                             None,
                         );
+                        if tracing::enabled!(target: "jx2::combat_trace", tracing::Level::DEBUG) {
+                            tracing::debug!(
+                                target: "jx2::combat_trace",
+                                slot = "right",
+                                tick = world.sim.session.sim.world.current_tick,
+                                selected = ?world.sim.session.selected_right_skill(),
+                                picked = ?picked,
+                                shift = modifiers.shift,
+                                outcome = ?outcome,
+                                "combat_input"
+                            );
+                        }
                         push_cast_rejection_notice(world, outcome, now_ms);
                         result.consumed = true;
                         result.redraw = true;

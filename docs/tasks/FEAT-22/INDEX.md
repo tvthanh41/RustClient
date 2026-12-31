@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 212 | 208 | 0 | 4 |
+| 212 | 209 | 0 | 3 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -216,7 +216,7 @@
 | [TASK-22-102B](Task-22-102B.md) | `CRITICAL` | Populate `KUiIbFrame` dynamic category tabs (`BtnInfoPad`) and `KUiNavigationPad` (`shop_icon_*`) banners | `[Complexity: High]` | `[x]` Completed | [TASK-22-102A](Task-22-102A.md) |
 | [TASK-22-102C](Task-22-102C.md) | `CRITICAL` | Render `KUiIbOtherTypePad` 12-slot item grid, icons, rich-text prices, preview, cart/history, and Silver pad | `[Complexity: High]` | `[x]` Completed | [TASK-22-102B](Task-22-102B.md) |
 | [TASK-22-103](Task-22-103.md) | `HIGH` | Restore bright world rendering by decoupling non-legacy `TIMEAMBIENT` scene darkening | `[Complexity: Low]` | `[x]` Completed | — |
-| [TASK-22-104A](Task-22-104A.md) | `HIGH` | Add opt-in `jx2::combat_trace` instrumentation for input, outbound attacks, and authoritative NPC HP syncs | `[Complexity: Medium]` | `[ ]` Planned | — |
+| [TASK-22-104A](Task-22-104A.md) | `HIGH` | Add opt-in `jx2::combat_trace` instrumentation for input, outbound attacks, and authoritative NPC HP syncs | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-104B](Task-22-104B.md) | `HIGH` | Run controlled live-VM comparison for `30235`, shared-chain peer, and `451` control (`U-22-104-1`) | `[Complexity: High]` | `[ ]` Planned | [TASK-22-104A](Task-22-104A.md) |
 | [TASK-22-105](Task-22-105.md) | `MEDIUM` | Preserve active rushes through local position corrections | `[Complexity: Medium]` | `[ ]` Planned | — |
 | [TASK-22-106](Task-22-106.md) | `MEDIUM` | Use the invoking mouse slot's skill level for each attack | `[Complexity: Medium]` | `[ ]` Planned | — |
