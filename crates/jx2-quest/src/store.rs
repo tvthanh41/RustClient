@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::catalog::{GTaskConditionEntry, QuestCatalog, RandomTaskKind};
 use crate::view::{
     AcceptableQuestView, QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress,
-    QuestTargetProgress, QuestTaskCanView,
+    QuestStepView, QuestTargetProgress, QuestTaskCanView,
 };
 
 // See docs/evidence/quest-log-screen-contract.md §4 and quest-markers-and-crossmap-seam.md §1.
@@ -461,6 +461,7 @@ impl QuestStore {
                 QuestStatus::InProgress
             };
             entries.push(QuestEntryView {
+                steps: Vec::new(),
                 family: QuestFamily::GTask,
                 quest_id: (u32::from(cat) << 10) | u32::from(slot),
                 task_value_id: None,
@@ -482,24 +483,68 @@ impl QuestStore {
             if v == 0 || (MAIN_EVENT_EXCLUDED_START..=MAIN_EVENT_EXCLUDED_END).contains(&id) {
                 continue;
             }
-            let Some(def) = catalog.main_events.get(&id) else {
-                continue;
-            };
-            let status = if def.finish_step > 0 && v == def.finish_step {
+            let (quest_id, title, description, hint, step, steps) =
+                if let Some((task_id, current)) = catalog.legacy_task_step(id, v) {
+                    let Some(def) = catalog.legacy_task_def(task_id) else {
+                        continue;
+                    };
+                    let detail = catalog.legacy_task_detail(task_id);
+                    let steps = detail
+                        .filter(|_| current >= 0)
+                        .map(|detail| {
+                            detail
+                                .steps
+                                .range(0..=current)
+                                .map(|(&index, text)| QuestStepView {
+                                    index,
+                                    text: text.clone(),
+                                    is_current: index == current,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (
+                        task_id,
+                        def.name.clone(),
+                        detail
+                            .map(|detail| detail.brief.clone())
+                            .unwrap_or_default(),
+                        String::new(),
+                        QuestStepProgress {
+                            current,
+                            finish: def.finish_step,
+                        },
+                        steps,
+                    )
+                } else {
+                    let Some(def) = catalog.main_events.get(&id) else {
+                        continue;
+                    };
+                    (
+                        u32::from(id),
+                        def.title.clone(),
+                        catalog.main_event_desc(id).unwrap_or_default().to_string(),
+                        catalog
+                            .task_info(id, v)
+                            .map(|entry| entry.task_info.clone())
+                            .unwrap_or_default(),
+                        QuestStepProgress {
+                            current: v,
+                            finish: def.finish_step,
+                        },
+                        Vec::new(),
+                    )
+                };
+            let status = if step.finish > 0 && step.current == step.finish {
                 QuestStatus::Completed
             } else {
                 QuestStatus::InProgress
             };
-            let description = catalog.main_event_desc(id).unwrap_or_default().to_string();
-            let hint = catalog
-                .task_info(id, v)
-                .map(|entry| entry.task_info.clone())
-                .unwrap_or_default();
             entries.push(QuestEntryView {
                 family: QuestFamily::MainEvent,
-                quest_id: u32::from(id),
+                quest_id,
                 task_value_id: Some(id),
-                title: def.title.clone(),
+                title,
                 description,
                 hint,
                 prize_text: String::new(),
@@ -507,10 +552,8 @@ impl QuestStore {
                 can_cancel: false,
                 live_progress: Vec::new(),
                 status,
-                step: Some(QuestStepProgress {
-                    current: v,
-                    finish: def.finish_step,
-                }),
+                step: Some(step),
+                steps,
             });
         }
     }
@@ -542,6 +585,7 @@ impl QuestStore {
                     String::new()
                 };
                 entries.push(QuestEntryView {
+                    steps: Vec::new(),
                     family: QuestFamily::SubEvent,
                     quest_id: expanded,
                     task_value_id: Some(w),
@@ -571,45 +615,60 @@ impl QuestStore {
             if val0 == 0 {
                 continue;
             }
-            let val1 = self.task_value(base + 1);
-            let random_match = RandomTaskKind::from_type_id(val0).and_then(|kind| {
-                u32::try_from(val1)
-                    .ok()
-                    .and_then(|id| catalog.random_task(kind, id))
-            });
-            let event_match = match random_match {
-                Some(r) => r.event_id.and_then(|id| catalog.task_event(id)),
-                None => u32::try_from(val0)
-                    .ok()
-                    .and_then(|id| catalog.task_event(id)),
+            let chain_id = u32::from(base);
+            let (title, description, hint) = if let Some(chain) = catalog.repeatable_chain(chain_id)
+            {
+                (
+                    chain.name.clone(),
+                    chain.brief.clone(),
+                    catalog
+                        .repeatable_node_brief(chain_id, val0)
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            } else {
+                let val1 = self.task_value(base + 1);
+                let random_match = RandomTaskKind::from_type_id(val0).and_then(|kind| {
+                    u32::try_from(val1)
+                        .ok()
+                        .and_then(|id| catalog.random_task(kind, id))
+                });
+                let event_match = match random_match {
+                    Some(r) => r.event_id.and_then(|id| catalog.task_event(id)),
+                    None => u32::try_from(val0)
+                        .ok()
+                        .and_then(|id| catalog.task_event(id)),
+                };
+
+                let title = random_match
+                    .filter(|r| !r.title.is_empty())
+                    .map(|r| r.title.clone())
+                    .or_else(|| {
+                        event_match
+                            .filter(|e| !e.event_text.is_empty())
+                            .map(|e| e.event_text.clone())
+                    })
+                    .unwrap_or_else(|| format!("Nhiệm vụ tuần hoàn #{}", n + 1));
+                let description = random_match
+                    .filter(|r| !r.task_text.is_empty())
+                    .map(|r| r.task_text.clone())
+                    .or_else(|| {
+                        event_match
+                            .filter(|e| !e.event_text.is_empty())
+                            .map(|e| e.event_text.clone())
+                    })
+                    .unwrap_or_default();
+                let hint = catalog
+                    .task_info(base, val0)
+                    .map(|entry| entry.task_info.clone())
+                    .unwrap_or_default();
+                (title, description, hint)
             };
 
-            let title = random_match
-                .filter(|r| !r.title.is_empty())
-                .map(|r| r.title.clone())
-                .or_else(|| {
-                    event_match
-                        .filter(|e| !e.event_text.is_empty())
-                        .map(|e| e.event_text.clone())
-                })
-                .unwrap_or_else(|| format!("Nhiệm vụ tuần hoàn #{}", n + 1));
-            let description = random_match
-                .filter(|r| !r.task_text.is_empty())
-                .map(|r| r.task_text.clone())
-                .or_else(|| {
-                    event_match
-                        .filter(|e| !e.event_text.is_empty())
-                        .map(|e| e.event_text.clone())
-                })
-                .unwrap_or_default();
-            let hint = catalog
-                .task_info(base, val0)
-                .map(|entry| entry.task_info.clone())
-                .unwrap_or_default();
-
             entries.push(QuestEntryView {
+                steps: Vec::new(),
                 family: QuestFamily::Repeatable,
-                quest_id: u32::from(base),
+                quest_id: chain_id,
                 task_value_id: Some(base),
                 title,
                 description,

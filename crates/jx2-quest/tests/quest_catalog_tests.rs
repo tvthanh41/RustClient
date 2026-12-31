@@ -2,8 +2,10 @@ use std::path::PathBuf;
 
 use jx2_quest::{
     parse_action_points, ClientTriggerTable, GTaskConditionEntry, NpcQuestMarker,
-    PlayerTriggerContext, QuestActionPoint, QuestCatalog, QuestFamily, QuestStore,
-    QuestTriggerTables, RandomTaskKind, QUEST_MARKER_ACCEPT_SFX_ID, QUEST_MARKER_TURN_IN_SFX_ID,
+    PlayerTriggerContext, QuestActionPoint, QuestCatalog, QuestFamily, QuestStatus,
+    QuestStepProgress, QuestStepView, QuestStore, QuestTriggerTables, RandomTaskKind,
+    LEGACY_TASK_CHAIN_DESC_HASH, LEGACY_TASK_LIST_HASH, LEGACY_TASK_STEP_MAP_HASH,
+    QUEST_MARKER_ACCEPT_SFX_ID, QUEST_MARKER_TURN_IN_SFX_ID,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -40,10 +42,14 @@ fn resolve_client_root() -> Option<PathBuf> {
 }
 
 fn open_real_vfs() -> Option<VirtualFileSystem> {
+    open_real_vfs_with_archives(&QUEST_ARCHIVE_PRECEDENCE)
+}
+
+fn open_real_vfs_with_archives(archives: &[&str]) -> Option<VirtualFileSystem> {
     let client_dir = resolve_client_root()?;
     let data_dir = client_dir.join("data");
     let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
-    for pak_name in QUEST_ARCHIVE_PRECEDENCE {
+    for pak_name in archives {
         let pak_path = data_dir.join(pak_name);
         if pak_path.exists() {
             let archive = PakArchive::open(&pak_path)
@@ -464,6 +470,130 @@ fn real_pak_archives_load_all_quest_tables_and_triggers() {
         .expect("QuestTriggerTables::from_vfs must handle optional/present tables cleanly");
     let _ = trigger_tables.len();
     assert!(!catalog.f11_left_tree().is_empty(), "F11_left tree roots");
+}
+
+#[test]
+fn eopi_vip_archives_project_legacy_f11_quest_details() {
+    let Some(vfs) = open_real_vfs_with_archives(&[
+        "shiina.pak",
+        "font.pak",
+        "update.pak",
+        "update_c.pak",
+        "update_c2.pak",
+        "settings.pak",
+        "maps.pak",
+        "resource.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+        "spr.pak",
+        "sound.pak",
+        "script.pak",
+        "music.pak",
+        "UpdateP_c.pak",
+    ]) else {
+        return;
+    };
+    let read = |hash| {
+        vfs.read_file_by_hash(hash)
+            .unwrap_or_else(|error| panic!("verified legacy quest hash {hash:#010x}: {error}"))
+    };
+    let chains = [
+        (337, 0xe6de_0fa6, 20_010_101, "Nhiệm vụ sư môn"),
+        (341, 0x0c9e_d4c1, 10_010_001, "Nhiệm vụ Thương hội"),
+        (345, 0x5ff6_9569, 1, "Nhiệm vụ võ lâm đại sự"),
+    ];
+    let task_list = read(LEGACY_TASK_LIST_HASH);
+    let _ = read(LEGACY_TASK_STEP_MAP_HASH);
+    let _ = read(0xf17c_5d6e);
+    let chain_list = read(LEGACY_TASK_CHAIN_DESC_HASH);
+    for (_, hash, _, _) in chains {
+        let _ = read(hash);
+    }
+    for (list, count) in [
+        (task_list.as_slice(), b"Count=159".as_slice()),
+        (&chain_list, b"Count=3"),
+    ] {
+        assert!(list
+            .split(|&byte| byte == b'\n')
+            .any(|line| line.trim_ascii() == count));
+    }
+
+    let catalog = QuestCatalog::from_vfs(&vfs).expect("load legacy quest catalog");
+    let task_ids = task_list.split(|&byte| byte == b'\n').filter_map(|line| {
+        let mut pair = line.splitn(2, |&byte| byte == b'=');
+        pair.next()?.trim_ascii().strip_suffix(b"_TaskID")?;
+        std::str::from_utf8(pair.next()?.trim_ascii())
+            .ok()?
+            .parse::<u32>()
+            .ok()
+    });
+    let mut task_count = 0;
+    for id in task_ids {
+        assert_eq!(
+            catalog
+                .legacy_task_def(id)
+                .expect("shipped task definition")
+                .task_id,
+            id
+        );
+        task_count += 1;
+    }
+    assert_eq!(task_count, 158, "the shipped list omits row 52");
+    assert_eq!(catalog.legacy_task_step(1, 100), Some((1_000_002, 0)));
+    assert!(catalog.task_infos().is_empty());
+
+    let mut store = QuestStore::default();
+    store.set_task_value(1, 100);
+    let view = store.project(&catalog);
+    let guide = view
+        .entries
+        .iter()
+        .find(|entry| entry.family == QuestFamily::MainEvent)
+        .expect("beginner guide");
+    assert_eq!(guide.quest_id, 1_000_002);
+    assert_eq!(guide.task_value_id, Some(1));
+    assert_eq!(guide.title, "Nhiệm vụ hướng dẫn Tân Thủ");
+    assert_eq!(
+        guide.step,
+        Some(QuestStepProgress {
+            current: 0,
+            finish: 25
+        })
+    );
+    assert_eq!(guide.status, QuestStatus::InProgress);
+    assert!(!guide.description.is_empty());
+    assert_eq!(
+        guide.steps,
+        [QuestStepView {
+            index: 0,
+            text: "*Bái kiến Dã Tẩu.".to_string(),
+            is_current: true,
+        }]
+    );
+
+    store.set_task_value(300, 2);
+    for (base, _, node_id, _) in chains {
+        store.set_task_value(base, node_id);
+    }
+    let view = store.project(&catalog);
+    assert_eq!(
+        view.entries
+            .iter()
+            .filter(|entry| entry.family == QuestFamily::Repeatable)
+            .count(),
+        3
+    );
+    for (base, _, _, title) in chains {
+        let entry = view
+            .entries
+            .iter()
+            .find(|entry| entry.family == QuestFamily::Repeatable && entry.quest_id == base)
+            .expect("shipped repeatable chain");
+        assert_eq!(entry.title, title);
+        assert!(!entry.description.is_empty(), "chain {base} brief");
+        assert!(!entry.hint.is_empty(), "chain {base} node brief");
+    }
 }
 
 #[test]

@@ -401,6 +401,7 @@ pub(crate) enum QuestDetailAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum QuestRow {
     Header(&'static str),
     Entry(QuestEntryView),
@@ -1244,6 +1245,7 @@ mod tests {
     #[test]
     fn detail_layout_clips_lines_and_buttons_to_detail_area() {
         let entry = QuestEntryView {
+            steps: Vec::new(),
             family: QuestFamily::GTask,
             quest_id: 2,
             task_value_id: None,
