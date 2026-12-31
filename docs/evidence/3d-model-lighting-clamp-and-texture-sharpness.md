@@ -94,3 +94,13 @@ Two compounding bugs introduced/exposed by `TASK-22-90` (`194985e`) explain this
 **Target fix (`TASK-22-93`):**
 - Match `represent3.dll` `light_enable == 0` in `world_entity_lighting(ambient)`: `ambient_color = [a[0].clamp(0.0, 1.0), a[1].clamp(0.0, 1.0), a[2].clamp(0.0, 1.0), 1.0]` (fallback `[1.0, 1.0, 1.0, 1.0]`), `diffuse_color = [0.0, 0.0, 0.0, 1.0]`.
 - Fix `light_dir` in `WorldGpuRenderer::record_world` to `[-0.35, 0.45, -0.82, 0.0]` so `-light_dir` points skyward (`+Z`) and toward the isometric camera (`-Y`) if directional lighting is ever enabled.
+
+---
+
+## Addendum (2026-12-31)
+
+Clarification to §Addendum (2026-12-14) Item 1 regarding "effective 3D entity lighting is `1.0 * map_ambient`":
+
+In `represent3.dll`, the color vector multiplied into `c6 = model_color * 0.5` at `0x1001dd33..0x1001dd55` (and `0x1001e13c..0x1001e161`) comes from `[draw_item+0x60]`, which `0x1001d157..0x1001d15a` copies from `[model+0x64]`. `[model+0x64]` is initialized to **`0xFFFFFFFF`** at `0x100251d3` and is changed only by per-model `SetColor` overrides (`0x1001f2dd..0x1001f336`) or afterimage alpha (`0x1002866c..0x10028694`). It is **never** fed from `KAmbient::GetAmbient` / `[TIMEAMBIENT]` (`SetOption(0x0c, ...)` is a no-op in `represent3.dll 0x1002a710`).
+
+Therefore the legacy `light_enable == 0` effective 3D mesh lighting is **`1.0 * [1.0, 1.0, 1.0]`** (unit white), matching terrain. `TASK-22-93` removed the `0.68` hardcoded dark tint, but leaving `ambient` coupled to `TimeAmbientTable` in `frame_environment` (`crates/jx2-screens/src/world_renderer/environment.rs`) still darkens 3D entities during non-noon `server_frame` windows. Removing that non-legacy scene ambient coupling is tracked in [TASK-22-103](../tasks/FEAT-22/Task-22-103.md); full proof in [represent3-ambient-option-noop-and-dark-world-regression.md](represent3-ambient-option-noop-and-dark-world-regression.md).

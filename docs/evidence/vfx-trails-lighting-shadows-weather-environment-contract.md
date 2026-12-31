@@ -187,3 +187,14 @@
 | [`TASK-07-10-05`](../tasks/FEAT-07/Task-07-10-05.md) | `FEAT-07` | `color_adjustment.ini` (`0x915953a5`, `/ 256.0`) status RGB tinting & `AfterimageTrail` `ghost.material` preservation / multi-emitter `.3e` blur parity | `TASK-07-10-04` |
 
 - **Out of scope:** Cosmetics / DDS `.spr` / 3D UI preview widgets (`R-15B`), weather/thunder audio (`R-16B`), `OptionsScreen` toggle persistence (`R-04` / `R-18B`).
+
+---
+
+## Addendum (2026-12-31)
+
+Subsequent binary xref and `represent3.dll` disassembly disproved the assumption in §1 (`U-22-AMBIENT-1`), §2 (Claim 6), and §3.6 above that the `S2C 0x60` / `SetCurrentTime` -> `KAmbient::GetAmbient` color drives live terrain or character brightness:
+
+1. `KAmbient::GetAmbient` (`z_unpacked.exe 0x004dadf0`) reaches the renderer **only** via `g_pRepresent->SetOption(0x0c, ambient, 0)` (`0x004deb11` in `KScenePlaceC::Paint`) and an unread field write `[KIpoTree + 0x59]` (`0x004de9c4 -> 0x004e0870 -> 0x004e1690`).
+2. In `represent3.dll`, `shell_t::SetOption` (`0x1002a710`, vtable `0x1011d914 [+0x8c]`) handles only options `0x06, 0x0d, 0x64, 0x3e8, 0x3e9, 0x7d0, 0x7d1, 0x7d2`; **`0x0c` and `0x0f` fall straight through to `0x1002a8b4` (`xor eax, eax; ret 0xc`, a complete no-op)**.
+3. Terrain/ground sprites (`represent3.dll 0x10016f62..0x10016f8f`) use vertex diffuse `0xFFFFFFFF` when `(bRenderStyle & 0x08) == 0` (and `PrerenderGround` sets `bRenderStyle = 0x02`), and 3D meshes default `[model+0x64]` to `0xFFFFFFFF` (`0x100251d3`), which with `light_enable == 0` and `MODULATE2X` yields unit (`1.0`) lighting. `D3DRS_AMBIENT` is never set by `represent3.dll` renderer code.
+4. Consequently, commit `1cba04a3` (`TASK-06-08-01`) darkened in-game world visuals (`~30–53%` during midnight/evening/dawn `server_frame` windows) by wiring `S2C 0x60` `server_frame` into `TimeAmbientTable::sample_ambient_color` — a non-legacy behavior. Full proof and remediation live in [represent3-ambient-option-noop-and-dark-world-regression.md](represent3-ambient-option-noop-and-dark-world-regression.md) and [TASK-22-103](../tasks/FEAT-22/Task-22-103.md).
