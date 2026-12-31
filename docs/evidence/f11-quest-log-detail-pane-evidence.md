@@ -93,3 +93,22 @@ Verified via `pak_hash_audit` and direct PAK decompression against `EopiVip.ini`
 ## 6. Recorded Unknowns
 
 - **`U-22-108-1`:** Exact `nSave` slot-to-`node_id` extraction formula for Repeatable chains (`341`, `337`, `345`) in `0x00782920` (which `nSave[base + k]` offset carries the `[TaskNodeBrief]` `$<node_id>` key for each of the 3 chains). Owned by `TASK-22-108A` (verify `0x00782920` before wiring node-brief lookup; chain title + `$<TaskID>_Brief` already verified via `任务链描述.ini`).
+
+
+---
+
+## Addendum (2026-12-31) — Resolution of `U-22-108-1`, Chain INI Verification, and `UiRenderer` Rich-Text Correction
+
+1. **`U-22-108-1` resolved (`observed`, `z_unpacked.exe` SHA-256 `83ba1862…5421e`):**
+   - `GetGameData(0x44)` (`0x0040f0be..0x0040f212`) emits four `(base + k, nSave[base + k])` pairs (`0x20` B) for each active repeatable `base` in `[0x151, 0x155, 0x159]` (`337`, `341`, `345`) when `nSave[base] != 0`.
+   - `0x00782920..0x00782a08` unpacks each `0x20` B record into a `0x14` B record (`rec+0x00 = base`, `rec+0x04 = nSave[base]`, `rec+0x08/0x0a = hi/lo u16(nSave[base+1])`, `rec+0x0c = nSave[base+2]`, `rec+0x12 = lo u16(nSave[base+3])`).
+   - `0x00782620` -> `0x007825c0` looks up `rec+0x00` (`base`) in the `任务链描述.ini` table (`0x00784400`), populating each `0x2c` B entry with `+0x00 = base`, `+0x04 = nSave[base]`, `+0x08 = name`, `+0x28 = ini_ptr`.
+   - `0x006f5d60` calls `0x006f5af0` (reads `[List]` `$<base>_Brief` from `任务链描述.ini`) and `0x006f5c20` (reads `[TaskNodeBrief]` `$<entry+0x04>` from `\ui\Common\task\<ini>`).
+   - **Conclusion:** **`nSave[base]` (`val0`) itself is the `[TaskNodeBrief]` `$<node_id>` key.** `U-22-108-1` is closed.
+2. **Exact key indexing & third repeatable chain hash (`observed`):**
+   - In `任务列表.ini` (`0x00783270`), all per-row keys (`%d_TaskID`, `%d_TaskFinishStep`, `$%d_Name`, `%d_Ini`) are indexed by loop index `0..Count-1`.
+   - In `任务链描述.ini` (`0x00784400` at `0x00784553..0x00784605`, plus `0x006f5af0`), `%d_TaskID` is indexed by loop index `0..Count-1`, whereas `$<TaskID>_Name`, `<TaskID>_Ini`, and `$<TaskID>_Brief` are keyed by **`TaskID`** (`341`, `337`, `345`).
+   - In `任务变量步骤对照表.txt` (`0x00783780` at `0x00783872..0x007838d0`), columns are read positionally (1-based columns `1..4`, starting at row 2 after the header row).
+   - Verified third repeatable chain file hash via `pak_hash_audit`: `\ui\Common\task\师门大事件节点描述.ini` = `0x5ff69569` (`ui.pak`, offset `235762`, size `1,733` B, `read=ok`).
+3. **Mixed-encoding INI parsing invariant (`observed`):** `任务列表.ini` and `任务链描述.ini` combine TCVN3 Vietnamese values (`$%d_Name`, `$<TaskID>_Name`, `$<TaskID>_Brief`) with raw GBK Chinese filenames (`%d_Ini`, `<TaskID>_Ini`). Decoding the whole file as TCVN3 before parsing corrupts `*_Ini` filenames. Parsers must split sections/keys on raw `&[u8]` lines, decode only `$`-prefixed values via `decode_tcvn3_or_utf8`, and hash `b"\\ui\\common\\task\\"` + normalized raw GBK `*_Ini` bytes with `jx2_vfs::hash_bytes` -> `Vfs::read_file_by_hash` (note `Vfs::read_file(&str)` hashes UTF-8 bytes and will miss non-ASCII PAK entries).
+4. **Correction to §2 Row 4 (`UiRenderer` rich-text pipeline — `observed`):** `crates/jx2-ui/src/render/renderer.rs` (`UiRenderer::text_vertices` -> `styled_rich_text` -> `jx2_text::rich_text::RichText::parse`) already parses `<color=...>`, `<color>`, `<enter>`, and `<ActionPoint=...>` on every `UiTextCmd` (matching legacy `0x006f5250` calling `TEncodeText`). Inline color tags are NOT emitted verbatim on screen and must NOT be stripped from `UiTextCmd.text`; instead, `quest_log.rs` must compute wrapped line heights on the visible text extracted via `RichText::parse` so invisible tags do not inflate width and `<enter>` counts as a line break.
