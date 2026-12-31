@@ -1790,27 +1790,17 @@ fn headless_type3_and_type4_3e_meshes_cache_with_stable_ids_without_eviction() {
 }
 
 #[test]
-fn record_world_uses_server_frame_ambient_and_honors_indoor_wor() {
+fn record_world_keeps_neutral_unit_ambient_across_ticks_and_indoor_wor() {
     let ctx = GraphicsContext::new_headless(64, 64, RenderConfig::default())
         .expect("headless GraphicsContext initialization failed");
-    let (_target_tex, target_view) = create_offscreen_target(&ctx, 64, 64);
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 64, 64);
 
     let vfs = base_client_vfs();
-    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
     let camera = IsometricCamera::new(64, 64);
     let mut renderer = WorldGpuRenderer::new(&ctx, (64, 64));
 
-    let assert_rgba_near = |actual: Option<[f32; 4]>, expected: [f32; 4]| {
-        let got = actual.expect("last_ambient_rgba must be populated");
-        for i in 0..4 {
-            assert!(
-                (got[i] - expected[i]).abs() < 1e-5,
-                "channel {i}: expected {}, got {} (full={got:?})",
-                expected[i],
-                got[i]
-            );
-        }
-    };
+    let unit_ambient = Some([1.0, 1.0, 1.0, 1.0]);
 
     let outdoor_grid = ActiveRegionGrid::with_wor(
         100,
@@ -1825,31 +1815,38 @@ fn record_world_uses_server_frame_ambient_and_honors_indoor_wor() {
             wind_speed: [0.0, 0.0, 0.0],
         },
     );
-    let outdoor_inputs = WorldRenderInputs {
-        map_generation: 0,
-        camera: &camera,
-        region_grid: Some(&outdoor_grid),
-        render_frame: None,
-        vfs: None,
-        sim: &sim,
-        local_pos_mps: None,
-        local_attacking: false,
-    };
 
-    let expected_midnight = [120.0 / 255.0, 150.0 / 255.0, 180.0 / 255.0, 1.0];
-    let expected_noon = [1.0, 1.0, 1.0, 1.0];
+    sim.world.current_tick = 0;
+    {
+        let outdoor_inputs = WorldRenderInputs {
+            map_generation: 0,
+            camera: &camera,
+            region_grid: Some(&outdoor_grid),
+            render_frame: None,
+            vfs: None,
+            sim: &sim,
+            local_pos_mps: None,
+            local_attacking: false,
+        };
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
+    }
+    assert_eq!(renderer.last_ambient_rgba(), unit_ambient);
 
-    renderer.set_server_frame(Some(0));
-    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
-    assert_rgba_near(renderer.last_ambient_rgba(), expected_midnight);
-
-    renderer.set_server_frame(Some(72_000));
-    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
-    assert_rgba_near(renderer.last_ambient_rgba(), expected_noon);
-
-    renderer.set_server_frame(None);
-    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
-    assert_rgba_near(renderer.last_ambient_rgba(), expected_noon);
+    sim.world.current_tick = 72_000;
+    {
+        let outdoor_inputs = WorldRenderInputs {
+            map_generation: 0,
+            camera: &camera,
+            region_grid: Some(&outdoor_grid),
+            render_frame: None,
+            vfs: None,
+            sim: &sim,
+            local_pos_mps: None,
+            local_attacking: false,
+        };
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
+    }
+    assert_eq!(renderer.last_ambient_rgba(), unit_ambient);
 
     let indoor_grid = ActiveRegionGrid::with_wor(
         101,
@@ -1864,21 +1861,71 @@ fn record_world_uses_server_frame_ambient_and_honors_indoor_wor() {
             wind_speed: [0.0, 0.0, 0.0],
         },
     );
-    let indoor_inputs = WorldRenderInputs {
-        map_generation: 1,
-        camera: &camera,
-        region_grid: Some(&indoor_grid),
-        render_frame: None,
-        vfs: None,
-        sim: &sim,
-        local_pos_mps: None,
-        local_attacking: false,
-    };
+    {
+        let indoor_inputs = WorldRenderInputs {
+            map_generation: 1,
+            camera: &camera,
+            region_grid: Some(&indoor_grid),
+            render_frame: None,
+            vfs: None,
+            sim: &sim,
+            local_pos_mps: None,
+            local_attacking: false,
+        };
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &indoor_inputs, 0);
+    }
+    assert_eq!(renderer.last_ambient_rgba(), unit_ambient);
 
-    renderer.set_server_frame(Some(72_000));
-    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &indoor_inputs, 0);
-    assert_rgba_near(
+    {
+        let no_grid_inputs = WorldRenderInputs {
+            map_generation: 1,
+            camera: &camera,
+            region_grid: None,
+            render_frame: None,
+            vfs: None,
+            sim: &sim,
+            local_pos_mps: None,
+            local_attacking: false,
+        };
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &no_grid_inputs, 0);
+    }
+    assert_eq!(
         renderer.last_ambient_rgba(),
-        [64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0],
+        None,
+        "absent region_grid must leave ambient unset so downstream defaults to unit white"
+    );
+
+    // Render a real terrain tile at midnight tick (72_000): with legacy unit ambient the
+    // near-white tile must not be darkened by TimeAmbientTable midnight colors.
+    let tile_path = br"\maps\test\neutral_tile.spr";
+    let pak = build_in_memory_pak(&[(tile_path, build_solid_spr(64, 64, [240, 240, 240]))]);
+    let mut mem_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    mem_vfs.add_package(pak);
+    let mem_vfs = Arc::new(mem_vfs);
+    let terrain_grid = build_single_tile_grid(200, tile_path, &mem_vfs);
+    let mut terrain_camera = IsometricCamera::new(64, 64);
+    terrain_camera.look_at(0, 80, Some(5500));
+
+    sim.world.current_tick = 72_000;
+    {
+        let terrain_inputs = WorldRenderInputs {
+            map_generation: 1,
+            camera: &terrain_camera,
+            region_grid: Some(&terrain_grid),
+            render_frame: None,
+            vfs: Some(&mem_vfs),
+            sim: &sim,
+            local_pos_mps: None,
+            local_attacking: false,
+        };
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &terrain_inputs, 0);
+    }
+    assert_eq!(renderer.last_ambient_rgba(), unit_ambient);
+    assert_eq!(renderer.terrain_atlas_allocations(), 1);
+    let pixels = readback_rgba8(&ctx, &target_tex, 64, 64);
+    let tile_px = pixel_at(&pixels, 64, 48, 48);
+    assert!(
+        tile_px[0] >= 220 && tile_px[1] >= 220 && tile_px[2] >= 220 && tile_px[3] == 255,
+        "terrain tile at midnight tick must render at unit brightness, got {tile_px:?}"
     );
 }

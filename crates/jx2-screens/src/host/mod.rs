@@ -1480,15 +1480,6 @@ impl ScreenHost {
             .and_then(|world| world.sim.last_render_frame.as_ref())
     }
 
-    /// Returns the latest `S2C 0x60` `SyncFrame` counter from the active world session.
-    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
-    #[must_use]
-    pub fn world_server_frame(&self) -> Option<u32> {
-        self.world
-            .as_ref()
-            .and_then(|world| world.sim.session.server_frame())
-    }
-
     #[must_use]
     pub fn world_render_inputs(&self) -> Option<WorldRenderInputs<'_>> {
         let world = self.world.as_ref()?;

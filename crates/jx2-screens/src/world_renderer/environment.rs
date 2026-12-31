@@ -14,14 +14,9 @@ impl WorldGpuRenderer {
         let weather_cfg = inputs
             .render_frame
             .and_then(|frame| self.resolve_weather_config(inputs.vfs, frame.weather));
-        let hour_of_day = match self.server_frame {
-            Some(frame) => TimeAmbientTable::hour_of_day_from_server_frame(frame),
-            None => resolve_world_hour_of_day(inputs.sim.world.current_tick),
-        };
-        let time_ambient = self.get_or_load_time_ambient(inputs.vfs);
-        let mut ambient = inputs
-            .region_grid
-            .map(|grid| time_ambient.sample_ambient_color(hour_of_day, grid.wor()));
+        // Legacy represent3.dll shell_t::SetOption (0x1002a710) ignores option 0x0c (KAmbient color),
+        // so terrain and meshes render at unit white ambient. See docs/evidence/represent3-ambient-option-noop-and-dark-world-regression.md.
+        let mut ambient = inputs.region_grid.map(|_| [1.0, 1.0, 1.0, 1.0]);
         if let Some(ref cfg) = weather_cfg {
             let flash = weather_lightning_flash_boost(cfg, now_ms);
             if flash > 0.0 {
@@ -62,25 +57,6 @@ impl WorldGpuRenderer {
             ambient_color,
             diffuse_color,
         }
-    }
-
-    fn get_or_load_time_ambient(
-        &mut self,
-        vfs: Option<&Arc<VirtualFileSystem>>,
-    ) -> TimeAmbientTable {
-        if let Some(cached) = self.time_ambient {
-            return cached;
-        }
-        let Some(vfs) = vfs else {
-            return TimeAmbientTable::default();
-        };
-        let table = vfs
-            .read(r"\config.ini")
-            .or_else(|_| vfs.read("config.ini"))
-            .map(|bytes| TimeAmbientTable::from_ini_bytes(&bytes))
-            .unwrap_or_default();
-        self.time_ambient = Some(table);
-        table
     }
 
     fn resolve_weather_config(
@@ -241,13 +217,6 @@ pub fn weather_lightning_flash_boost(cfg: &WeatherConfig, now_ms: u32) -> f32 {
     } else {
         0.0
     }
-}
-
-#[inline]
-pub fn resolve_world_hour_of_day(current_tick: u64) -> f32 {
-    TimeAmbientTable::hour_of_day_from_tick(
-        current_tick.wrapping_add(TimeAmbientTable::TICKS_PER_GAME_DAY / 2),
-    )
 }
 
 fn gather_missile_point_lights(world: &WorldState) -> Vec<GpuPointLight> {
