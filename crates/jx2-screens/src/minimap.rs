@@ -549,7 +549,12 @@ pub(crate) fn set_widget_button(screen: &mut OpenScreen, name: &str, script: Opt
     let Some(w) = screen.tree.widget_mut(id) else {
         return;
     };
-    w.class = WndClass::WndButton;
+    if !matches!(
+        w.class,
+        WndClass::WndLabeledBtn | WndClass::WndLabeledButton | WndClass::WndFlashLabeledButton
+    ) {
+        w.class = WndClass::WndButton;
+    }
     w.flags.insert(WidgetFlags::INTERACTIVE);
     w.flags.remove(WidgetFlags::DUMMY);
     if let Some(script) = script {
