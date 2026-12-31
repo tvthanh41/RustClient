@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 165 | 164 | 0 | 1 |
+| 165 | 165 | 0 | 0 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -170,4 +170,4 @@
 | [TASK-15-48-03](Task-15-48-03.md) | Wire Bishop 2FA (`KUiInputDynamicPassword`) & AntiPlug (`KUiAntiPlug` -> `C2S 0x49`) (`Origin: R-18A`) | [x] Completed | [TASK-15-48-02](Task-15-48-02.md) |
 | [TASK-15-48-04](Task-15-48-04.md) | Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal (`Origin: R-18A`) | [x] Completed | [TASK-15-48-03](Task-15-48-03.md) |
 | [TASK-15-48-05](Task-15-48-05.md) | Guard `KUiLoading` Map-Transition Overlay Against Missing VFS & `VfsFailure` (`Origin: TASK-15-48-02`) | [x] Completed | [TASK-15-48-02](Task-15-48-02.md) |
-| [TASK-15-49-01](Task-15-49-01.md) | Fix `ComposeItem` Recipe Selection, Overlapping Text, Item Icons & Vietnamese Labels | [ ] Planned | — |
+| [TASK-15-49-01](Task-15-49-01.md) | Fix `ComposeItem` Recipe Selection, Overlapping Text, Item Icons & Vietnamese Labels | [x] Completed | — |

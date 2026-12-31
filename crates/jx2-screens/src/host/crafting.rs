@@ -47,7 +47,8 @@ const SCRIPT_CRAFT_CONFIRM: &str = "__jx2_craft_confirm()";
 const SCRIPT_CRAFT_CANCEL: &str = "__jx2_craft_cancel()";
 const SCRIPT_CRAFT_INC: &str = "__jx2_craft_inc()";
 const SCRIPT_CRAFT_DEC: &str = "__jx2_craft_dec()";
-const SCRIPT_CRAFT_NEXT: &str = "__jx2_craft_next()";
+const SCRIPT_CRAFT_SCROLL_UP: &str = "__jx2_craft_scroll_up()";
+const SCRIPT_CRAFT_SCROLL_DOWN: &str = "__jx2_craft_scroll_down()";
 const SCRIPT_CRAFT_GATHER_START: &str = "__jx2_craft_gather_start()";
 const SCRIPT_CRAFT_GATHER_STOP: &str = "__jx2_craft_gather_stop()";
 
@@ -104,6 +105,9 @@ pub(crate) struct CraftingUiState {
     catalog: Option<CraftCatalog>,
     active_screen: Option<ActiveCraftScreen>,
     selected_recipe_id: u32,
+    selected_compose_skill_id: u32,
+    last_synced_compose_selected: Option<usize>,
+    last_synced_compose_scroll: i32,
     selected_gather_skill_id: u32,
     selected_gather_recipe_index: usize,
     last_synced_gather_selected: Option<usize>,
@@ -124,6 +128,9 @@ impl Default for CraftingUiState {
             catalog: None,
             active_screen: None,
             selected_recipe_id: 1,
+            selected_compose_skill_id: 1,
+            last_synced_compose_selected: None,
+            last_synced_compose_scroll: 0,
             selected_gather_skill_id: 1,
             selected_gather_recipe_index: 0,
             last_synced_gather_selected: None,
@@ -289,6 +296,7 @@ impl CraftingUiState {
                 Ok(cat) => {
                     if let Some(first) = cat.recipes.first() {
                         self.selected_recipe_id = first.id;
+                        self.selected_compose_skill_id = first.belong_skill_id;
                     }
                     if let Some(&first_gather) = cat.gather_skills.keys().min() {
                         self.selected_gather_skill_id = first_gather;
@@ -296,7 +304,7 @@ impl CraftingUiState {
                     self.catalog = Some(cat);
                 }
                 Err(err) => {
-                    self.status_banner = Some(format!("Craft config error: {err}"));
+                    self.status_banner = Some(format!("Lỗi cấu hình chế tạo: {err}"));
                 }
             }
         }
@@ -440,11 +448,19 @@ impl CraftingUiState {
             self.selected_gather_skill_id = skill_id;
             self.open_craft_screen(ActiveCraftScreen::NewGather, ctx);
         } else {
-            if let Some(first_recipe_id) = self
-                .catalog
-                .as_ref()
-                .and_then(|catalog| catalog.recipes_for_skill(skill_id).first().map(|r| r.id))
-            {
+            if self.selected_compose_skill_id != skill_id {
+                self.reset_compose_selection();
+            }
+            self.selected_compose_skill_id = skill_id;
+            if let Some(first_recipe_id) = self.catalog.as_ref().and_then(|catalog| {
+                ctx.session
+                    .life_skill_recipes()
+                    .iter()
+                    .filter_map(|&id| catalog.recipe(id))
+                    .find(|recipe| recipe.belong_skill_id == skill_id)
+                    .or_else(|| catalog.recipes_for_skill(skill_id).first().copied())
+                    .map(|recipe| recipe.id)
+            }) {
                 self.selected_recipe_id = first_recipe_id;
             }
             self.open_craft_screen(ActiveCraftScreen::ComposeItem, ctx);
@@ -467,7 +483,7 @@ impl CraftingUiState {
                 self.progress_ticks = 0;
                 self.progress_total_ticks = total_ticks;
                 self.status_banner = Some(format!(
-                    "Crafting recipe #{recipe_id} x{}",
+                    "Đang chế tạo công thức #{recipe_id} x{}",
                     self.craft_count
                 ));
                 true
@@ -558,53 +574,7 @@ impl CraftingUiState {
         {
             match active {
                 ActiveCraftScreen::ComposeItem => {
-                    let banner = self.status_banner.as_deref().unwrap_or("Ready");
-                    if !snap.compose_skill_name.is_empty() {
-                        let title =
-                            match snap.compose_type_name.as_deref().filter(|t| !t.is_empty()) {
-                                Some(kind) => format!("{} ({kind})", snap.compose_skill_name),
-                                None => snap.compose_skill_name.clone(),
-                            };
-                        set_text_prop(screen, "txtTitle", &title);
-                    }
-                    set_text_prop(screen, "txtProductName", &snap.recipe_name);
-                    set_text_prop(
-                        screen,
-                        "prefixProductExp",
-                        &format!("Exp: {}", snap.recipe_exp),
-                    );
-                    set_text_prop(
-                        screen,
-                        "prefixConsumeStamina",
-                        &format!(
-                            "Stamina: {} | Cost: {}",
-                            snap.recipe_stamina,
-                            snap.compose_price.unwrap_or(0)
-                        ),
-                    );
-                    set_text_prop(
-                        screen,
-                        "prefixTools",
-                        &format!("Rate: {}%", snap.compose_rate_first.unwrap_or(0)),
-                    );
-                    set_text_prop(screen, "TxtPrepairNum", &self.craft_count.to_string());
-                    set_text_prop(screen, "txtLabel_1", banner);
-                    if let Some(id) = screen.tree.find("objProduct") {
-                        screen.set_object_box_slot(id, 0);
-                    }
-                    set_widget_visible(screen, "CancelCompose", self.progress_total_ticks > 0);
-                    if let Some(id) = screen.tree.find("ListRecipe_List") {
-                        let model = screen.tree.widget(id).map(|w| {
-                            ListModel::new(
-                                list_spec(w).unwrap_or_default(),
-                                snap.skill_recipe_names.clone(),
-                                w.absolute.height,
-                            )
-                        });
-                        if let Some(model) = model {
-                            screen.set_list_model(id, model);
-                        }
-                    }
+                    self.sync_compose_widgets(screen, session);
                 }
                 ActiveCraftScreen::NewGather => {
                     self.sync_new_gather_widgets(screen, session, &snap)
@@ -700,6 +670,179 @@ impl CraftingUiState {
         }
         if active == ActiveCraftScreen::NewGather {
             self.sync_gather_buttons(shell);
+        }
+    }
+
+    fn scroll_recipe_list(&mut self, shell: &mut DawnUiShell, delta: i32) {
+        let (active, last_synced_scroll) = match self.active_screen {
+            Some(ActiveCraftScreen::ComposeItem) => (
+                ActiveCraftScreen::ComposeItem,
+                &mut self.last_synced_compose_scroll,
+            ),
+            Some(ActiveCraftScreen::NewGather) => (
+                ActiveCraftScreen::NewGather,
+                &mut self.last_synced_gather_scroll,
+            ),
+            _ => return,
+        };
+        let (legacy, fallback) = Self::preferred_hashes_for(active);
+        let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|screen| screen.hash == legacy || screen.hash == fallback)
+        else {
+            return;
+        };
+        let Some(model) = screen
+            .tree
+            .find("ListRecipe_List")
+            .and_then(|list_id| screen.tree.list_model_mut(list_id))
+        else {
+            return;
+        };
+        model.scroll.set_pos(model.scroll.pos.saturating_add(delta));
+        let (max, page, pos) = (model.scroll.max, model.scroll.page, model.scroll.pos);
+        if let Some(bar_id) = screen.tree.find("ListRecipe_Scroll") {
+            screen.set_scroll_range(bar_id, 0, max, page, pos, None);
+        }
+        *last_synced_scroll = pos;
+    }
+
+    fn reset_compose_selection(&mut self) {
+        self.last_synced_compose_selected = None;
+        self.last_synced_compose_scroll = 0;
+    }
+
+    fn sync_compose_recipe_list(
+        &mut self,
+        screen: &mut OpenScreen,
+        recipe_ids: &[u32],
+        labels: Vec<String>,
+    ) -> Option<usize> {
+        let list_id = screen.tree.find("ListRecipe_List")?;
+        let widget = screen.tree.widget(list_id)?;
+        let bar_id = screen.tree.find("ListRecipe_Scroll");
+        let bar_pos = bar_id
+            .and_then(|id| screen.scrolls().model(id))
+            .map(|model| model.pos);
+        let existing = screen.tree.list_model(list_id);
+        let selected = match existing {
+            Some(model) if model.selected != self.last_synced_compose_selected => model.selected,
+            _ if existing.is_none() || self.last_synced_compose_selected.is_none() => recipe_ids
+                .iter()
+                .position(|&id| id == self.selected_recipe_id)
+                .or_else(|| (!recipe_ids.is_empty()).then_some(0)),
+            _ => self.last_synced_compose_selected,
+        };
+        let mut model = ListModel::new(
+            list_spec(widget).unwrap_or_default(),
+            labels,
+            widget.absolute.height,
+        );
+        model.selected = selected;
+        model.clamp_selection();
+        if let Some(index) = model.selected {
+            self.selected_recipe_id = recipe_ids[index];
+        }
+        let pos = bar_pos
+            .filter(|&pos| pos != self.last_synced_compose_scroll)
+            .or_else(|| existing.map(|model| model.scroll.pos))
+            .unwrap_or(0);
+        model.scroll.set_pos(pos);
+        let (max, page, pos) = (model.scroll.max, model.scroll.page, model.scroll.pos);
+        self.last_synced_compose_selected = model.selected;
+        self.last_synced_compose_scroll = pos;
+        screen.set_list_model(list_id, model);
+        if let Some(bar_id) = bar_id {
+            screen.set_scroll_range(bar_id, 0, max, page, pos, None);
+        }
+        self.last_synced_compose_selected
+    }
+
+    fn sync_compose_widgets(&mut self, screen: &mut OpenScreen, session: &GameSession) {
+        let (recipe_ids, labels): (Vec<_>, Vec<_>) = self
+            .catalog
+            .as_ref()
+            .into_iter()
+            .flat_map(|catalog| {
+                session
+                    .life_skill_recipes()
+                    .iter()
+                    .filter_map(|&id| catalog.recipe(id))
+                    .filter(|recipe| recipe.belong_skill_id == self.selected_compose_skill_id)
+                    .map(|recipe| (recipe.id, recipe.name.clone()))
+            })
+            .unzip();
+        let selected = self.sync_compose_recipe_list(screen, &recipe_ids, labels);
+        let recipe = selected.and_then(|index| self.catalog.as_ref()?.recipe(recipe_ids[index]));
+        let items = session.item_catalog();
+        let product_name = recipe.map_or_else(String::new, |recipe| {
+            let name = items
+                .and_then(|items| items.get(recipe.produce))
+                .map(|item| item.name())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&recipe.name);
+            format!("{name}[{}]", recipe.level)
+        });
+        let tool_name = recipe.and_then(|recipe| recipe.tool.as_ref()).map_or_else(
+            || "Chưa".to_owned(),
+            |tool| {
+                let key = tool.key;
+                items
+                    .and_then(|items| items.get(key))
+                    .map(|item| item.name())
+                    .filter(|name| !name.is_empty())
+                    .map_or_else(
+                        || format!("{}/{}/{}", key.genre, key.detail, key.particular),
+                        str::to_owned,
+                    )
+            },
+        );
+        let build_all_tip = if self.progress_total_ticks > 0 && self.craft_count > 1 {
+            let template = screen
+                .tree
+                .find("buildalltip")
+                .and_then(|id| screen.tree.widget(id))
+                .and_then(|widget| widget.props.get_text("$BuildAllTip"));
+            let secs = self
+                .progress_total_ticks
+                .saturating_sub(self.progress_ticks)
+                / 18;
+            fill_gather_template(
+                template
+                    .as_deref()
+                    .unwrap_or("Chế tạo số lượng lớn thời gian còn [%d:%d]"),
+                &[&(secs / 60).to_string(), &(secs % 60).to_string()],
+            )
+        } else {
+            String::new()
+        };
+        set_text_prop(screen, "buildalltip", &build_all_tip);
+        set_text_prop(screen, "txtProductName", &product_name);
+        set_text_prop(
+            screen,
+            "prefixProductExp",
+            &recipe.map_or(0, |r| r.exp_gain).to_string(),
+        );
+        set_text_prop(
+            screen,
+            "prefixConsumeStamina",
+            &recipe.map_or(0, |r| r.stamina_cost).to_string(),
+        );
+        set_text_prop(screen, "prefixTools", &tool_name);
+        set_text_prop(screen, "txtLabel_1", "0/0");
+        set_text_prop(screen, "TxtPrepairNum", &self.craft_count.to_string());
+        set_widget_visible(screen, "CancelCompose", self.progress_total_ticks > 0);
+
+        bind_item_object(screen, session, "objProduct", 0, recipe.map(|r| r.produce));
+        for slot in 0..4 {
+            let key = recipe
+                .and_then(|r| r.stuffs.get(slot))
+                .map(|stuff| stuff.key);
+            bind_item_object(screen, session, &format!("objStuff_{slot}"), slot, key);
+        }
+        for slot in 0..10 {
+            bind_item_object(screen, session, &format!("objAddon_{slot}"), slot, None);
         }
     }
 
@@ -838,7 +981,7 @@ impl CraftingUiState {
                 .map(|template| template.name())
                 .filter(|name| !name.is_empty())
         };
-        bind_gather_object(
+        bind_item_object(
             screen,
             session,
             "objProduct",
@@ -855,7 +998,7 @@ impl CraftingUiState {
         .enumerate()
         {
             let stuff = recipe.and_then(|recipe| recipe.stuffs.get(index));
-            bind_gather_object(screen, session, object, index, stuff.map(|stuff| stuff.key));
+            bind_item_object(screen, session, object, index, stuff.map(|stuff| stuff.key));
             if let Some((recipe, stuff)) = recipe.zip(stuff) {
                 let key = stuff.key;
                 let fallback_name = format!("{}/{}/{}", key.genre, key.detail, key.particular);
@@ -963,7 +1106,7 @@ fn fill_gather_template(template: &str, args: &[&str]) -> String {
     result
 }
 
-fn bind_gather_object(
+fn bind_item_object(
     screen: &mut OpenScreen,
     session: &GameSession,
     name: &str,
@@ -1022,8 +1165,12 @@ fn bind_craft_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<Pa
     if screen.tree.find("BtnReduce").is_some() {
         set_widget_button(screen, "BtnReduce", Some(SCRIPT_CRAFT_DEC));
     }
-    if screen.tree.find("BtnScrollDown").is_some() {
-        set_widget_button(screen, "BtnScrollDown", Some(SCRIPT_CRAFT_NEXT));
+    if matches!(
+        screen.hash,
+        LEGACY_COMPOSE_ITEM_HASH | LEGACY_NEW_GATHER_HASH
+    ) {
+        set_widget_button(screen, "BtnScrollUp", Some(SCRIPT_CRAFT_SCROLL_UP));
+        set_widget_button(screen, "BtnScrollDown", Some(SCRIPT_CRAFT_SCROLL_DOWN));
     }
     for name in ["BtnIncrease", "BtnReduce", "BtnBuildAll"] {
         if let Some(id) = screen.tree.find(name) {
@@ -1058,6 +1205,27 @@ type CraftWidgetGroups<'a> = (
     &'a [&'a str],
     &'a [&'a str],
 );
+
+fn parse_compose_item_layout(bytes: &[u8]) -> LayoutDoc {
+    let mut layout = Vec::with_capacity(bytes.len());
+    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+        if let Some(equals) = line.iter().position(|&byte| byte == b'=') {
+            let (key, value) = line.split_at(equals + 1);
+            let property = key[..equals].trim_ascii();
+            // The ComposeItem PAK stores these strings as TCVN3, which can also look like GBK.
+            if (property.eq_ignore_ascii_case(b"$PrefixText")
+                || property.eq_ignore_ascii_case(b"$BuildAllTip"))
+                && std::str::from_utf8(value).is_err()
+            {
+                layout.extend_from_slice(key);
+                layout.extend_from_slice(jx2_text::tcvn3_to_utf8(value).as_bytes());
+                continue;
+            }
+        }
+        layout.extend_from_slice(line);
+    }
+    parse_layout(&layout, LEGACY_COMPOSE_ITEM_HASH)
+}
 
 fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
     let mut doc = archive_doc.clone();
@@ -1096,18 +1264,19 @@ fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
             }
         }
     }
+    if hash == LEGACY_COMPOSE_ITEM_HASH {
+        for name in [
+            "txtLabel_1",
+            "prefixProductExp",
+            "prefixConsumeStamina",
+            "prefixTools",
+        ] {
+            promote_section_class(&mut doc, name, WndClass::WndPrefixText);
+        }
+    }
     let (texts, boxes, lists, scrolls, buttons): CraftWidgetGroups<'_> = match hash {
         LEGACY_COMPOSE_ITEM_HASH => (
-            &[
-                "txtTitle",
-                "txtProductName",
-                "TxtPrepairNum",
-                "txtLabel_1",
-                "prefixProductExp",
-                "prefixConsumeStamina",
-                "prefixTools",
-                "buildalltip",
-            ],
+            &["txtTitle", "txtProductName", "TxtPrepairNum", "buildalltip"],
             &[
                 "objProduct",
                 "objStuff_0",
@@ -1310,7 +1479,15 @@ impl ParityScreenModule for CraftingUiState {
             LEGACY_BAGUA_COMPOSE_ENH_HASH,
         ] {
             if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
-                if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
+                let doc = if hash == LEGACY_COMPOSE_ITEM_HASH {
+                    archive
+                        .read_file_by_hash(hash)
+                        .map(|bytes| parse_compose_item_layout(&bytes))
+                        .ok()
+                } else {
+                    jx2_ui::load_layout_from_pak(archive, hash).ok()
+                };
+                if let Some(doc) = doc {
                     docs.push(prepare_crafting_pak_doc(&doc, hash));
                 }
             }
@@ -1401,22 +1578,12 @@ impl ParityScreenModule for CraftingUiState {
                 }
                 true
             }
-            SCRIPT_CRAFT_NEXT => {
-                if let Some(cat) = &self.catalog {
-                    if let Some(idx) = cat
-                        .recipes
-                        .iter()
-                        .position(|r| r.id == self.selected_recipe_id)
-                    {
-                        let next_idx = (idx + 1) % cat.recipes.len().max(1);
-                        if let Some(next) = cat.recipes.get(next_idx) {
-                            self.selected_recipe_id = next.id;
-                        }
-                    }
-                }
-                if self.active_screen == Some(ActiveCraftScreen::BaguaCompose) {
-                    self.sync_bagua_args_from_selection();
-                }
+            SCRIPT_CRAFT_SCROLL_UP => {
+                self.scroll_recipe_list(ctx.shell, -1);
+                true
+            }
+            SCRIPT_CRAFT_SCROLL_DOWN => {
+                self.scroll_recipe_list(ctx.shell, 1);
                 true
             }
             _ => false,
@@ -1434,7 +1601,10 @@ impl ParityScreenModule for CraftingUiState {
         _result: &mut ShellResult,
     ) -> bool {
         self.reconcile_open_state(ctx.shell);
-        if self.active_screen == Some(ActiveCraftScreen::NewGather) {
+        if matches!(
+            self.active_screen,
+            Some(ActiveCraftScreen::NewGather | ActiveCraftScreen::ComposeItem)
+        ) {
             self.sync_craft_widgets(ctx.shell, ctx.session);
         }
         false
@@ -1459,6 +1629,7 @@ impl ParityScreenModule for CraftingUiState {
     }
 
     fn reset(&mut self) {
+        self.reset_compose_selection();
         self.reset_gather_selection();
         self.compose_hud_active = false;
         self.active_screen = None;
@@ -1479,10 +1650,11 @@ mod tests {
         ItemKey, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_ENHANCE,
     };
     use jx2_protocol::{
-        ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
+        ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cLifeSkillRecipeAdd,
+        ServerPacket,
     };
     use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::{LayoutLoader, PointI};
+    use jx2_ui::{LayoutLoader, MouseButton, PointI, UiEvent};
     use jx2_vfs::FindFileMode;
     use jx2_world::WorldSimulation;
     use std::path::PathBuf;
@@ -2375,6 +2547,78 @@ mod tests {
                 real.texts().count() > 0,
                 "WndText/WndList emit real text items"
             );
+        }
+
+        let screen = &ctx.shell.screens()[0];
+        let list_id = screen.tree.find("ListRecipe_List").unwrap();
+        let page = screen.tree.list_model(list_id).unwrap().scroll.page as usize;
+        let catalog = state.catalog().unwrap();
+        let skill_id = catalog
+            .compose_skills
+            .keys()
+            .copied()
+            .filter_map(|id| u8::try_from(id).ok())
+            .filter(|&id| catalog.recipes_for_skill(u32::from(id)).len() > page)
+            .min()
+            .expect("compose skill with more than one page of recipes");
+        let mut dispatcher = ProtocolDispatcher::new();
+        for recipe in catalog
+            .recipes_for_skill(u32::from(skill_id))
+            .into_iter()
+            .take(page + 1)
+        {
+            let packet = ServerPacket::LifeSkillRecipeAdd(S2cLifeSkillRecipeAdd::new(recipe.id));
+            let bytes = dispatcher.encode_s2c(&packet).unwrap();
+            assert!(ctx.session.feed_network_frame(&bytes));
+        }
+        let open = LiveSkillRecipeOpen {
+            widget_name: "TabPage_1_btnBaseSkill1".into(),
+            target_screen: "crafting",
+            skill_type: Some(1),
+            skill_id: Some(skill_id),
+            level: Some(1),
+        };
+        assert!(state.open_live_skill_recipe(&open, &mut ctx));
+        let screen = &ctx.shell.screens()[0];
+        let list_id = screen.tree.find("ListRecipe_List").unwrap();
+        let bar_id = screen.tree.find("ListRecipe_Scroll").unwrap();
+        let model = screen.tree.list_model(list_id).unwrap();
+        assert_eq!(model.items.len(), page + 1);
+        assert_eq!(model.selected, Some(0));
+        assert_eq!(model.scroll.pos, 0);
+
+        for (name, script, expected, time) in [
+            ("BtnScrollDown", SCRIPT_CRAFT_SCROLL_DOWN, 1, 101),
+            ("BtnScrollUp", SCRIPT_CRAFT_SCROLL_UP, 0, 103),
+        ] {
+            let tree = &ctx.shell.screens()[0].tree;
+            let pos = tree
+                .widget(tree.find(name).unwrap())
+                .unwrap()
+                .absolute
+                .center();
+            let button = MouseButton::Left;
+            ctx.shell.handle(&UiEvent::MouseDown { pos, button }, time);
+            let result = ctx
+                .shell
+                .handle(&UiEvent::MouseUp { pos, button }, time + 1);
+            let action = result
+                .actions
+                .iter()
+                .find(|action| matches!(action, UiAction::RunScript(value) if value == script))
+                .unwrap_or_else(|| panic!("{name} must emit {script}"));
+            assert!(state.handle_ui_action(action, &mut ctx));
+            let screen = &ctx.shell.screens()[0];
+            let model = screen.tree.list_model(list_id).unwrap();
+            assert_eq!(model.scroll.pos, expected);
+            assert_eq!(screen.scrolls().model(bar_id).unwrap().pos, expected);
+
+            state.tick(&mut ctx, &metrics);
+            let screen = &ctx.shell.screens()[0];
+            let model = screen.tree.list_model(list_id).unwrap();
+            assert_eq!(model.selected, Some(0));
+            assert_eq!(model.scroll.pos, expected);
+            assert_eq!(screen.scrolls().model(bar_id).unwrap().pos, expected);
         }
 
         for (target, hash) in [

@@ -385,6 +385,148 @@ fn new_gather_and_compose_reparent_list_recipe_scroll() {
 }
 
 #[test]
+fn compose_item_selection_icons_prefix_labels_and_scroll_buttons() {
+    let data = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+    let mut harness = enter_legacy_economy_world(data);
+    let host = &mut harness.host;
+    let catalog = CraftCatalog::from_vfs(host.world_vfs().unwrap()).unwrap();
+    let recipes = catalog.recipes_for_skill(1);
+    let first = recipes[0];
+    let second = recipes[1];
+    let start = harness.now_ms + 10;
+    sync_skill(host, 1, 1, 1, 5);
+    open_pak_live_skill_tab(host, start);
+    click_f5(host, "TabPage_1_btnBaseSkill1", start + 4);
+
+    let assert_prefixes = |screen: &OpenScreen, now, exp, stamina, tool: &str| {
+        let draw = jx2_ui::render::build_draw_list_at(&screen.tree, now);
+        for (name, expected) in [
+            ("prefixProductExp", format!("Nhận điểm:{exp}")),
+            ("prefixConsumeStamina", format!("Thể lực:{stamina}")),
+            ("prefixTools", format!("Công cụ:{tool}")),
+            ("txtLabel_1", "Vật phẩm0/0".to_owned()),
+        ] {
+            let widget = crafting_widget(screen, name);
+            assert_eq!(widget.class, WndClass::WndPrefixText);
+            let actual = draw
+                .texts()
+                .find(|text| text.widget == widget.id)
+                .unwrap()
+                .text
+                .as_ref();
+            assert!(
+                actual == expected || (name == "txtLabel_1" && actual == "Vật phẩm 0/0"),
+                "{name}: expected {expected:?}, got {actual:?}"
+            );
+        }
+        for text in draw.texts() {
+            for english in ["Exp:", "Stamina:", "Cost:", "Rate:", "Ready"] {
+                assert!(
+                    !text.text.contains(english),
+                    "unexpected text {:?}",
+                    text.text
+                );
+            }
+        }
+    };
+    let screen = crafting_screen(host, LEGACY_COMPOSE_ITEM_HASH);
+    let list_id = crafting_widget(screen, "ListRecipe_List").id;
+    assert!(screen.tree.list_model(list_id).unwrap().is_empty());
+    assert_eq!(crafting_text(screen, "txtTitle"), "Hợp thành");
+    assert_eq!(crafting_text(screen, "buildalltip"), "");
+    assert_eq!(crafting_text(screen, "txtProductName"), "");
+    assert_prefixes(screen, start + 6, 0, 0, "Chưa");
+
+    for recipe in [first, second] {
+        feed_world_s2c(
+            host,
+            &ServerPacket::LifeSkillRecipeAdd(S2cLifeSkillRecipeAdd::new(recipe.id)),
+        );
+    }
+    host.tick_with(start + 8, &METRICS);
+    let screen = crafting_screen(host, LEGACY_COMPOSE_ITEM_HASH);
+    let model = screen.tree.list_model(list_id).unwrap();
+    assert_eq!(model.items, [first.name.as_str(), second.name.as_str()]);
+    assert_eq!(model.selected, Some(0));
+    let list_bounds = crafting_widget(screen, "ListRecipe_List").absolute;
+    let row = model.visible_rows(list_bounds)[1].rect.center();
+    let items = host.world_session().unwrap().item_catalog().unwrap();
+    let product = items.get(second.produce).unwrap();
+    let product_name = format!("{}[{}]", product.name(), second.level);
+    let product_icon = product.resource_path().unwrap().to_vec();
+    assert!(!product_icon.is_empty());
+    let ingredient_icons: Vec<_> = second
+        .stuffs
+        .iter()
+        .take(4)
+        .map(|stuff| {
+            items
+                .get(stuff.key)
+                .unwrap()
+                .resource_path()
+                .unwrap()
+                .to_vec()
+        })
+        .collect();
+    assert!(ingredient_icons.iter().all(|icon| !icon.is_empty()));
+    let tool_name = second.tool.as_ref().map_or_else(
+        || "Chưa".to_owned(),
+        |tool| {
+            let key = tool.key;
+            items.get(key).map_or_else(
+                || format!("{}/{}/{}", key.genre, key.detail, key.particular),
+                |item| item.name().to_owned(),
+            )
+        },
+    );
+    let assert_second_recipe = |host: &ScreenHost, now| {
+        let screen = crafting_screen(host, LEGACY_COMPOSE_ITEM_HASH);
+        assert_eq!(screen.tree.list_model(list_id).unwrap().selected, Some(1));
+        assert_eq!(crafting_text(screen, "txtProductName"), product_name);
+        assert_prefixes(
+            screen,
+            now,
+            second.exp_gain,
+            second.stamina_cost,
+            &tool_name,
+        );
+        assert_eq!(
+            crafting_widget(screen, "objProduct")
+                .props
+                .get_bytes("Image"),
+            Some(product_icon.as_slice())
+        );
+        for slot in 0..4 {
+            let expected = ingredient_icons.get(slot).map_or(&[][..], Vec::as_slice);
+            assert_eq!(
+                crafting_widget(screen, &format!("objStuff_{slot}"))
+                    .props
+                    .get_bytes("Image"),
+                Some(expected)
+            );
+        }
+    };
+    click_point(host, row, start + 10);
+    assert_second_recipe(host, start + 12);
+    host.tick_with(start + 13, &METRICS);
+    assert_second_recipe(host, start + 13);
+
+    let screen = crafting_screen(host, LEGACY_COMPOSE_ITEM_HASH);
+    for (name, script) in [
+        ("BtnScrollUp", "__jx2_craft_scroll_up()"),
+        ("BtnScrollDown", "__jx2_craft_scroll_down()"),
+    ] {
+        assert_eq!(
+            crafting_widget(screen, name)
+                .props
+                .get_text("Script")
+                .as_deref(),
+            Some(script)
+        );
+    }
+}
+
+#[test]
 fn new_gather_learned_recipes_clears_placeholders_and_fits_labeled_btn() {
     let data = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
     let mut harness = enter_legacy_economy_world(data);
