@@ -8,7 +8,7 @@
 - **Confidence:** `observed` (static code audit of `5a3c9c9`, `winit-0.30.13` & `wgpu-hal-30.0.1` registry sources, and host GPU configuration)
 - **Reproduce:**
   - Inspect anchors below in `crates/jx2-screens`, `crates/jx2-world`, `crates/jx2-render`, and `crates/jx2-ui` at commit `5a3c9c9`.
-- **Used by:** [TASK-22-85](../tasks/FEAT-22/Task-22-85.md), [TASK-22-86A](../tasks/FEAT-22/Task-22-86A.md), [TASK-22-86B](../tasks/FEAT-22/Task-22-86B.md), [TASK-22-86C](../tasks/FEAT-22/Task-22-86C.md), [TASK-22-87A](../tasks/FEAT-22/Task-22-87A.md), [TASK-22-87B](../tasks/FEAT-22/Task-22-87B.md)
+- **Used by:** [TASK-22-85](../tasks/FEAT-22/Task-22-85.md), [TASK-22-86A](../tasks/FEAT-22/Task-22-86A.md), [TASK-22-86B](../tasks/FEAT-22/Task-22-86B.md), [TASK-22-86C](../tasks/FEAT-22/Task-22-86C.md), [TASK-22-87A](../tasks/FEAT-22/Task-22-87A.md), [TASK-22-87B](../tasks/FEAT-22/Task-22-87B.md), [TASK-22-107](../tasks/FEAT-22/Task-22-107.md)
 
 ---
 
@@ -123,3 +123,12 @@ git grep -n -E 'evaluate_pose\(|default_bind_pose\(|subset_texture_hashes|active
 - **Warm window (5.01 s, `Normal`, `n=501`, `skipped_acquisitions=0`):** `fps=100.01`, `tick=0.002 ms`, `draw_list=0.029 ms`, `atlas_sync=0.000 ms`, `surface_acquire=0.269 ms`, `paperdoll=0.000 ms`, `world_record=0.000 ms`, `ui_record=0.022 ms`, `preview_render=0.000 ms`, `submit=0.085 ms`, `present=0.109 ms`, `total_mean=0.524 ms`, `total_p95=0.692 ms`, `total_max=1.029 ms`.
 - **Warm-window delta vs `TASK-22-85` baseline:** `ui_record` `0.023 ms -> 0.022 ms` (`-0.001 ms`), `total_mean` `0.492 ms -> 0.524 ms` (`+0.032 ms`, within run-to-run variance on login idle where `world_record=0.000 ms`), `total_max` `1.089 ms -> 1.029 ms` (`-0.060 ms`).
 - **Scope note (draw-dispatch & bind-elision verification):** The login-screen matched run has zero active world entities (`world_record=0.000 ms`). `TASK-22-87B` reduces `EntityRenderPipeline::record_scene_queues` phase classification from `5 × prepared_draws` to `1 × prepared_draws`, resolves all subset `model_bind_groups` before `begin_render_pass` (0 `model_bind_groups[...]` lookups inside the `wgpu::RenderPass` loop), and elides redundant VB/IB/group-1 binds while preserving Sprite↔Skinned group-1 resets, morph `*base_vertex`, coplanar opaque order, transparent ties, and byte-for-byte pixel parity (verified by `phase_dispatch_preserves_pixels_and_reuses_bindings`: `9` classifications instead of `45`, `8` group-1 binds for `12` subsets, `6` VB/IB binds for `9` draws).
+
+## Addendum (2026-12-31) — Live Window-Title FPS and Inter-Frame Pacing Telemetry
+
+- **Observed (`crates/jx2-app/src/window.rs`, `crates/jx2-screens/src/{main,frame_telemetry,diagnostics}.rs`):**
+  - `AppWindow::set_title(&self, title: &str)` already exists (`crates/jx2-app/src/window.rs:107`) but is never called by `jx2-client` after `AppWindow::create`; `ActiveWindow` does not store the base title.
+  - `FrameTelemetry::record_presented` (`crates/jx2-screens/src/frame_telemetry.rs:235`) currently ignores `_now: Instant`, so `frame stage summary (cpu)` measures only CPU work inside `RedrawRequested` (`total_mean_ms` / `total_p95_ms` / `total_max_ms`) and does not measure wall-clock inter-frame intervals (`frame_dt`) or emit a 1-second combined window-title FPS reading.
+  - `BufferedLogWriter` (`crates/jx2-screens/src/diagnostics.rs:48-112`) keeps `INFO`/`DEBUG` buffered in `BufWriter<File>` until `WARN`/`ERROR`, buffer fill (~8 KiB), or `Drop` (`ActiveLog`), and `BufferedLogWriter::flush` is private, so a live or force-stopped client may not flush recent `INFO` FPS telemetry to `jx2-client.log`.
+- **Observed (live release log `D:\Games\Volam\Client-2021-Offline-Original\logs\jx2-client.log`, `2026-12-31`):**
+  - Release run (`PaintFps=100`, `1024x768`, `AMD Radeon RX 9060 XT`, Vulkan `AutoVsync`) logged steady-state `Normal` summaries at `100.00–101.49 FPS` (`total_mean_ms = 0.796–1.314 ms`), while a mixed `Normal`/`LoginPreview` 5 s transition window divided each partial count by the full `5.00 s` (`62.00` + `34.00` FPS). Showing combined 1 s FPS alongside wall `frame_ms` and `CPU ms` in both the window title and `jx2-client.log` (with periodic 5 s log flushes) makes CPU-bound vs. pacing/GPU-bound stalls immediately visible during live testing.

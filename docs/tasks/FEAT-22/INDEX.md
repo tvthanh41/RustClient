@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 211 | 211 | 0 | 0 |
+| 212 | 211 | 0 | 1 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -219,3 +219,4 @@
 | [TASK-22-104A](Task-22-104A.md) | `HIGH` | Add opt-in `jx2::combat_trace` instrumentation for input, outbound attacks, and authoritative NPC HP syncs | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-105](Task-22-105.md) | `MEDIUM` | Preserve active rushes through local position corrections | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-106](Task-22-106.md) | `MEDIUM` | Use the invoking mouse slot's skill level for each attack | `[Complexity: Medium]` | `[x]` Completed | — |
+| [TASK-22-107](Task-22-107.md) | `MEDIUM` | Show live FPS in client window title and log frame-pacing telemetry | `[Complexity: Medium]` | `[ ]` Planned | — |
