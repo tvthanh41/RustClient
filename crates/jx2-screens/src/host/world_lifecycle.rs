@@ -154,7 +154,9 @@ impl ScreenHost {
         tables: Option<ItemAttributeTables>,
     ) -> Result<(), ItemSessionSetupError> {
         session.configure_items(vfs, &default_profile_rooms(), &item_equipment_slots())?;
-        let _ = session.attach_quest_catalog_from_vfs(vfs);
+        if let Err(err) = session.attach_quest_catalog_from_vfs(vfs) {
+            tracing::warn!(error = %err, "failed to load quest catalog from VFS");
+        }
         let _ = session.attach_world_path_from_vfs(vfs);
         let map_links_by_id = vfs
             .read_file(r"\settings\map_links.ini")

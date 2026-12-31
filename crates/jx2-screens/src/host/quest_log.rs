@@ -6,7 +6,10 @@ use jx2_quest::{
     AcceptableQuestView, QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus,
     QuestTaskCanView,
 };
+use jx2_text::layout::{layout, LayoutOptions, TextMeasurer};
+use jx2_text::rich_text::{RichText, TextContext};
 use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
     ScreenId, UiTextCmd, WidgetFlags, WidgetId, WndClass,
@@ -38,7 +41,8 @@ const MAX_VISIBLE_ROWS: usize = 10;
 const LIST_ROW_HEIGHT: i32 = 28;
 const DETAIL_TITLE_HEIGHT: i32 = 28;
 const DETAIL_ROW_HEIGHT: i32 = 20;
-const DETAIL_MULTILINE_HEIGHT: i32 = 26;
+const DETAIL_LINE_HEIGHT: i32 = 16;
+const QUEST_FONT: u16 = 12;
 const DETAIL_BUTTON_HEIGHT: i32 = 24;
 
 const TASK_CANCEL_MODAL_INI: &[u8] = b"\
@@ -321,6 +325,15 @@ pub(crate) struct QuestLogUiState {
 }
 
 impl QuestLogUiState {
+    pub(crate) fn ensure_selection(&mut self, view: &QuestLogView) {
+        let selected =
+            resolve_selected_entry(view, self).map(|entry| (entry.family, entry.quest_id));
+        if self.selected != selected || selected.is_none() {
+            self.selected = selected;
+            self.reset_detail_scroll();
+        }
+    }
+
     pub(crate) fn toggle_help(&mut self) {
         self.show_help = !self.show_help;
     }
@@ -330,11 +343,7 @@ impl QuestLogUiState {
     }
 
     pub(crate) fn step_detail_scroll(&mut self, down: bool, max_offset: usize) {
-        if down {
-            self.detail_scroll_offset = (self.detail_scroll_offset + 1).min(max_offset);
-        } else {
-            self.detail_scroll_offset = self.detail_scroll_offset.saturating_sub(1);
-        }
+        step_scroll(&mut self.detail_scroll_offset, max_offset, down, 1);
     }
 
     pub(crate) fn reset_detail_scroll(&mut self) {
@@ -441,6 +450,25 @@ pub(crate) fn build_rows(view: &QuestLogView) -> Vec<QuestRow> {
     rows
 }
 
+fn resolve_selected_entry<'a>(
+    view: &'a QuestLogView,
+    ui: &QuestLogUiState,
+) -> Option<&'a QuestEntryView> {
+    let find_entry = |family, quest_id| {
+        view.entries
+            .iter()
+            .find(|entry| entry.family == family && entry.quest_id == quest_id)
+    };
+    ui.selected
+        .and_then(|(family, quest_id)| find_entry(family, quest_id))
+        .or_else(|| {
+            build_rows(view).into_iter().find_map(|row| match row {
+                QuestRow::Entry(entry) => find_entry(entry.family, entry.quest_id),
+                QuestRow::Header(_) => None,
+            })
+        })
+}
+
 fn status_label(status: QuestStatus) -> &'static str {
     match status {
         QuestStatus::Active => "ACTIVE",
@@ -535,14 +563,7 @@ fn active_quest_log_max_visible_rows(shell: &DawnUiShell) -> usize {
         .unwrap_or(MAX_VISIBLE_ROWS)
 }
 
-fn step_scroll(
-    scroll_offset: &mut usize,
-    total_rows: usize,
-    max_visible_rows: usize,
-    down: bool,
-    steps: usize,
-) {
-    let max_scroll = max_scroll_for(total_rows, max_visible_rows);
+fn step_scroll(scroll_offset: &mut usize, max_scroll: usize, down: bool, steps: usize) {
     let current = (*scroll_offset).min(max_scroll);
     *scroll_offset = if down {
         current.saturating_add(steps).min(max_scroll)
@@ -605,12 +626,12 @@ fn push_multiline_text(
     part.items.push(DrawItem::Text(UiTextCmd {
         widget,
         text,
-        font: 12,
+        font: QUEST_FONT,
         color,
         border: None,
         rect,
         h_align: 0,
-        v_align: 1,
+        v_align: if multiline { 0 } else { 1 },
         multiline,
         row_space: 0,
         scissor,
@@ -626,6 +647,7 @@ pub(crate) fn draw_quest_log_overlay(
     view: &QuestLogView,
     can_view: Option<&QuestTaskCanView>,
     ui: &QuestLogUiState,
+    metrics: &dyn TextMetrics,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -658,6 +680,7 @@ pub(crate) fn draw_quest_log_overlay(
     let (list_area, base_detail_area) = quest_log_areas(screen, root.absolute);
     let detail_area = detail_content_area(base_detail_area, ui.show_help);
     let rows = build_rows(view);
+    let selected_entry = resolve_selected_entry(view, ui);
     if !ui.show_acceptable_tab {
         if rows.is_empty() {
             let rect = list_row_rect(list_area, 0);
@@ -689,7 +712,9 @@ pub(crate) fn draw_quest_log_overlay(
                         );
                     }
                     QuestRow::Entry(entry) => {
-                        let is_selected = ui.selected == Some((entry.family, entry.quest_id));
+                        let is_selected = selected_entry.is_some_and(|selected| {
+                            selected.family == entry.family && selected.quest_id == entry.quest_id
+                        });
                         let fill = if is_selected {
                             [60, 72, 96, 230]
                         } else {
@@ -768,9 +793,11 @@ pub(crate) fn draw_quest_log_overlay(
                     );
                 }
             } else {
-                for (idx, q) in rows.iter().enumerate() {
-                    let y = detail_area.y
-                        + (idx as i32 - ui.detail_scroll_offset as i32) * DETAIL_ROW_HEIGHT;
+                let offset = ui
+                    .detail_scroll_offset
+                    .min(task_can_max_scroll(rows.len(), detail_area));
+                for (idx, q) in rows.iter().skip(offset).enumerate() {
+                    let y = detail_area.y + idx as i32 * DETAIL_ROW_HEIGHT;
                     let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_ROW_HEIGHT);
                     let scissor = rect.intersect(&clip_bounds);
                     if !scissor.is_empty() {
@@ -796,14 +823,7 @@ pub(crate) fn draw_quest_log_overlay(
         return;
     }
 
-    let Some((sel_family, sel_id)) = ui.selected else {
-        return;
-    };
-    let Some(entry) = view
-        .entries
-        .iter()
-        .find(|e| e.family == sel_family && e.quest_id == sel_id)
-    else {
+    let Some(entry) = selected_entry else {
         return;
     };
 
@@ -813,6 +833,7 @@ pub(crate) fn draw_quest_log_overlay(
         root.absolute,
         viewport_rect,
         ui.detail_scroll_offset,
+        metrics,
     );
     for line in layout.lines {
         if !line.scissor.is_empty() {
@@ -881,18 +902,40 @@ struct DetailLine {
 
 struct DetailLayout {
     lines: Vec<DetailLine>,
+    content_height: i32,
     action_point_button: Option<(RectI, RectI, String, QuestActionPoint)>,
     cancel_button: Option<(RectI, RectI, u16)>,
 }
 
-#[cfg(test)]
-fn build_detail_layout(
-    entry: &QuestEntryView,
-    detail_area: RectI,
-    root_abs: RectI,
-    viewport_rect: RectI,
-) -> DetailLayout {
-    build_detail_layout_with_scroll(entry, detail_area, root_abs, viewport_rect, 0)
+struct QuestTextMeasurer<'a>(&'a dyn TextMetrics);
+
+impl TextMeasurer for QuestTextMeasurer<'_> {
+    fn advance(&self, code: u32) -> f32 {
+        char::from_u32(code).map_or(0.0, |ch| {
+            self.0
+                .advance(ch.encode_utf8(&mut [0; 4]), QUEST_FONT)
+                .max(0) as f32
+        })
+    }
+
+    fn line_height(&self) -> f32 {
+        DETAIL_LINE_HEIGHT as f32
+    }
+
+    fn glyph_present(&self, _code: u32) -> bool {
+        true
+    }
+}
+
+fn wrapped_line_count(text: &str, width: i32, metrics: &dyn TextMetrics) -> i32 {
+    let rich = RichText::parse(text, &TextContext::default());
+    let options = LayoutOptions {
+        max_width: Some(width.max(1) as f32),
+        ..LayoutOptions::default()
+    };
+    layout(&rich, &QuestTextMeasurer(metrics), &options)
+        .lines
+        .len() as i32
 }
 
 fn build_detail_layout_with_scroll(
@@ -901,38 +944,39 @@ fn build_detail_layout_with_scroll(
     root_abs: RectI,
     viewport_rect: RectI,
     detail_scroll_offset: usize,
+    metrics: &dyn TextMetrics,
 ) -> DetailLayout {
-    let mut lines = Vec::with_capacity(8);
-    let scroll_px = i32::try_from(detail_scroll_offset)
-        .unwrap_or(i32::MAX / DETAIL_ROW_HEIGHT)
-        .saturating_mul(DETAIL_ROW_HEIGHT);
-    let mut y = detail_area.y.saturating_sub(scroll_px);
-    let clip_bounds = detail_area.intersect(&root_abs).intersect(&viewport_rect);
-    let clip = |r: RectI| r.intersect(&clip_bounds);
+    let mut lines = Vec::with_capacity(8 + entry.steps.len());
+    let mut y = detail_area.y;
 
-    let mut push_line = |text: String, color: [u8; 3], height: i32, multiline: bool| {
-        let rect = RectI::new(detail_area.x, y, detail_area.width, height);
-        y += height;
-        lines.push(DetailLine {
-            text,
-            color,
-            rect,
-            scissor: clip(rect),
-            multiline,
-        });
-    };
+    let mut push_line =
+        |text: String, color: [u8; 3], min_height: i32, wrap_padding: Option<i32>| {
+            let height = wrap_padding.map_or(min_height, |padding| {
+                let lines = wrapped_line_count(&text, detail_area.width, metrics);
+                (lines * DETAIL_LINE_HEIGHT + padding).max(min_height)
+            });
+            let rect = RectI::new(detail_area.x, y, detail_area.width, height);
+            y += height;
+            lines.push(DetailLine {
+                text,
+                color,
+                rect,
+                scissor: RectI::default(),
+                multiline: wrap_padding.is_some(),
+            });
+        };
 
     push_line(
         entry.title.clone(),
         [240, 240, 240],
         DETAIL_TITLE_HEIGHT,
-        true,
+        Some(8),
     );
     push_line(
         format!("STATUS: {}", status_label(entry.status)),
         [240, 240, 240],
         DETAIL_ROW_HEIGHT,
-        false,
+        None,
     );
     if let Some(step) = entry.step {
         // Legacy <color=yellow> highlight for the active step; see docs/evidence/quest-log-screen-contract.md §4.
@@ -945,23 +989,31 @@ fn build_detail_layout_with_scroll(
             format!("STEP {}/{}", step.current, step.finish),
             step_color,
             DETAIL_ROW_HEIGHT,
-            false,
+            None,
         );
     }
     if !entry.description.is_empty() {
         push_line(
             entry.description.clone(),
             [220, 224, 232],
-            DETAIL_MULTILINE_HEIGHT,
-            true,
+            DETAIL_ROW_HEIGHT,
+            Some(4),
         );
+    }
+    for step in &entry.steps {
+        let color = if step.is_current {
+            [255, 255, 0]
+        } else {
+            [220, 224, 232]
+        };
+        push_line(step.text.clone(), color, DETAIL_ROW_HEIGHT, Some(4));
     }
     if !entry.hint.is_empty() {
         push_line(
             format!("HINT: {}", entry.hint),
             [200, 220, 255],
-            DETAIL_MULTILINE_HEIGHT,
-            true,
+            DETAIL_ROW_HEIGHT,
+            Some(4),
         );
     }
     if !entry.prize_text.is_empty() {
@@ -969,7 +1021,7 @@ fn build_detail_layout_with_scroll(
             format!("PRIZE: {}", entry.prize_text),
             [255, 216, 128],
             DETAIL_ROW_HEIGHT,
-            false,
+            None,
         );
     }
     for prog in &entry.live_progress {
@@ -982,7 +1034,7 @@ fn build_detail_layout_with_scroll(
             format!("{} ({}/{})", prog.label, prog.current, prog.target),
             color,
             DETAIL_ROW_HEIGHT,
-            false,
+            None,
         );
     }
 
@@ -990,34 +1042,113 @@ fn build_detail_layout_with_scroll(
         format!("ID: {}", entry.quest_id),
         [240, 240, 240],
         DETAIL_ROW_HEIGHT,
-        false,
+        None,
     );
-    drop(push_line);
 
+    let action_point_y = y;
+    if entry.action_point.is_some() {
+        y += DETAIL_BUTTON_HEIGHT;
+    }
+    let can_cancel = entry.family == QuestFamily::GTask && entry.can_cancel;
+    if can_cancel && entry.action_point.is_some() {
+        y += 4;
+    }
+    let cancel_y = y;
+    if can_cancel {
+        y += DETAIL_BUTTON_HEIGHT;
+    }
+    let content_height = y - detail_area.y;
+    let scroll_rows =
+        detail_scroll_offset.min(detail_overflow_rows(content_height, detail_area.height));
+    let scroll_px = (scroll_rows as i32).saturating_mul(DETAIL_ROW_HEIGHT);
+    let clip_bounds = detail_area.intersect(&root_abs).intersect(&viewport_rect);
+    let place = |mut rect: RectI| {
+        rect.y = rect.y.saturating_sub(scroll_px);
+        (rect, rect.intersect(&clip_bounds))
+    };
+    for line in &mut lines {
+        (line.rect, line.scissor) = place(line.rect);
+    }
+    let place_button = |y| {
+        place(RectI::new(
+            detail_area.x,
+            y,
+            detail_area.width,
+            DETAIL_BUTTON_HEIGHT,
+        ))
+    };
     let action_point_button = entry.action_point.as_ref().map(|ap| {
-        let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_BUTTON_HEIGHT);
-        y += DETAIL_BUTTON_HEIGHT + 4;
+        let (rect, scissor) = place_button(action_point_y);
         (
             rect,
-            clip(rect),
+            scissor,
             format!("GO TO: {}", ap.display_text),
             ap.clone(),
         )
     });
-
-    let cancel_button = if entry.family == QuestFamily::GTask && entry.can_cancel {
-        let task_id = (entry.quest_id & 0x3ff) as u16;
-        let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_BUTTON_HEIGHT);
-        Some((rect, clip(rect), task_id))
-    } else {
-        None
-    };
+    let cancel_button = can_cancel.then(|| {
+        let (rect, scissor) = place_button(cancel_y);
+        (rect, scissor, (entry.quest_id & 0x3ff) as u16)
+    });
 
     DetailLayout {
         lines,
+        content_height,
         action_point_button,
         cancel_button,
     }
+}
+
+fn detail_overflow_rows(content_height: i32, area_height: i32) -> usize {
+    let overflow = content_height.saturating_sub(area_height).max(0) as usize;
+    overflow.div_ceil(DETAIL_ROW_HEIGHT as usize)
+}
+
+fn task_can_max_scroll(row_count: usize, detail_area: RectI) -> usize {
+    row_count.saturating_sub((detail_area.height / DETAIL_ROW_HEIGHT).max(1) as usize)
+}
+
+pub(crate) fn detail_max_scroll(
+    shell: &DawnUiShell,
+    view: &QuestLogView,
+    can_view: Option<&QuestTaskCanView>,
+    ui: &QuestLogUiState,
+    metrics: &dyn TextMetrics,
+) -> usize {
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| is_quest_log_hash(s.hash))
+    else {
+        return 0;
+    };
+    detail_max_scroll_for_screen(screen, view, can_view, ui, metrics)
+}
+
+fn detail_max_scroll_for_screen(
+    screen: &OpenScreen,
+    view: &QuestLogView,
+    can_view: Option<&QuestTaskCanView>,
+    ui: &QuestLogUiState,
+    metrics: &dyn TextMetrics,
+) -> usize {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return 0;
+    };
+    let (_, detail_area) = quest_log_areas(screen, root.absolute);
+    let detail_area = detail_content_area(detail_area, ui.show_help);
+    if ui.show_acceptable_tab {
+        let row_count =
+            can_view.map_or(0, |view| view.can_receive.len() + view.cannot_receive.len());
+        return task_can_max_scroll(row_count, detail_area);
+    }
+    let Some(entry) = resolve_selected_entry(view, ui) else {
+        return 0;
+    };
+    let layout =
+        build_detail_layout_with_scroll(entry, detail_area, root.absolute, detail_area, 0, metrics);
+    detail_overflow_rows(layout.content_height, detail_area.height)
 }
 
 /// Draws the backdrop for `KUiTaskCancel` (`0x425c3f5d`) when no legacy sprite image is present.
@@ -1059,6 +1190,7 @@ pub(crate) fn hit_quest_detail_action(
     view: &QuestLogView,
     ui: &QuestLogUiState,
     cursor: PointI,
+    metrics: &dyn TextMetrics,
 ) -> Option<(ScreenId, QuestDetailAction)> {
     if ui.show_acceptable_tab {
         return None;
@@ -1075,11 +1207,7 @@ pub(crate) fn hit_quest_detail_action(
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
-    let (sel_family, sel_id) = ui.selected?;
-    let entry = view
-        .entries
-        .iter()
-        .find(|e| e.family == sel_family && e.quest_id == sel_id)?;
+    let entry = resolve_selected_entry(view, ui)?;
     let (_, base_detail_area) = quest_log_areas(screen, root.absolute);
     let detail_area = detail_content_area(base_detail_area, ui.show_help);
     let viewport = shell.viewport();
@@ -1090,6 +1218,7 @@ pub(crate) fn hit_quest_detail_action(
         root.absolute,
         viewport_rect,
         ui.detail_scroll_offset,
+        metrics,
     );
     if let Some((_, scissor, _, ap)) = layout.action_point_button {
         if scissor.contains(cursor) {
@@ -1153,20 +1282,14 @@ fn quest_log_scroll_target_screen(shell: &DawnUiShell, cursor: PointI) -> Option
     None
 }
 
-fn apply_scroll_delta(
-    scroll_offset: &mut usize,
-    total_rows: usize,
-    max_visible_rows: usize,
-    delta_y: f32,
-) -> bool {
+fn apply_scroll_delta(scroll_offset: &mut usize, max_scroll: usize, delta_y: f32) -> bool {
     if !delta_y.is_finite() {
         return false;
     }
     let steps = delta_y.round() as i32;
     step_scroll(
         scroll_offset,
-        total_rows,
-        max_visible_rows,
+        max_scroll,
         steps < 0,
         steps.unsigned_abs() as usize,
     );
@@ -1182,23 +1305,36 @@ pub(crate) fn step_quest_log_scroll(
 ) {
     let max_rows = active_quest_log_max_visible_rows(shell);
     let total = build_rows(view).len();
-    step_scroll(scroll_offset, total, max_rows, down, 1);
+    step_scroll(scroll_offset, max_scroll_for(total, max_rows), down, 1);
 }
 
 /// Applies mouse-wheel scrolling when the F11 quest log panel is the top hit-tested target.
 pub(crate) fn handle_quest_log_scroll(
     shell: &DawnUiShell,
     view: &QuestLogView,
+    can_view: Option<&QuestTaskCanView>,
     cursor: PointI,
     delta_y: f32,
-    scroll_offset: &mut usize,
+    ui: &mut QuestLogUiState,
+    metrics: &dyn TextMetrics,
 ) -> bool {
     let Some(screen) = quest_log_scroll_target_screen(shell, cursor) else {
         return false;
     };
-    let max_rows = quest_log_max_visible_rows(screen);
-    let total = build_rows(view).len();
-    apply_scroll_delta(scroll_offset, total, max_rows, delta_y)
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return false;
+    };
+    let (list_area, detail_area) = quest_log_areas(screen, root.absolute);
+    if detail_area.contains(cursor) {
+        let max_scroll = detail_max_scroll_for_screen(screen, view, can_view, ui, metrics);
+        return apply_scroll_delta(&mut ui.detail_scroll_offset, max_scroll, delta_y);
+    }
+    if !ui.show_acceptable_tab {
+        let max_rows = max_visible_rows_for_area(list_area);
+        let max_scroll = max_scroll_for(build_rows(view).len(), max_rows);
+        return apply_scroll_delta(&mut ui.scroll_offset, max_scroll, delta_y);
+    }
+    delta_y.is_finite()
 }
 
 #[cfg(test)]
@@ -1208,19 +1344,14 @@ mod tests {
     #[test]
     fn quest_log_scroll_delta_clamps_and_rejects_non_finite() {
         let mut offset = 4;
-        assert!(apply_scroll_delta(&mut offset, 11, MAX_VISIBLE_ROWS, 1.0));
+        assert!(apply_scroll_delta(&mut offset, 1, 1.0));
         assert_eq!(offset, 0);
 
         let mut offset = 0;
-        assert!(apply_scroll_delta(&mut offset, 14, MAX_VISIBLE_ROWS, -1e12));
+        assert!(apply_scroll_delta(&mut offset, 4, -1e12));
         assert_eq!(offset, 4);
 
-        assert!(!apply_scroll_delta(
-            &mut offset,
-            14,
-            MAX_VISIBLE_ROWS,
-            f32::NAN
-        ));
+        assert!(!apply_scroll_delta(&mut offset, 4, f32::NAN));
         assert_eq!(offset, 4);
     }
 
@@ -1233,12 +1364,12 @@ mod tests {
 
         let mut offset = 0;
         // With 10 rows and 9 visible rows, max_scroll must be 1 so row 9 is reachable.
-        step_scroll(&mut offset, 10, max_rows, true, 1);
+        step_scroll(&mut offset, max_scroll_for(10, max_rows), true, 1);
         assert_eq!(offset, 1);
         // Stepping past bottom does not accumulate dead offset.
-        step_scroll(&mut offset, 10, max_rows, true, 1);
+        step_scroll(&mut offset, max_scroll_for(10, max_rows), true, 1);
         assert_eq!(offset, 1);
-        step_scroll(&mut offset, 10, max_rows, false, 1);
+        step_scroll(&mut offset, max_scroll_for(10, max_rows), false, 1);
         assert_eq!(offset, 0);
     }
 
@@ -1275,7 +1406,9 @@ mod tests {
         let viewport = RectI::new(0, 0, 800, 600);
         let detail_bottom = detail_area.y + detail_area.height;
 
-        let layout = build_detail_layout(&entry, detail_area, root_abs, viewport);
+        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+        let layout =
+            build_detail_layout_with_scroll(&entry, detail_area, root_abs, viewport, 0, &metrics);
         for line in &layout.lines {
             if !line.scissor.is_empty() {
                 assert!(

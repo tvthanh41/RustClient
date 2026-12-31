@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 214 | 213 | 0 | 1 |
+| 214 | 214 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -221,4 +221,4 @@
 | [TASK-22-106](Task-22-106.md) | `MEDIUM` | Use the invoking mouse slot's skill level for each attack | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-107](Task-22-107.md) | `MEDIUM` | Show live FPS in client window title and log frame-pacing telemetry | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-108A](Task-22-108A.md) | `HIGH` | Load legacy F11 MainEvent/Repeatable INI & step-mapping tables and project quest steps in `jx2-quest` | `[Complexity: Medium]` | `[x]` Completed | — |
-| [TASK-22-108B](Task-22-108B.md) | `HIGH` | Auto-select quest on F11 open, render wrapped detail & steps, fix detail scrolling, and log catalog load errors | `[Complexity: Medium]` | `[ ]` Planned | [TASK-22-108A](Task-22-108A.md) |
+| [TASK-22-108B](Task-22-108B.md) | `HIGH` | Auto-select quest on F11 open, render wrapped detail & steps, fix detail scrolling, and log catalog load errors | `[Complexity: Medium]` | `[x]` Completed | [TASK-22-108A](Task-22-108A.md) |
