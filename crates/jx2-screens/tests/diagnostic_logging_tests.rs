@@ -12,7 +12,8 @@ use std::{
 use jx2_app::GameSession;
 use jx2_screens::diagnostics::{build_log_filter, build_subscriber, BufferedLogWriter};
 use jx2_screens::frame_telemetry::{
-    FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo, SUMMARY_INTERVAL,
+    format_window_title, FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo,
+    SUMMARY_INTERVAL, TITLE_UPDATE_INTERVAL,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -138,6 +139,63 @@ fn buffered_log_writer_buffers_info_and_flushes_on_warn_error_and_drop() {
         after_drop.contains("buffered_info_until_drop"),
         "Buffered INFO line must be flushed on Drop, got: {after_drop}"
     );
+    let _ = fs::remove_file(&log_path);
+}
+
+#[test]
+fn title_fps_and_frame_dt_reach_buffered_client_log_on_summary_flush() {
+    let log_path = std::env::temp_dir().join(format!("jx2_telemetry_{}.log", std::process::id()));
+    let file = fs::File::create(&log_path).expect("open temp log file");
+    let writer = BufferedLogWriter::new(file);
+    let flusher = writer.clone();
+    let sub = build_subscriber(
+        BoxMakeWriter::new(writer),
+        build_log_filter(None, None, None).targets,
+    );
+    let t0 = Instant::now();
+    let mut telemetry = FrameTelemetry::new(t0);
+
+    tracing::subscriber::with_default(sub, || {
+        for i in 0..30 {
+            telemetry.record_presented(
+                t0 + Duration::from_millis(i * 33),
+                FrameKind::Normal,
+                FrameStageDurations {
+                    total: Duration::from_millis(2),
+                    ..Default::default()
+                },
+            );
+        }
+        let sample = telemetry
+            .poll_title_fps(t0 + TITLE_UPDATE_INTERVAL)
+            .expect("title sample");
+        assert!(
+            format_window_title("Võ Lâm Truyền Kỳ 2 - Rust Client", &sample).contains("30.0 FPS")
+        );
+        assert!(fs::read_to_string(&log_path)
+            .expect("read buffered log")
+            .is_empty());
+
+        assert!(telemetry.maybe_emit_summary(t0 + SUMMARY_INTERVAL));
+        flusher.flush();
+        let log = fs::read_to_string(&log_path).expect("read flushed log");
+        let fps_line = log
+            .lines()
+            .find(|line| line.contains("client fps"))
+            .expect("client fps log line");
+        assert!(fps_line.contains("fps=30.0"));
+        assert!(fps_line.contains("frame_ms=33.00"));
+        assert!(fps_line.contains("cpu_mean_ms=2.00"));
+        let summary_line = log
+            .lines()
+            .find(|line| line.contains("frame stage summary (cpu)"))
+            .expect("frame summary log line");
+        assert!(summary_line.contains("frame_dt_mean_ms=33.000"));
+        assert!(summary_line.contains("frame_dt_p95_ms=33.000"));
+        assert!(summary_line.contains("frame_dt_max_ms=33.000"));
+    });
+
+    drop(flusher);
     let _ = fs::remove_file(&log_path);
 }
 

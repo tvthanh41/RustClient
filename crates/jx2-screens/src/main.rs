@@ -13,10 +13,12 @@ use jx2_app::window::AppWindow;
 use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::diagnostics::{append_log_line, init_diagnostics, ActiveLog, LogOptions};
+use jx2_screens::diagnostics::{
+    append_log_line, init_diagnostics, ActiveLog, BufferedLogWriter, LogOptions,
+};
 use jx2_screens::frame_pacing::FramePacer;
 use jx2_screens::frame_telemetry::{
-    FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo,
+    format_window_title, FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo,
 };
 use jx2_screens::host::{
     load_runtime_fonts, load_runtime_fonts_from_vfs, open_legacy_sprite_source, ScreenHost,
@@ -78,6 +80,9 @@ struct ActiveWindow {
     started_at: Instant,
     frame_pacer: FramePacer,
     frame_telemetry: FrameTelemetry,
+    base_title: String,
+    last_window_title: String,
+    log_flusher: Option<BufferedLogWriter>,
     surface_size: (u32, u32),
     modifiers: ModifiersState,
     last_ime_state: Option<(RectI, bool)>,
@@ -96,6 +101,7 @@ struct ScreenApp {
     preview: Option<ArchivePreview>,
     display: DisplayCli,
     install_root: InstallRoot,
+    log_flusher: Option<BufferedLogWriter>,
 }
 
 /// Display overrides from `--windowed` / `--resolution WxH`.
@@ -174,6 +180,7 @@ impl ScreenApp {
         preview: Option<ArchivePreview>,
         display: DisplayCli,
         install_root: InstallRoot,
+        log_flusher: Option<BufferedLogWriter>,
     ) -> Self {
         Self {
             state: None,
@@ -181,6 +188,7 @@ impl ScreenApp {
             preview,
             display,
             install_root,
+            log_flusher,
         }
     }
 
@@ -189,6 +197,7 @@ impl ScreenApp {
         preview: Option<&ArchivePreview>,
         display: &DisplayCli,
         install_root: &InstallRoot,
+        log_flusher: Option<BufferedLogWriter>,
     ) -> Result<ActiveWindow, Box<dyn Error>> {
         let config_path = install_root.config_ini_path();
         let mut config = AppConfig::from_file_or_default(&config_path);
@@ -202,6 +211,7 @@ impl ScreenApp {
         if preview.is_some() {
             config.title = "Archive Layout Preview".into();
         }
+        let base_title = config.title.clone();
         let paint_fps = config.paint_fps;
         let cap_path = config.cap_path.clone();
         let render_config = RenderConfig {
@@ -297,6 +307,9 @@ impl ScreenApp {
             started_at: now,
             frame_pacer: FramePacer::new(paint_fps, now),
             frame_telemetry: FrameTelemetry::new(now),
+            base_title: base_title.clone(),
+            last_window_title: base_title,
+            log_flusher,
             surface_size,
             modifiers: ModifiersState::empty(),
             last_ime_state: None,
@@ -375,6 +388,21 @@ impl ScreenApp {
 }
 
 impl ActiveWindow {
+    fn flush_frame_telemetry(&mut self, now: Instant) {
+        if let Some(sample) = self.frame_telemetry.poll_title_fps(now) {
+            let next_title = format_window_title(&self.base_title, &sample);
+            if self.last_window_title != next_title {
+                self.window.borrow().set_title(&next_title);
+                self.last_window_title = next_title;
+            }
+        }
+        if self.frame_telemetry.maybe_emit_summary(now) {
+            if let Some(flusher) = &self.log_flusher {
+                flusher.flush();
+            }
+        }
+    }
+
     fn sync_sprite_atlas(&mut self, draw_lists: &[&DrawList]) -> Result<(), String> {
         let Some(source) = self.sprite_source.as_ref() else {
             return Ok(());
@@ -781,6 +809,7 @@ impl ApplicationHandler for ScreenApp {
             self.preview.as_ref(),
             &self.display,
             &self.install_root,
+            self.log_flusher.clone(),
         ) {
             Ok(active) => self.state = Some(active),
             Err(err) => {
@@ -833,6 +862,7 @@ impl ApplicationHandler for ScreenApp {
                     );
                 }
                 if new_size.width == 0 || new_size.height == 0 {
+                    active.frame_telemetry.reset_frame_interval_clock();
                     return;
                 }
                 active.context.resize(new_size.width, new_size.height);
@@ -1106,7 +1136,7 @@ impl ApplicationHandler for ScreenApp {
                                 total: now.saturating_duration_since(frame_start),
                             },
                         );
-                        active.frame_telemetry.maybe_emit_summary(now);
+                        active.flush_frame_telemetry(now);
                     }
                     wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                         if let Some(cfg) = &active.context.surface_config {
@@ -1114,13 +1144,13 @@ impl ApplicationHandler for ScreenApp {
                         }
                         let now = Instant::now();
                         active.frame_telemetry.record_skipped_acquisition(now);
-                        active.frame_telemetry.maybe_emit_summary(now);
+                        active.flush_frame_telemetry(now);
                     }
                     wgpu::CurrentSurfaceTexture::Timeout
                     | wgpu::CurrentSurfaceTexture::Occluded => {
                         let now = Instant::now();
                         active.frame_telemetry.record_skipped_acquisition(now);
-                        active.frame_telemetry.maybe_emit_summary(now);
+                        active.flush_frame_telemetry(now);
                     }
                     other => {
                         self.fatal_error =
@@ -1219,9 +1249,10 @@ fn run(
     preview: Option<ArchivePreview>,
     display: DisplayCli,
     install_root: InstallRoot,
+    log_flusher: Option<BufferedLogWriter>,
 ) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = ScreenApp::new(preview, display, install_root);
+    let mut app = ScreenApp::new(preview, display, install_root, log_flusher);
     event_loop.run_app(&mut app)?;
     if let Some(err) = app.fatal_error {
         return Err(err);
@@ -1235,7 +1266,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let install_root = InstallRoot::from_process_env();
     let active_log = init_diagnostics(&cli.log, &install_root.logs_dir());
     log_startup(&active_log, &install_root);
-    if let Err(err) = run(cli.preview, cli.display, install_root) {
+    if let Err(err) = run(cli.preview, cli.display, install_root, active_log.flusher()) {
         tracing::error!("Fatal error: {err}");
         append_log_line(&active_log.path, &format!("FATAL: {err}"));
         return Err(err);

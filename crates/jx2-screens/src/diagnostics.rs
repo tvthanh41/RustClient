@@ -35,6 +35,13 @@ pub struct ActiveLog {
     flush_guard: Option<BufferedLogWriter>,
 }
 
+impl ActiveLog {
+    #[must_use]
+    pub fn flusher(&self) -> Option<BufferedLogWriter> {
+        self.flush_guard.clone()
+    }
+}
+
 impl Drop for ActiveLog {
     fn drop(&mut self) {
         if let Some(writer) = &self.flush_guard {
@@ -61,7 +68,7 @@ impl BufferedLogWriter {
         }
     }
 
-    fn flush(&self) {
+    pub fn flush(&self) {
         if let Ok(mut writer) = self.inner.lock() {
             let _ = writer.flush();
         }

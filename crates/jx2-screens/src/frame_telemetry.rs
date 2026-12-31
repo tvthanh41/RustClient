@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use jx2_render::GraphicsContext;
 
 pub const SUMMARY_INTERVAL: Duration = Duration::from_secs(5);
+pub const TITLE_UPDATE_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_P95_SAMPLES: usize = 4096;
 pub const P95_RESOLUTION_US: u64 = 1;
 
@@ -86,6 +87,26 @@ pub struct FrameStageDurations {
     pub total: Duration,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TitleFpsSample {
+    pub window_secs: f64,
+    pub fps: f64,
+    pub frame_ms: f64,
+    pub frame_max_ms: f64,
+    pub cpu_mean_ms: f64,
+    pub cpu_max_ms: f64,
+    pub presented: u64,
+    pub skipped: u64,
+}
+
+#[must_use]
+pub fn format_window_title(base_title: &str, sample: &TitleFpsSample) -> String {
+    format!(
+        "{base_title} | {:.1} FPS ({:.1} ms, CPU {:.2} ms)",
+        sample.fps, sample.frame_ms, sample.cpu_mean_ms
+    )
+}
+
 #[derive(Debug)]
 struct FrameBucket {
     sample_count: u64,
@@ -102,6 +123,10 @@ struct FrameBucket {
     total_us: u128,
     total_max_us: u64,
     total_samples_us: Vec<u64>,
+    frame_dt_count: u64,
+    frame_dt_us: u128,
+    frame_dt_max_us: u64,
+    frame_dt_samples_us: Vec<u64>,
 }
 
 impl FrameBucket {
@@ -121,10 +146,14 @@ impl FrameBucket {
             total_us: 0,
             total_max_us: 0,
             total_samples_us: Vec::with_capacity(MAX_P95_SAMPLES),
+            frame_dt_count: 0,
+            frame_dt_us: 0,
+            frame_dt_max_us: 0,
+            frame_dt_samples_us: Vec::with_capacity(MAX_P95_SAMPLES),
         }
     }
 
-    fn record(&mut self, stages: FrameStageDurations) {
+    fn record(&mut self, stages: FrameStageDurations, frame_dt: Option<Duration>) {
         self.sample_count += 1;
         self.tick_us += stages.tick.as_micros();
         self.draw_list_us += stages.draw_list.as_micros();
@@ -143,16 +172,16 @@ impl FrameBucket {
         if self.total_samples_us.len() < MAX_P95_SAMPLES {
             self.total_samples_us.push(total_us);
         }
-    }
-
-    fn p95_ms(&mut self) -> f64 {
-        let n = self.total_samples_us.len();
-        if n == 0 {
-            return 0.0;
+        if let Some(frame_dt) = frame_dt {
+            let frame_dt_us = frame_dt.as_micros();
+            self.frame_dt_count += 1;
+            self.frame_dt_us += frame_dt_us;
+            let frame_dt_us = frame_dt_us.min(u64::MAX as u128) as u64;
+            self.frame_dt_max_us = self.frame_dt_max_us.max(frame_dt_us);
+            if self.frame_dt_samples_us.len() < MAX_P95_SAMPLES {
+                self.frame_dt_samples_us.push(frame_dt_us);
+            }
         }
-        self.total_samples_us.sort_unstable();
-        let idx = (n * 95).div_ceil(100).saturating_sub(1);
-        self.total_samples_us[idx] as f64 / 1_000.0
     }
 
     fn emit(&mut self, kind: FrameKind, elapsed_secs: f64, skipped_acquisitions: u64) {
@@ -163,8 +192,10 @@ impl FrameBucket {
             0.0
         };
         let p95_samples = self.total_samples_us.len();
-        let total_p95_ms = self.p95_ms();
+        let total_p95_ms = nearest_rank_p95_ms(&mut self.total_samples_us);
         let total_max_ms = self.total_max_us as f64 / 1_000.0;
+        let frame_dt_p95_ms = nearest_rank_p95_ms(&mut self.frame_dt_samples_us);
+        let frame_dt_max_ms = self.frame_dt_max_us as f64 / 1_000.0;
         tracing::info!(
             frame_kind = ?kind,
             window_s = format_args!("{elapsed_secs:.2}"),
@@ -187,6 +218,9 @@ impl FrameBucket {
             total_mean_ms = format_args!("{:.3}", mean_ms(self.total_us, count)),
             total_p95_ms = format_args!("{total_p95_ms:.3}"),
             total_max_ms = format_args!("{total_max_ms:.3}"),
+            frame_dt_mean_ms = format_args!("{:.3}", mean_ms(self.frame_dt_us, self.frame_dt_count)),
+            frame_dt_p95_ms = format_args!("{frame_dt_p95_ms:.3}"),
+            frame_dt_max_ms = format_args!("{frame_dt_max_ms:.3}"),
             "frame stage summary (cpu)"
         );
     }
@@ -206,7 +240,21 @@ impl FrameBucket {
         self.total_us = 0;
         self.total_max_us = 0;
         self.total_samples_us.clear();
+        self.frame_dt_count = 0;
+        self.frame_dt_us = 0;
+        self.frame_dt_max_us = 0;
+        self.frame_dt_samples_us.clear();
     }
+}
+
+fn nearest_rank_p95_ms(samples_us: &mut [u64]) -> f64 {
+    let n = samples_us.len();
+    if n == 0 {
+        return 0.0;
+    }
+    samples_us.sort_unstable();
+    let idx = (n * 95).div_ceil(100).saturating_sub(1);
+    samples_us[idx] as f64 / 1_000.0
 }
 
 fn mean_ms(sum_us: u128, count: u64) -> f64 {
@@ -217,13 +265,57 @@ fn mean_ms(sum_us: u128, count: u64) -> f64 {
     }
 }
 
-/// Aggregates presented frame stage CPU timings over 5-second windows with bounded p95 storage.
+#[derive(Debug)]
+struct TitleBucket {
+    window_start: Instant,
+    presented: u64,
+    skipped: u64,
+    cpu_total_us: u128,
+    cpu_max_us: u64,
+    frame_dt_count: u64,
+    frame_dt_us: u128,
+    frame_dt_max_us: u64,
+}
+
+impl TitleBucket {
+    fn new(now: Instant) -> Self {
+        Self {
+            window_start: now,
+            presented: 0,
+            skipped: 0,
+            cpu_total_us: 0,
+            cpu_max_us: 0,
+            frame_dt_count: 0,
+            frame_dt_us: 0,
+            frame_dt_max_us: 0,
+        }
+    }
+
+    fn record(&mut self, stages: FrameStageDurations, frame_dt: Option<Duration>) {
+        self.presented += 1;
+        let cpu_us = stages.total.as_micros();
+        self.cpu_total_us += cpu_us;
+        self.cpu_max_us = self.cpu_max_us.max(cpu_us.min(u64::MAX as u128) as u64);
+        if let Some(frame_dt) = frame_dt {
+            let frame_dt_us = frame_dt.as_micros();
+            self.frame_dt_count += 1;
+            self.frame_dt_us += frame_dt_us;
+            self.frame_dt_max_us = self
+                .frame_dt_max_us
+                .max(frame_dt_us.min(u64::MAX as u128) as u64);
+        }
+    }
+}
+
+/// Aggregates CPU and inter-frame timings for window titles and periodic log summaries.
 #[derive(Debug)]
 pub struct FrameTelemetry {
     window_start: Instant,
     normal: FrameBucket,
     login_preview: FrameBucket,
     skipped_acquisitions: u64,
+    last_presented_at: Option<Instant>,
+    title: TitleBucket,
 }
 
 impl FrameTelemetry {
@@ -234,23 +326,74 @@ impl FrameTelemetry {
             normal: FrameBucket::new(),
             login_preview: FrameBucket::new(),
             skipped_acquisitions: 0,
+            last_presented_at: None,
+            title: TitleBucket::new(now),
         }
     }
 
-    pub fn record_presented(
-        &mut self,
-        _now: Instant,
-        kind: FrameKind,
-        stages: FrameStageDurations,
-    ) {
+    pub fn record_presented(&mut self, now: Instant, kind: FrameKind, stages: FrameStageDurations) {
+        let frame_dt = self
+            .last_presented_at
+            .map(|prev| now.saturating_duration_since(prev));
+        self.last_presented_at = Some(now);
         match kind {
-            FrameKind::Normal => self.normal.record(stages),
-            FrameKind::LoginPreview => self.login_preview.record(stages),
+            FrameKind::Normal => self.normal.record(stages, frame_dt),
+            FrameKind::LoginPreview => self.login_preview.record(stages, frame_dt),
         }
+        self.title.record(stages, frame_dt);
     }
 
     pub fn record_skipped_acquisition(&mut self, _now: Instant) {
         self.skipped_acquisitions += 1;
+        self.title.skipped += 1;
+    }
+
+    pub fn reset_frame_interval_clock(&mut self) {
+        self.last_presented_at = None;
+    }
+
+    pub fn poll_title_fps(&mut self, now: Instant) -> Option<TitleFpsSample> {
+        let title = &self.title;
+        let elapsed = now.saturating_duration_since(title.window_start);
+        if elapsed < TITLE_UPDATE_INTERVAL || (title.presented == 0 && title.skipped == 0) {
+            return None;
+        }
+
+        let window_secs = elapsed.as_secs_f64();
+        let fps = title.presented as f64 / window_secs;
+        let frame_ms = if title.frame_dt_count > 0 {
+            mean_ms(title.frame_dt_us, title.frame_dt_count)
+        } else if fps > 0.0 {
+            1_000.0 / fps
+        } else {
+            0.0
+        };
+        let frame_max_ms = title.frame_dt_max_us as f64 / 1_000.0;
+        let cpu_mean_ms = mean_ms(title.cpu_total_us, title.presented);
+        let cpu_max_ms = title.cpu_max_us as f64 / 1_000.0;
+        let sample = TitleFpsSample {
+            window_secs,
+            fps,
+            frame_ms,
+            frame_max_ms,
+            cpu_mean_ms,
+            cpu_max_ms,
+            presented: title.presented,
+            skipped: title.skipped,
+        };
+        tracing::info!(
+            window_s = format_args!("{window_secs:.2}"),
+            fps = format_args!("{fps:.1}"),
+            frame_ms = format_args!("{frame_ms:.2}"),
+            frame_max_ms = format_args!("{frame_max_ms:.2}"),
+            cpu_mean_ms = format_args!("{cpu_mean_ms:.2}"),
+            cpu_max_ms = format_args!("{cpu_max_ms:.2}"),
+            presented = sample.presented,
+            skipped = sample.skipped,
+            "client fps"
+        );
+        self.title = TitleBucket::new(now);
+        Some(sample)
     }
 
     pub fn maybe_emit_summary(&mut self, now: Instant) -> bool {
@@ -297,6 +440,9 @@ impl FrameTelemetry {
                 total_mean_ms = format_args!("{:.3}", 0.0),
                 total_p95_ms = format_args!("{:.3}", 0.0),
                 total_max_ms = format_args!("{:.3}", 0.0),
+                frame_dt_mean_ms = format_args!("{:.3}", 0.0),
+                frame_dt_p95_ms = format_args!("{:.3}", 0.0),
+                frame_dt_max_ms = format_args!("{:.3}", 0.0),
                 "frame stage summary (cpu)"
             );
         }
@@ -358,10 +504,14 @@ mod tests {
         let mut telemetry = FrameTelemetry::new(t0);
         let initial_cap = telemetry.normal.total_samples_us.capacity();
         assert_eq!(initial_cap, MAX_P95_SAMPLES);
+        assert_eq!(
+            telemetry.normal.frame_dt_samples_us.capacity(),
+            MAX_P95_SAMPLES
+        );
 
         for i in 1..=(MAX_P95_SAMPLES as u64 + 25) {
             telemetry.record_presented(
-                t0 + Duration::from_millis(1),
+                t0 + Duration::from_micros(i * (i - 1) * 5),
                 FrameKind::Normal,
                 FrameStageDurations {
                     total: Duration::from_micros(i * 10),
@@ -377,8 +527,89 @@ mod tests {
         // Nearest-rank p95 over 10..=40960 us (4096 samples): idx = ceil(4096*95/100)-1 = 3891 -> 3892 * 10 = 38920 us.
         let expected_idx = (MAX_P95_SAMPLES * 95).div_ceil(100).saturating_sub(1);
         assert_eq!(expected_idx, 3891);
-        let p95 = telemetry.normal.p95_ms();
+        let p95 = nearest_rank_p95_ms(&mut telemetry.normal.total_samples_us);
         assert!((p95 - 38.920).abs() < 1e-6, "got {p95}");
+        assert_eq!(telemetry.normal.frame_dt_samples_us.len(), MAX_P95_SAMPLES);
+        assert_eq!(
+            telemetry.normal.frame_dt_samples_us.capacity(),
+            MAX_P95_SAMPLES
+        );
+        let frame_dt_p95 = nearest_rank_p95_ms(&mut telemetry.normal.frame_dt_samples_us);
+        assert!((frame_dt_p95 - 38.920).abs() < 1e-6, "got {frame_dt_p95}");
+    }
+
+    #[test]
+    fn title_fps_updates_on_1s_cadence_formats_title_and_logs_client_fps() {
+        let t0 = Instant::now();
+        let mut telemetry = FrameTelemetry::new(t0);
+        let log = capture_logs(|| {
+            for i in 0..30 {
+                telemetry.record_presented(
+                    t0 + TITLE_UPDATE_INTERVAL * i / 30,
+                    FrameKind::Normal,
+                    FrameStageDurations {
+                        total: Duration::from_millis(2),
+                        ..Default::default()
+                    },
+                );
+            }
+            let t1 = t0 + TITLE_UPDATE_INTERVAL;
+            assert!(telemetry
+                .poll_title_fps(t1 - Duration::from_millis(1))
+                .is_none());
+            let sample = telemetry.poll_title_fps(t1).expect("title sample");
+            assert_eq!(sample.presented, 30);
+            assert_eq!(
+                format_window_title("Client", &sample),
+                "Client | 30.0 FPS (33.3 ms, CPU 2.00 ms)"
+            );
+            assert!(telemetry.poll_title_fps(t1).is_none());
+            let t2 = t1 + TITLE_UPDATE_INTERVAL;
+            let just_before_t2 = t2 - Duration::from_millis(1);
+            telemetry.record_skipped_acquisition(just_before_t2);
+            assert!(telemetry.poll_title_fps(just_before_t2).is_none());
+            let sample = telemetry
+                .poll_title_fps(t2)
+                .expect("skipped-only title sample");
+            assert_eq!(sample.skipped, 1);
+            assert_eq!(sample.presented, 0);
+            assert_eq!(sample.frame_ms, 0.0);
+            assert_eq!(sample.frame_max_ms, 0.0);
+            assert_eq!(sample.cpu_mean_ms, 0.0);
+            assert_eq!(sample.cpu_max_ms, 0.0);
+        });
+        let mut lines = log.lines();
+        let first = lines.next().expect("first client fps log line");
+        assert!(first.contains("client fps"));
+        assert!(first.contains("fps=30.0"));
+        assert!(first.contains("frame_ms=33.33"));
+        assert!(first.contains("cpu_mean_ms=2.00"));
+        assert!(lines
+            .next()
+            .expect("skipped-only client fps log line")
+            .contains("skipped=1"));
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn reset_frame_interval_clock_ignores_minimize_gap() {
+        let t0 = Instant::now();
+        let mut telemetry = FrameTelemetry::new(t0);
+        let stages = FrameStageDurations::default();
+        let frame_dt = Duration::from_millis(33);
+        telemetry.record_presented(t0, FrameKind::Normal, stages);
+        telemetry.record_presented(t0 + frame_dt, FrameKind::Normal, stages);
+        telemetry.reset_frame_interval_clock();
+        let resumed_at = t0 + frame_dt + Duration::from_secs(10);
+        telemetry.record_presented(resumed_at, FrameKind::Normal, stages);
+        telemetry.record_presented(resumed_at + frame_dt, FrameKind::Normal, stages);
+
+        let sample = telemetry
+            .poll_title_fps(resumed_at + frame_dt)
+            .expect("title sample");
+        assert_eq!(sample.frame_max_ms, 33.0);
+        assert_eq!(telemetry.normal.frame_dt_count, 2);
+        assert_eq!(telemetry.normal.frame_dt_max_us, 33_000);
     }
 
     #[test]
@@ -475,5 +706,8 @@ mod tests {
         assert!(lines[0].contains("skipped_acquisitions=2"));
         assert!(lines[0].contains("fps=0.00"));
         assert!(lines[0].contains("total_mean_ms=0.000"));
+        assert!(lines[0].contains("frame_dt_mean_ms=0.000"));
+        assert!(lines[0].contains("frame_dt_p95_ms=0.000"));
+        assert!(lines[0].contains("frame_dt_max_ms=0.000"));
     }
 }
