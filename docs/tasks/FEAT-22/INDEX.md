@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 214 | 214 | 0 | 0 |
+| 216 | 214 | 0 | 2 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -223,4 +223,4 @@
 | [TASK-22-108A](Task-22-108A.md) | `HIGH` | Load legacy F11 MainEvent/Repeatable INI & step-mapping tables and project quest steps in `jx2-quest` | `[Complexity: Medium]` | `[x]` Completed | — |
 | [TASK-22-108B](Task-22-108B.md) | `HIGH` | Auto-select quest on F11 open, render wrapped detail & steps, fix detail scrolling, and log catalog load errors | `[Complexity: Medium]` | `[x]` Completed | [TASK-22-108A](Task-22-108A.md) |
 | [TASK-22-109A](Task-22-109A.md) | `HIGH` | Fix F5 Tab 1 (`KUiLiveSkill`) 3-section layout, icons/EXP, and `skill_type` Compose vs. NewGather routing | `[Complexity: Medium]` | `[ ]` Planned | — |
-| [TASK-22-109B](Task-22-109B.md) | `HIGH` | Fix `KUiNewGather` & `KUiComposeItem` scrollbar reparenting, `BtnStartGather` clipping, and gather data parity | `[Complexity: Medium]` | `[ ]` Planned | [TASK-22-109A](Task-22-109A.md) |
+| [TASK-22-109B](Task-22-109B.md) | `HIGH` | Fix `KUiNewGather` & `KUiComposeItem` scrollbar reparenting, button clipping, and gather UI parity | `[Complexity: Medium]` | `[ ]` Planned | [TASK-22-109A](Task-22-109A.md) |

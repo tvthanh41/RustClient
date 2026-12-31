@@ -75,3 +75,28 @@ Verified from `z_unpacked.exe` (`vtable` `0x0089a5e4`, `Init` `0x0073ddb0` loadi
 ## 4. Open Unknowns (`U-n`)
 
 - **`U-22-109-1` (owned by `TASK-22-109B`):** Confirm the exact `KUiNewGather` (`0x006ca880..0x006cb038`) mapping between `objStuff_0..3` / `info_0..3` and gather tool requirements (`gather_tool.txt`) vs. drop-probability lines (`CommonString.CanGather` / `CanNotGather` / `MayGather` / `QuestItemGather`) when an item is selected in `ListRecipe_List`. Until verified, `TASK-22-109B` must clear all raw `%s`/`%d` INI placeholders in `info_0..3` and render structured gather skill/map/drop-rate/tool info cleanly.
+
+---
+
+## Addendum (2026-12-31) — Binary Verification of `skill_type`, `KUiNewGather` (`0x006ca2b0..0x006ce53a`), and Rust Anchors
+
+1. **`S2C 0x4f` `skill_type` wire values (`observed`):** `0x004ebd20` -> `g_LifeSkillMgr::GetSkill` (`0x0046ce80`):
+   - `skill_type == 0` (`0x0046cff4`): allocates `KGatherSkill` (`0x7ce4` B, ctor `0x0046f2e0`, vtable `0x00866b5c`, `Init` `0x0059e150` -> `0x0059e180`), reading `skills_gather.txt` (`Belong=2`, `GatherListFile`, `DropRateFile`, `ExpSettingFile`).
+   - `skill_type == 1` (`0x0046ced9`): allocates `KComposeSkill` (`0x1c0` B, ctor `0x0046f0f0`, vtable `0x00866b08`, `Init` `0x0059e0e0` -> `0x0059dda0`), reading `skills_compose.txt` (`Belong=1` base or `Belong=3` production, `LevelExp`).
+2. **Correction to `V-3` & resolution of `U-22-109-1` (`observed`, `0x006ca2b0..0x006ce53a`):**
+   - `KUiNewGather` (`\ui\第三版\快捷采集.ini`, `0xd034c259`) is a **recipe-driven** quick-gather window, NOT a raw gather-item list.
+   - `KUiNewGather::UpdateList` (`0x006ccaf0..0x006cd000`) populates `ListRecipe_List` from the player's **learned compose recipes** (`0xcc`-byte recipe structs) that contain at least one ingredient (`Stuff[0..3]`) matching the gatherable key list (`0x006ca610`). The Rust defect in `V-3` is filtering all unlearned `c.recipes` by `r.belong_skill_id == selected_gather_skill_id` (accidentally matching compose `Belong=1` rows `"Bánh Ngô"`/`"Băng"` when `gather_skill_id == 1`) instead of filtering `session.life_skill_recipes()`.
+   - On recipe selection (`0x006cb560..0x006cb950`), `0x006ca4c0` first clears `objStuff_0..3`, `info_0..3` (`SetText("")`), `objProduct`, and `txtProductName`. Then:
+     - `objProduct` (`+0x10ac`) binds the recipe's product (`+0x3c`), and `txtProductName` (`+0x0d8c`) renders `"%s[%d]"` (`product_name[recipe.level]`, `0x00892ca4`).
+     - `objStuff_0..3` (`+0x1bfc`, stride `0x1e8`) bind the recipe's up to 4 ingredients (`Stuff[0..3]`).
+     - `info_0..3` (`+0x239c`, stride `0x1bc`) show per-ingredient gatherability using `[CommonString]` loaded at `0x006ca2b0..0x006ca3e1`:
+       - `[+0x3ebc]` `CanGather` (`"Có %d%% tỷ lệ thu thập vật phẩm này"`, `pct = (w * 100) / sum_positive_weights`) when gatherable on the current map (`0x006ca610 != 0`), or `[+0x413c]` `QuestItemGather` when `recipe.belong_skill_id == 50` (`0x32`).
+       - `[+0x3f0c]` `MayGather` when gatherable by this skill on another map/level (`0x006ca660 != 0`).
+       - `[+0x3f5c]` `CanNotGather` formatted with `gather_skill.name` when not gatherable by this skill (`0x006ca660 == 0`).
+     - `0x006cab50..0x006cac9e` formats `txtSkillName` (`+0x1294`) with `[+0x3ffc]` `GatherSkillInfo` (`(name, level, max_level)`) and `txtExp` (`+0x1420`) with `[+0x3fac]` `ExpInfo` (`(exp, up_exp)`).
+   - **`U-22-109-1` is closed** by the mapping above.
+   - **New open unknown `U-22-109-2` (deferred beyond `TASK-22-109B`):** `KUiNewGather` queries `Core->OperationRequest(0x80, gather_skill_id, 0)` (`0x006ce3c8`, `0x006ce52d`) to populate its packed `(G,D,P)` gatherable-item array `[this+0x3abc]` used by `0x006ca610`/`0x006ca660`. The mapping from `skill_*_gather_list.ini` `Idx_%d` indices to `(G,D,P)` item keys is not yet mapped in `jx2-item`; until resolved, `TASK-22-109B` populates `ListRecipe_List` from `session.life_skill_recipes()` (never unlearned `c.recipes`), displays selected recipe product/ingredients/clean status lines without raw `%s`/`%d` tokens, and tracks `TODO(FEAT-22-109B)` for exact per-map drop-weight filtering.
+3. **Anchor & width corrections (`observed`):**
+   - `crates/jx2-screens/src/host/crafting.rs` symbols are `sync_craft_widgets` (not `sync_crafting_snapshot`) and `bind_craft_buttons` (not `open_craft_screen`).
+   - `0x082c4d08` PAK path is `\ui\第三版\物品合成.ini` (reversed in §1/§3.1 above).
+   - In `crates/jx2-ui/src/render/draw_list/emit.rs:545–565`, `WndLabeledBtn` truncates with `fit_label_text(text, width / (font / 2))`. At `Width=68, Font=12`, `limit = 11` chars, which still truncates 16-char `"Bắt đầu thu thập"` to `"Bắt đầu th.."`; `BtnStartGather`/`BtnStopGather` must therefore also be widened leftward inside `Main.Width=232` (e.g. `Left=112, Width=108`, `Strentch=1`, giving `limit = 18 >= 16` and `112 + 108 = 220 <= 232`).
