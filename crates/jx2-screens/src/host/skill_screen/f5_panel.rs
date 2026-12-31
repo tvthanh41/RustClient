@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_combat::SkillTable;
+use jx2_item::CraftCatalog;
 use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -197,7 +198,8 @@ fn is_legacy_f5_dummy_text_widget(name: &str) -> bool {
     if let Some(rest) = name.strip_prefix("TabPage_1_") {
         return matches!(
             rest,
-            "txtName1"
+            "txtBaseSkillDesc1"
+                | "txtName1"
                 | "txtName2"
                 | "txtName3"
                 | "txtName4"
@@ -564,6 +566,7 @@ pub(crate) fn draw_f5_overlay(
     viewport: (i32, i32),
     session: &GameSession,
     skill_ui: &SkillUiState,
+    craft_catalog: Option<&CraftCatalog>,
     metrics: &dyn TextMetrics,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
@@ -582,6 +585,7 @@ pub(crate) fn draw_f5_overlay(
                 viewport_rect,
                 session,
                 skill_ui.live_skill_page,
+                craft_catalog,
             );
             return;
         }

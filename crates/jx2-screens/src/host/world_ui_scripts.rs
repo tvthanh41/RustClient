@@ -576,11 +576,14 @@ impl ScreenHost {
                     } else {
                         "TabPage_1_btnSkill4"
                     };
-                    if let Some(open) = skill_screen::resolve_live_skill_recipe_open(
+                    if let Some(open) = skill_screen::resolve_live_skill_recipe_open_with_catalog(
                         &world.sim.session,
                         world.social.skill_ui.live_skill_page,
                         widget_name,
-                    ) {
+                        world.parity.crafting.catalog(),
+                    )
+                    .filter(|open| open.skill_id.is_some())
+                    {
                         let vfs = Self::resolve_world_vfs(
                             self.world_vfs_override.as_ref(),
                             self.world_bootstrap.as_ref(),
@@ -605,13 +608,11 @@ impl ScreenHost {
                     }
                 }
                 skill_screen::SCRIPT_F5_LIVE_FORWARD => {
-                    let max_page = world
-                        .sim
-                        .session
-                        .life_skills()
-                        .len()
-                        .div_ceil(4)
-                        .saturating_sub(1);
+                    let max_page = skill_screen::partition_live_skills(
+                        world.sim.session.life_skills(),
+                        world.parity.crafting.catalog(),
+                    )
+                    .max_page();
                     world.social.skill_ui.live_skill_page = world
                         .social
                         .skill_ui
@@ -620,13 +621,11 @@ impl ScreenHost {
                         .saturating_sub(1);
                 }
                 skill_screen::SCRIPT_F5_LIVE_BACK => {
-                    let max_page = world
-                        .sim
-                        .session
-                        .life_skills()
-                        .len()
-                        .div_ceil(4)
-                        .saturating_sub(1);
+                    let max_page = skill_screen::partition_live_skills(
+                        world.sim.session.life_skills(),
+                        world.parity.crafting.catalog(),
+                    )
+                    .max_page();
                     world.social.skill_ui.live_skill_page = world
                         .social
                         .skill_ui

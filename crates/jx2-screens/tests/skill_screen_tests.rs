@@ -5,7 +5,7 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_combat::CastDecision;
-use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
+use jx2_item::{CraftCatalog, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cNpcTagValueSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -3797,7 +3797,8 @@ fn legacy_f5_secondary_tabs_gate_tab0_interactions_and_learn_mode_survives_route
 
 #[test]
 fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_practice() {
-    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    let (vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    let catalog = CraftCatalog::from_vfs(&vfs).unwrap();
     host.attach_legacy_f5_assets(&legacy_f5_archives());
     let metrics = FixedMetrics { per_char: 7 };
 
@@ -3837,7 +3838,7 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
         forward_c,
         back_c,
         tab1_page_rect,
-        name1_id,
+        name_ids,
         lvl1_id,
         exp1_id,
         prog1_id,
@@ -3874,7 +3875,7 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
                 .widget(f5.tree.find("TabPage_1").unwrap())
                 .unwrap()
                 .absolute,
-            f5.tree.find("TabPage_1_txtName1").unwrap(),
+            [1, 2, 3, 4].map(|slot| f5.tree.find(&format!("TabPage_1_txtName{slot}")).unwrap()),
             f5.tree.find("TabPage_1_txtLevel1").unwrap(),
             f5.tree.find("TabPage_1_txtExp1").unwrap(),
             f5.tree.find("TabPage_1_ExpProgress1").unwrap(),
@@ -3886,62 +3887,67 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
         )
     };
 
-    // Switch to Tab 1 and verify page 0 slot 1 renders life skill #1.
-    let _ = host.handle_input(
-        &mouse_down((btn1_c.x as f32, btn1_c.y as f32)),
-        12,
-        &metrics,
-    );
-    let _ = host.handle_input(&mouse_up((btn1_c.x as f32, btn1_c.y as f32)), 14, &metrics);
+    let production = &catalog.compose_skill(9).unwrap().name;
+    let assert_page = |draw: &jx2_ui::DrawList, gathers: &[u32]| {
+        let text = |widget| {
+            draw.texts()
+                .find(|t| t.widget == widget)
+                .map(|t| t.text.as_ref())
+        };
+        assert_eq!(text(name_ids[0]), Some(production.as_str()));
+        for (index, widget) in name_ids[1..].iter().enumerate() {
+            let expected = gathers.get(index).map(|&id| {
+                catalog
+                    .gather_skill(id)
+                    .map_or_else(|| format!("Kỹ năng #0-{id}"), |skill| skill.name.clone())
+            });
+            assert_eq!(text(*widget), expected.as_deref(), "gather slot {index}");
+        }
+    };
 
+    let click = |host: &mut ScreenHost, center: PointI, time| {
+        let pos = (center.x as f32, center.y as f32);
+        host.handle_input(&mouse_down(pos), time, &metrics);
+        host.handle_input(&mouse_up(pos), time + 1, &metrics);
+    };
+    click(&mut host, btn1_c, 12);
     let draw_p0 = host.draw_list(15, &metrics);
-    assert!(draw_p0
-        .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
-    assert!(draw_p0
-        .texts()
-        .any(|t| t.widget == lvl1_id && t.text.as_ref() == "2/60"));
-    assert!(draw_p0
-        .texts()
-        .any(|t| t.widget == exp1_id && t.text.as_ref() == "15"));
-    assert!(draw_p0.items.iter().any(|item| match item {
-        DrawItem::Quad(q) =>
-            q.widget == prog1_id && q.scissor.intersect(&tab1_page_rect) == q.scissor,
-        _ => false,
-    }));
-
-    // Click btnBack -> page 1 shows life skill #5; click again -> page 2 shows 1-9.
-    let _ = host.handle_input(
-        &mouse_down((back_c.x as f32, back_c.y as f32)),
-        16,
-        &metrics,
+    assert_page(&draw_p0, &[1, 2, 3]);
+    let level = host
+        .world_session()
+        .unwrap()
+        .life_skills()
+        .iter()
+        .find(|entry| entry.skill_type == 1 && entry.skill_id == 9)
+        .unwrap();
+    let production_level = if level.max_level == 0 {
+        "-/-".to_owned()
+    } else {
+        format!("{}/{}", level.level, level.max_level)
+    };
+    let production_exp = format!(
+        "25/{}",
+        catalog.compose_up_exp(u16::from(level.level)).unwrap()
     );
-    let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 18, &metrics);
-    let draw_p1 = host.draw_list(19, &metrics);
-    assert!(draw_p1
+    assert!(draw_p0
         .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("0-5")));
-    assert!(draw_p1
+        .any(|t| t.widget == lvl1_id && t.text.as_ref() == production_level));
+    assert!(draw_p0
         .texts()
-        .any(|t| t.widget == lvl1_id && t.text.as_ref() == "10/60"));
-    assert!(draw_p1
-        .texts()
-        .any(|t| t.widget == exp1_id && t.text.as_ref() == "75"));
+        .any(|t| t.widget == exp1_id && t.text.as_ref() == production_exp));
+    assert!(draw_p0
+        .quads()
+        .any(|q| q.widget == prog1_id && q.scissor.intersect(&tab1_page_rect) == q.scissor));
 
-    let _ = host.handle_input(
-        &mouse_down((back_c.x as f32, back_c.y as f32)),
-        19,
-        &metrics,
-    );
-    let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 19, &metrics);
-    assert!(host
-        .draw_list(19, &metrics)
-        .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("1-9")));
+    click(&mut host, back_c, 16);
+    assert_page(&host.draw_list(17, &metrics), &[4, 5, 6]);
+    click(&mut host, back_c, 17);
+    assert_page(&host.draw_list(18, &metrics), &[7, 8]);
+    click(&mut host, back_c, 18);
+    assert_page(&host.draw_list(19, &metrics), &[7, 8]);
 
-    // Remove skills 5..=9 while on page 2 (max_page becomes 0), then click btnForward:
-    // live_skill_page must clamp to max_page (0) before decrementing, not remain stale at 1.
-    for id in 5u8..=8 {
+    // Shrink to one gather page, then click btnForward while the old page is out of range.
+    for id in 4u8..=8 {
         feed_s2c(
             &mut host,
             &ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(0, id, 0, 0, 0, 0)),
@@ -3973,10 +3979,7 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
         &mut host,
         &ServerPacket::LifeSkillUpdateSync(S2cLifeSkillUpdateSync::new(9, 1, 25)),
     );
-    let draw_fwd = host.draw_list(23, &metrics);
-    assert!(draw_fwd
-        .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
+    assert_page(&host.draw_list(23, &metrics), &[1, 2, 3]);
 
     // Closing F5 via hotkey while on page 1 resets live_skill_page to 0 on reopen.
     let _ = host.handle_input(
@@ -3985,10 +3988,7 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
         &metrics,
     );
     let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 23, &metrics);
-    assert!(host
-        .draw_list(23, &metrics)
-        .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("0-5")));
+    assert_page(&host.draw_list(23, &metrics), &[5]);
     assert_eq!(
         host.handle_input(&key_down(KeyCode::F5, false), 23, &metrics)
             .closed,
@@ -4005,10 +4005,7 @@ fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_pract
         &metrics,
     );
     let _ = host.handle_input(&mouse_up((btn1_c.x as f32, btn1_c.y as f32)), 23, &metrics);
-    assert!(host
-        .draw_list(23, &metrics)
-        .texts()
-        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
+    assert_page(&host.draw_list(23, &metrics), &[1, 2, 3]);
 
     // Switch to Tab 2, equip Main Book (slot 11, detail 0x6b), increment practice via S2C 0x32/0x11,
     // verify Progress quad + incremented TxtPractice, and click BtnAddPoint -> C2S 0x26 sub=0x14.

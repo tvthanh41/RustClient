@@ -418,6 +418,8 @@ fn equip_recycle_table_from_vfs_optional_handles_absent_and_present_tables() {
 #[test]
 fn craft_catalog_all_12_tables_expose_typed_lookups() {
     let craft = CraftCatalog::from_vfs(&real_client_vfs()).expect("load CraftCatalog");
+    assert!(craft.gather_up_exp(1).is_some());
+    assert!(craft.compose_up_exp(1).is_some());
 
     let compose_skill_id = *craft
         .compose_skills

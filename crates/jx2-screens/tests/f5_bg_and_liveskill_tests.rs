@@ -191,7 +191,14 @@ fn liveskill_buttons_bind_distinct_scripts_and_resolve_entries() {
     assert_eq!(entry(session, 0, slots[0]), empty);
 
     let mut dispatcher = ProtocolDispatcher::new();
-    let entries = [(1, 10, 3), (1, 20, 4), (2, 30, 5), (2, 40, 6), (3, 50, 7)];
+    let entries = [
+        (1, 1, 3),
+        (1, 2, 4),
+        (0, 1, 5),
+        (0, 2, 6),
+        (0, 3, 7),
+        (0, 4, 8),
+    ];
     for (skill_type, skill_id, level) in entries {
         let packet = ServerPacket::LifeSkillSync(S2cLifeSkillSync {
             skill_type,
@@ -207,11 +214,12 @@ fn liveskill_buttons_bind_distinct_scripts_and_resolve_entries() {
     let some = |(skill_type, skill_id, level)| (Some(skill_type), Some(skill_id), Some(level));
     assert_eq!(entry(session, 0, base), some(entries[0]));
     assert_eq!(entry(session, 1, base), some(entries[0]));
-    for (slot, expected) in slots.into_iter().zip(entries) {
+    for (slot, expected) in slots.into_iter().zip(entries[1..5].iter().copied()) {
         assert_eq!(entry(session, 0, slot), some(expected), "{slot}");
     }
-    assert_eq!(entry(session, 1, slots[0]), some(entries[4]));
-    for slot in &slots[1..] {
+    assert_eq!(entry(session, 1, slots[0]), some(entries[1]));
+    assert_eq!(entry(session, 1, slots[1]), some(entries[5]));
+    for slot in &slots[2..] {
         assert_eq!(entry(session, 1, slot), empty, "{slot}");
     }
 }

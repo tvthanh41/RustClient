@@ -8,6 +8,8 @@ use crate::ItemKey;
 pub const SKILLS_COMPOSE_TAB_PATH: &str = r"\settings\skill\skills_compose.txt";
 pub const SKILLS_COMPOSE_TYPE_TAB_PATH: &str = r"\settings\skill\skills_compose_type.txt";
 pub const SKILLS_GATHER_TAB_PATH: &str = r"\settings\skill\skills_gather.txt";
+pub const SKILLS_GATHER_EXP_TAB_PATH: &str = r"\settings\skill\skills_gather_exp.txt";
+pub const SKILLS_COMPOSE_EXP_TAB_PATH: &str = r"\settings\skill\skills_compose_exp.txt";
 pub const GATHER_TOOL_TAB_PATH: &str = r"\settings\skill\gather_tool.txt";
 pub const GATHER_MAP_INI_PATH: &str = r"\settings\skill\gather_map.ini";
 pub const COMPOSE_RECIPE_TAB_PATH: &str = r"\settings\skill\compose\recipe.txt";
@@ -141,6 +143,8 @@ pub struct CraftCatalog {
     pub compose_skills: HashMap<u32, ComposeSkillDef>,
     pub compose_types: HashMap<u32, String>,
     pub gather_skills: HashMap<u32, GatherSkillDef>,
+    pub gather_level_exp: HashMap<u16, u32>,
+    pub compose_level_exp: HashMap<u16, u32>,
     pub gather_tools: Vec<GatherToolDef>,
     pub gather_maps: Vec<GatherMapEntry>,
     pub recipes: Vec<CraftRecipeDef>,
@@ -165,6 +169,12 @@ impl CraftCatalog {
         }
         if let Some(bytes) = load_optional(vfs, SKILLS_GATHER_TAB_PATH)? {
             catalog.gather_skills = parse_gather_skills(&bytes);
+        }
+        if let Some(bytes) = load_optional(vfs, SKILLS_GATHER_EXP_TAB_PATH)? {
+            catalog.gather_level_exp = parse_level_up_exp(&bytes);
+        }
+        if let Some(bytes) = load_optional(vfs, SKILLS_COMPOSE_EXP_TAB_PATH)? {
+            catalog.compose_level_exp = parse_level_up_exp(&bytes);
         }
         if let Some(bytes) = load_optional(vfs, GATHER_TOOL_TAB_PATH)? {
             catalog.gather_tools = parse_gather_tools(&bytes);
@@ -235,6 +245,16 @@ impl CraftCatalog {
     #[must_use]
     pub fn gather_skill(&self, skill_id: u32) -> Option<&GatherSkillDef> {
         self.gather_skills.get(&skill_id)
+    }
+
+    #[must_use]
+    pub fn gather_up_exp(&self, level: u16) -> Option<u32> {
+        self.gather_level_exp.get(&level).copied()
+    }
+
+    #[must_use]
+    pub fn compose_up_exp(&self, level: u16) -> Option<u32> {
+        self.compose_level_exp.get(&level).copied()
     }
 
     /// Return all gather tools matching `gather_id` (`gather_tool.txt`; evidence §2.1).
@@ -385,6 +405,29 @@ fn cell_auto(row: &[&[u8]], map: &HashMap<String, usize>, col: &str) -> String {
     cell_opt(row, map, col)
         .map(|b| decode_text(b).trim().to_string())
         .unwrap_or_default()
+}
+
+fn parse_level_up_exp(bytes: &[u8]) -> HashMap<u16, u32> {
+    let mut rows = split_tsv_lines(bytes);
+    let Some(header) = rows.next() else {
+        return HashMap::new();
+    };
+    let columns = header_index_map(&header);
+    let (Some(&level), Some(&up_exp)) = (columns.get("level"), columns.get("upexp")) else {
+        return HashMap::new();
+    };
+    rows.filter_map(|row| {
+        let level = std::str::from_utf8(row.get(level)?.trim_ascii())
+            .ok()?
+            .parse()
+            .ok()?;
+        let up_exp = std::str::from_utf8(row.get(up_exp)?.trim_ascii())
+            .ok()?
+            .parse()
+            .ok()?;
+        Some((level, up_exp))
+    })
+    .collect()
 }
 
 fn parse_compose_skills(bytes: &[u8]) -> HashMap<u32, ComposeSkillDef> {
