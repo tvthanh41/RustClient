@@ -118,7 +118,7 @@ impl GameSession {
         self.is_target_hostile(local_key, target_key)
     }
 
-    fn resolve_skill_raw_max_range_mps(&self, skill_id: u16) -> i32 {
+    fn resolve_skill_raw_max_range_mps(&self, skill_id: u16, requested_level: Option<u8>) -> i32 {
         let actor_alive = self
             .sim
             .world
@@ -132,6 +132,7 @@ impl GameSession {
         let effective_roster = self.effective_skill_roster();
         self.resolve_skill_level_and_range(
             skill_id,
+            requested_level,
             actor_alive,
             equipped_weapon_detail_type,
             &effective_roster,
@@ -155,12 +156,13 @@ impl GameSession {
     fn target_type1_hostile_out_of_range(
         &self,
         skill_id: u16,
+        requested_level: Option<u8>,
         target_dw_id: u32,
     ) -> Option<(i32, i32)> {
         if !self.is_target_type1_live_hostile(skill_id, target_dw_id) {
             return None;
         }
-        let max_range_mps = self.resolve_skill_raw_max_range_mps(skill_id);
+        let max_range_mps = self.resolve_skill_raw_max_range_mps(skill_id, requested_level);
         if max_range_mps <= 0 {
             return None;
         }
@@ -172,15 +174,19 @@ impl GameSession {
     pub(super) fn cast_targeted_or_chase(
         &mut self,
         skill_id: u16,
+        requested_level: Option<u8>,
         target_dw_id: u32,
         continue_attack: bool,
     ) -> CombatInputOutcome {
         self.follow_target_dw_id = None;
         let (decision, range_mps) = if let Some((distance_mps, raw_range_mps)) =
-            self.target_type1_hostile_out_of_range(skill_id, target_dw_id)
+            self.target_type1_hostile_out_of_range(skill_id, requested_level, target_dw_id)
         {
-            let (precheck, range_mps) =
-                self.check_cast_with_range(skill_id, CastTarget::Entity(target_dw_id));
+            let (precheck, range_mps) = self.check_cast_with_range(
+                skill_id,
+                requested_level,
+                CastTarget::Entity(target_dw_id),
+            );
             match precheck {
                 CastDecision::Admitted(_) => (
                     CastDecision::Rejected(CastRejection::OutOfRange {
@@ -192,7 +198,12 @@ impl GameSession {
                 other => (other, range_mps),
             }
         } else {
-            self.request_cast_inner(skill_id, CastTarget::Entity(target_dw_id), false)
+            self.request_cast_inner(
+                skill_id,
+                requested_level,
+                CastTarget::Entity(target_dw_id),
+                false,
+            )
         };
         let is_leap = self
             .sim
@@ -212,6 +223,7 @@ impl GameSession {
                 self.pending_chase_attack = Some(PendingChaseAttack {
                     target_dw_id,
                     skill_id,
+                    requested_level,
                     range_mps: max_range_mps.max(1),
                     continue_attack: retain_continue,
                     chasing: true,
@@ -224,6 +236,7 @@ impl GameSession {
                     self.pending_chase_attack = Some(PendingChaseAttack {
                         target_dw_id,
                         skill_id,
+                        requested_level,
                         range_mps: range_mps.max(1),
                         continue_attack: true,
                         chasing: false,
@@ -242,6 +255,7 @@ impl GameSession {
                 self.pending_chase_attack = Some(PendingChaseAttack {
                     target_dw_id,
                     skill_id,
+                    requested_level,
                     range_mps: range_mps.max(1),
                     continue_attack: true,
                     chasing: false,
@@ -259,6 +273,7 @@ impl GameSession {
                 self.pending_chase_attack = Some(PendingChaseAttack {
                     target_dw_id,
                     skill_id,
+                    requested_level,
                     range_mps: range_mps.max(1),
                     continue_attack: true,
                     chasing: false,
@@ -341,9 +356,11 @@ impl GameSession {
                     pending.chasing = false;
                 }
             }
-            if let Some((_, max_range_mps)) =
-                self.target_type1_hostile_out_of_range(chase.skill_id, chase.target_dw_id)
-            {
+            if let Some((_, max_range_mps)) = self.target_type1_hostile_out_of_range(
+                chase.skill_id,
+                chase.requested_level,
+                chase.target_dw_id,
+            ) {
                 self.pending_chase_attack = Some(PendingChaseAttack {
                     range_mps: max_range_mps.max(1),
                     chasing: true,
@@ -355,6 +372,7 @@ impl GameSession {
             self.sim.world.halt_walk_run(local_key);
             let (decision, updated_range) = self.request_cast_inner(
                 chase.skill_id,
+                chase.requested_level,
                 CastTarget::Entity(chase.target_dw_id),
                 true,
             );
@@ -397,12 +415,13 @@ impl GameSession {
     /// Checks a request using the current world entity, target and skill state. Legacy anchor: 0x004a2f00.
     #[must_use]
     pub fn check_cast(&self, skill_id: u16, target: CastTarget) -> CastDecision {
-        self.check_cast_with_range(skill_id, target).0
+        self.check_cast_with_range(skill_id, None, target).0
     }
 
     fn resolve_skill_level_and_range(
         &self,
         skill_id: u16,
+        requested_level: Option<u8>,
         actor_alive: bool,
         equipped_weapon_detail_type: Option<u16>,
         effective_roster: &jx2_combat::LocalSkillRoster,
@@ -418,12 +437,14 @@ impl GameSession {
         // weapon's default normal attack, which is castable at level 1 without being in local_skills).
         // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
         let learned_level = effective_roster.base_level(skill_id);
-        let chosen_level = [self.right_skill, self.left_skill]
-            .into_iter()
-            .flatten()
-            .find(|&(id, _)| id == skill_id)
-            .map(|(_, lvl)| lvl)
-            .filter(|&lvl| lvl > 0);
+        let chosen_level = requested_level.filter(|&lvl| lvl > 0).or_else(|| {
+            [self.right_skill, self.left_skill]
+                .into_iter()
+                .flatten()
+                .find(|&(id, _)| id == skill_id)
+                .map(|(_, lvl)| lvl)
+                .filter(|&lvl| lvl > 0)
+        });
         let skill_level = learned_level.map_or(1, |lvl| {
             let learned_u8 = u8::try_from(lvl).unwrap_or(0);
             if learned_u8 == 0 {
@@ -467,14 +488,20 @@ impl GameSession {
         (skill_level, skill_supported, level_data, max_range_mps)
     }
 
-    fn check_cast_with_range(&self, skill_id: u16, target: CastTarget) -> (CastDecision, i32) {
-        self.check_cast_with_range_and_combo_root(skill_id, None, target)
+    fn check_cast_with_range(
+        &self,
+        skill_id: u16,
+        requested_level: Option<u8>,
+        target: CastTarget,
+    ) -> (CastDecision, i32) {
+        self.check_cast_with_range_and_combo_root(skill_id, None, requested_level, target)
     }
 
     fn check_cast_with_range_and_combo_root(
         &self,
         skill_id: u16,
         combo_root: Option<u16>,
+        requested_level: Option<u8>,
         target: CastTarget,
     ) -> (CastDecision, i32) {
         let Some(local_key) = self.sim.world.local_player else {
@@ -495,6 +522,7 @@ impl GameSession {
         let (skill_level, skill_supported, level_data, max_range_mps) = self
             .resolve_skill_level_and_range(
                 skill_id,
+                requested_level,
                 actor_alive,
                 equipped_weapon_detail_type,
                 &effective_roster,
@@ -712,12 +740,13 @@ impl GameSession {
 
     /// Queues one attack after validating the local request. Legacy anchor: 0x004a086a.
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
-        self.request_cast_inner(skill_id, target, false).0
+        self.request_cast_inner(skill_id, None, target, false).0
     }
 
-    fn request_cast_inner(
+    pub(super) fn request_cast_inner(
         &mut self,
         skill_id: u16,
+        requested_level: Option<u8>,
         target: CastTarget,
         preserve_pending_chase: bool,
     ) -> (CastDecision, i32) {
@@ -728,8 +757,12 @@ impl GameSession {
             self.sim.world.resolve_combo_cast_skill(k, skill_id)
         });
         let combo_root = (effective_skill_id != skill_id).then_some(skill_id);
-        let (decision, max_range_mps) =
-            self.check_cast_with_range_and_combo_root(effective_skill_id, combo_root, target);
+        let (decision, max_range_mps) = self.check_cast_with_range_and_combo_root(
+            effective_skill_id,
+            combo_root,
+            requested_level,
+            target,
+        );
         let CastDecision::Admitted(admitted) = decision else {
             return (decision, max_range_mps);
         };

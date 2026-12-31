@@ -514,9 +514,19 @@ impl GameSession {
                     .and_then(|lvl| u8::try_from(lvl).ok())
                     .is_some_and(|eff| skills.is_valid_skill_level(skill_id, eff))
         });
-        if let Some(chase) = self.pending_chase_attack {
-            if chase.skill_id != default_normal && roster.base_level(chase.skill_id).is_none() {
-                self.pending_chase_attack = None;
+        if let Some(chase) = self.pending_chase_attack.as_mut() {
+            if chase.skill_id != default_normal {
+                let eff = roster
+                    .base_level(chase.skill_id)
+                    .and_then(|lvl| u8::try_from(lvl).ok())
+                    .filter(|&lvl| skills.is_valid_skill_level(chase.skill_id, lvl));
+                if let Some(eff) = eff {
+                    if let Some(req) = chase.requested_level.as_mut() {
+                        *req = (*req).clamp(1, eff);
+                    }
+                } else {
+                    self.pending_chase_attack = None;
+                }
             }
         }
     }
@@ -558,11 +568,17 @@ impl GameSession {
             | crate::CombatAction::MouseForce1Continue { logical } => {
                 let continue_attack =
                     matches!(action, crate::CombatAction::MouseForce1Continue { .. });
-                let Some((skill_id, _)) = self.right_skill else {
+                let Some((skill_id, level)) = self.right_skill else {
                     return CombatInputOutcome::None;
                 };
+                let requested_level = (level > 0).then_some(level);
                 if let Some(target_dw_id) = cursor_target_dw_id {
-                    self.cast_targeted_or_chase(skill_id, target_dw_id, continue_attack)
+                    self.cast_targeted_or_chase(
+                        skill_id,
+                        requested_level,
+                        target_dw_id,
+                        continue_attack,
+                    )
                 } else {
                     self.pending_chase_attack = None;
                     self.follow_target_dw_id = None;
@@ -574,22 +590,27 @@ impl GameSession {
                         .map_or(0, |actor| actor.map_z);
                     let world =
                         camera.screen_to_world(ScreenCoord::new(logical.0, logical.1), actor_z);
-                    let decision = self.request_cast(
-                        skill_id,
-                        CastTarget::GroundMps {
-                            x: world.x,
-                            y: world.y,
-                        },
-                    );
+                    let decision = self
+                        .request_cast_inner(
+                            skill_id,
+                            requested_level,
+                            CastTarget::GroundMps {
+                                x: world.x,
+                                y: world.y,
+                            },
+                            false,
+                        )
+                        .0;
                     CombatInputOutcome::Cast(decision)
                 }
             }
             crate::CombatAction::MouseAction { logical } => {
                 if let Some(target_dw_id) = cursor_target_dw_id {
-                    let Some((skill_id, _)) = self.left_skill else {
+                    let Some((skill_id, level)) = self.left_skill else {
                         return CombatInputOutcome::None;
                     };
-                    self.cast_targeted_or_chase(skill_id, target_dw_id, true)
+                    let requested_level = (level > 0).then_some(level);
+                    self.cast_targeted_or_chase(skill_id, requested_level, target_dw_id, true)
                 } else {
                     self.pending_chase_attack = None;
                     CombatInputOutcome::Moved(

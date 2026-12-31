@@ -203,6 +203,7 @@ enum PendingCrossMapResume {
 struct PendingChaseAttack {
     target_dw_id: u32,
     skill_id: u16,
+    requested_level: Option<u8>,
     range_mps: i32,
     continue_attack: bool,
     chasing: bool,
