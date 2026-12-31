@@ -97,3 +97,29 @@ Extracted from `\ui\第三版\物品合成.ini` (`7,985` B, TCVN3 decoded to UTF
 
 - **`U-15-49-1`:** Exact binary behavior of `KUiComposeItem` `prefixTools` (tool icon/name vs. success rate) and `BtnBuildAll` (how max craftable count is computed from stamina, bag materials, and silver) in `z_unpacked.exe`. Until verified, `TASK-15-49-01` should display localized Vietnamese labels cleanly without overlapping (`Thể lực: {}`, `Bạc: {}` or `Tỷ lệ: {}%` moved into a non-overlapping layout/width) and clear `buildalltip` when idle.
 - **`U-15-49-2`:** Whether `ListRecipe_List` in `ComposeItem` should show only `session.life_skill_recipes()` (learned recipes, matching `KUiNewGather`) or all `cat.recipes_for_skill(belong_skill_id)`.
+
+---
+
+## Addendum (2026-12-31) — Binary Verification of `KUiComposeItem` (`z_unpacked.exe`), Resolution of `U-15-49-1` & `U-15-49-2`, and Rust Corrections
+
+- **Binary:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+- **Reproduce:** `objdump -d -M intel` on `0x006e3790..0x006e4050`, `0x006e4220..0x006e42a6`, `0x006e4920..0x006e4948`, `0x006e4c50..0x006e50ca`, `0x006e6850..0x006e6d50`, `0x0040d7c8..0x0040d8d3`, and `0x0041b0c9..0x0041b0e2` -> `0x00519360..0x00519460`.
+
+1. **Resolution of `U-15-49-1` (`observed`):**
+   - **Widget classes (`LoadScheme` `0x006e3790..0x006e3d60`):** `prefixProductExp` (`+0x1a84`), `prefixConsumeStamina` (`+0x247c`), `prefixTools` (`+0x2af8`), and `txtLabel_1` (`+0x0b30`) are `KWndPrefixText` controls (stride `0x67c`). In Rust, `prepare_crafting_pak_doc` (`crafting.rs:1105-1108`) currently promotes all four to `WndClass::WndText`, which disables `$PrefixText` rendering in `crates/jx2-ui/src/widgets/text.rs:82-86`. Promoting them to `WndClass::WndPrefixText` restores the INI Vietnamese prefixes (`Nhận Điểm:`, `Thể lực:`, `Công cụ:`, `Vật phẩm`) automatically.
+   - **`prefixTools` (`0x006e39c0`, `0x006e4016`, `0x006e4fb7..0x006e504d`):** Displays the recipe's required tool item name (`CraftRecipeDef::tool` in `crates/jx2-item/src/craft.rs`, resolved via `session.item_catalog()`), or `"Chưa"` (TCVN3 `Ch­a` at `0x0094f3a8`) when `recipe.tool.is_none()`. It does **not** display craft rate or silver cost.
+   - **`prefixConsumeStamina` & `prefixProductExp` (`0x006e3fa4..0x006e3fdb`, `0x006e4e11..0x006e4e7f`):** Receive integer-only `$Text` (`recipe.stamina_cost.to_string()` / `recipe.exp_gain.to_string()`, or `"0"` when cleared). With `WndPrefixText`, `"Thể lực:3"` fits inside `Width=60` without colliding with `prefixTools` at `Left=78`.
+   - **`txtTitle` (`+0x0328`):** Never overwritten at runtime (referenced only in ctor/dtor/AddChild/`LoadScheme`: `0x006e5f65`, `0x006e6481`, `0x006e53ef`, `0x006e38e9`); keeps `0x082c4d08`'s `$Text=Hợp thành` (`72 px <= 140 px`), avoiding overlap with `BtnHelp` (`Left=187`) and `Exit` (`Left=207`).
+   - **`txtProductName` (`+0x18f8`, `0x006e3fe2`, `0x006e4f86..0x006e4fb2`):** Formats `"%s[%d]"` (`0x00892ca4`, `product_item_name[recipe.level]`), or `""` when no recipe is selected.
+   - **`txtLabel_1` (`+0x0b30`, `0x006e4220..0x006e42a6`):** Formats addon slot occupancy via `Set2IntText(cur, max, '/')` (`"0/0"` when no addons are placed), never `status_banner`/`"Ready"`.
+   - **`buildalltip` (`+0x6a04`, `0x006e4c7e..0x006e4d2e`):** Queries `KPlayerTask 2509` (`0x9cd`); sets `""` when `<= 0` (idle), and divides by `18` (ticks -> seconds) to format `$BuildAllTip` (`[%d:%d]`) with `(mins, secs)` when `> 0`.
+   - **`BtnBuildAll` vs `Confirm` (`0x006e6bd8..0x006e6c47`, `0x006e4920..0x006e4948`):** `Confirm` (`+0x651c`) calls `OnCompose(1)`; `BtnBuildAll` (`+0x62a8`) reads `TxtPrepairNum` (initialized via `OperationRequest(0x81)` -> `0x0041b0c9` -> `KPlayerLifeSkill::CalcMaxCompose` `0x00519360`, gated by `KPlayerTask 2509`, stamina, and bag materials) and calls `OnCompose(count)`. (Note: existing Rust test `crafting_gather_bagua_sword_and_siling_emit_expected_packets` asserts `SCRIPT_CRAFT_INC` + `SCRIPT_CRAFT_CONFIRM` emits `param_hi = 2`, so `Confirm` batch-count semantics remain preserved until a dedicated bulk-craft task wires `KPlayerTask 2509` and `CalcMaxCompose`.)
+   - **`BtnScrollUp` & `BtnScrollDown` (`0x006e6c95..0x006e6ccc`):** Scroll `ListRecipe` (`+0x53c4`) up (`Scroll(1)`) and down (`Scroll(0)`), never cycling across global `cat.recipes`.
+   - **`U-15-49-1` is closed.**
+
+2. **Resolution of `U-15-49-2` (`observed`):**
+   - `KUiComposeItem::UpdateRecipeList` (`0x006e6850..0x006e68f4`) calls `ICoreShell::GetGameData2(0x1f)` (`0x0040c4b0` -> `0x0040d7c8..0x0040d8d3`), which iterates `player->m_LifeSkill.GetRecipe(i)` (`0x00518f40`, `0..257`) and returns **only learned recipes** (`session.life_skill_recipes()`) whose `recipe.belong_skill_id == skill_id`.
+   - **`U-15-49-2` is closed.**
+
+3. **Additional Rust Anchor (`observed`):**
+   - `CraftingUiState::on_input` (`crates/jx2-screens/src/host/crafting.rs:1430-1441`) only calls `self.sync_craft_widgets(ctx.shell, ctx.session)` when `self.active_screen == Some(ActiveCraftScreen::NewGather)`, omitting `ActiveCraftScreen::ComposeItem`. Clicking a `ComposeItem` recipe row therefore does not synchronize until a subsequent `tick()`.
