@@ -49,3 +49,56 @@ fn pad_header_text_replaces_placeholder_and_no_route_text_is_typed() {
         )
     );
 }
+
+#[test]
+fn right_column_skill_boxes_snap_to_main0_painted_openings() {
+    let pad = b"\
+[Main]\nWidth=320\nHeight=324\nLeft=8\nTop=55\n\
+[Main0]\n._WndType=WndImage\nLeft=-2\nTop=-6\nWidth=220\nHeight=331\nImage=pad.spr\n\
+[SkillBox_0]\n._WndType=WndWindow\nLeft=91\nTop=26\nWidth=36\nHeight=36\nSkillId=103\n\
+[SkillBox_11]\n._WndType=WndWindow\nLeft=251\nTop=50\nWidth=36\nHeight=36\nSkillId=2328\n\
+[SkillBox_12]\n._WndType=WndWindow\nLeft=251\nTop=141\nWidth=36\nHeight=36\nSkillId=2329\n\
+[SkillBox_13]\n._WndType=WndWindow\nLeft=251\nTop=231\nWidth=36\nHeight=36\nSkillId=2330\n";
+    let composed = compose_legacy_f5_layout(
+        &parse_layout(FRAME, 0xc6f2_4499),
+        &parse_layout(pad, 0xf2ac_33c8),
+        None,
+    );
+    let pos = |name: &str| {
+        let s = composed
+            .sections
+            .iter()
+            .find(|s| &*s.name == name)
+            .expect(name);
+        (
+            s.explicit.get_i32("Left").unwrap(),
+            s.explicit.get_i32("Top").unwrap(),
+        )
+    };
+    assert_eq!(pos("SkillBox_0"), (91, 26));
+    assert_eq!(pos("SkillBox_11"), (252, 48));
+    assert_eq!(pos("SkillBox_12"), (252, 139));
+    assert_eq!(pos("SkillBox_13"), (252, 229));
+
+    let shifted_pad = b"\
+[Main]\nWidth=320\nHeight=324\nLeft=8\nTop=55\n\
+[Main0]\n._WndType=WndImage\nLeft=0\nTop=-7\nWidth=220\nHeight=331\nImage=pad.spr\n\
+[SkillBox_13]\n._WndType=WndWindow\nLeft=253\nTop=48\nWidth=36\nHeight=36\nSkillId=1\n";
+    let shifted = compose_legacy_f5_layout(
+        &parse_layout(FRAME, 0xc6f2_4499),
+        &parse_layout(shifted_pad, 0xe5b7_2c74),
+        None,
+    );
+    let s13 = shifted
+        .sections
+        .iter()
+        .find(|s| &*s.name == "SkillBox_13")
+        .unwrap();
+    assert_eq!(
+        (
+            s13.explicit.get_i32("Left").unwrap(),
+            s13.explicit.get_i32("Top").unwrap()
+        ),
+        (253, 47)
+    );
+}

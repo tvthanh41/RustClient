@@ -81,6 +81,18 @@ pub fn compose_legacy_f5_layout_with_tabs(
         jump.and_then(|j| find_section_ci(j, "SkillBox_Jump").map(|i| &j.sections[i]));
     let offset = doc.sections.len();
     let pad_main_local = find_section_ci(pad, "Main").or(pad.root);
+    let pad_main0_origin = find_section_ci(pad, "Main0").and_then(|idx| {
+        let props = pad.sections[idx]
+            .resolved
+            .as_ref()
+            .unwrap_or(&pad.sections[idx].explicit);
+        props.get_bytes("Image").filter(|b| !b.is_empty()).map(|_| {
+            (
+                props.get_i32("Left").unwrap_or(0),
+                props.get_i32("Top").unwrap_or(0),
+            )
+        })
+    });
     let mut pad_main_in_doc = None;
     let mut pad_main0_in_doc = None;
     let mut jump_found_in_pad = false;
@@ -126,6 +138,9 @@ pub fn compose_legacy_f5_layout_with_tabs(
                     }
                 }
             }
+        }
+        if let Some(origin) = pad_main0_origin {
+            snap_right_column_skill_box(&mut cloned, pad.hash, origin);
         }
         doc.sections.push(cloned);
     }
@@ -223,6 +238,63 @@ fn apply_pad_header_text(doc: &mut LayoutDoc, pad: &LayoutDoc, pad_main: Option<
             resolved.insert("$Text", value.clone());
         }
         section.explicit.insert("$Text", value);
+    }
+}
+
+const RIGHT_COL_SLOT_YS: [i32; 3] = [54, 145, 235];
+const RIGHT_COL_SNAP_TOLERANCE: i32 = 3;
+const RIGHT_COL_SHIFTED_X_ROUTE_HASH: u32 = 0xe5b7_2c74;
+
+// Snap right-column SkillBox_* to the painted 36x36 Main0 frame openings without modifying shiina.pak.
+// See docs/evidence/f5-skill-slot-alignment-evidence.md.
+fn snap_right_column_skill_box(
+    sec: &mut jx2_ui::WidgetDef,
+    pad_hash: u32,
+    main0_origin: (i32, i32),
+) {
+    if !sec.name.starts_with("SkillBox_") || sec.name.eq_ignore_ascii_case("SkillBox_Jump") {
+        return;
+    }
+    let props = sec.resolved.as_ref().unwrap_or(&sec.explicit);
+    let (Some(left), Some(top), Some(36), Some(36)) = (
+        props.get_i32("Left"),
+        props.get_i32("Top"),
+        props.get_i32("Width"),
+        props.get_i32("Height"),
+    ) else {
+        return;
+    };
+    let target_spr_x = if pad_hash == RIGHT_COL_SHIFTED_X_ROUTE_HASH {
+        253
+    } else {
+        254
+    };
+    let spr_x = left - main0_origin.0;
+    let spr_y = top - main0_origin.1;
+    if (spr_x - target_spr_x).abs() > RIGHT_COL_SNAP_TOLERANCE {
+        return;
+    }
+    let Some(&target_spr_y) = RIGHT_COL_SLOT_YS
+        .iter()
+        .find(|&&y| (spr_y - y).abs() <= RIGHT_COL_SNAP_TOLERANCE)
+    else {
+        return;
+    };
+    let snapped_left = target_spr_x + main0_origin.0;
+    let snapped_top = target_spr_y + main0_origin.1;
+    if snapped_left != left {
+        let val = RawValue::text(snapped_left.to_string());
+        sec.explicit.insert("Left", val.clone());
+        if let Some(resolved) = sec.resolved.as_mut() {
+            resolved.insert("Left", val);
+        }
+    }
+    if snapped_top != top {
+        let val = RawValue::text(snapped_top.to_string());
+        sec.explicit.insert("Top", val.clone());
+        if let Some(resolved) = sec.resolved.as_mut() {
+            resolved.insert("Top", val);
+        }
     }
 }
 
