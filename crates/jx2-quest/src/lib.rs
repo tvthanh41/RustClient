@@ -8,12 +8,13 @@ mod view;
 
 pub use catalog::{
     parse_action_points, F11CategoryNode, F11TaskDetail, GTaskConditionEntry, GTaskDialogEntry,
-    GTaskMainEntry, GTaskPrizeEntry, MainEventDef, QuestCatalog, QuestCatalogError,
-    RandomTaskEntry, RandomTaskKind, SubEventEntry, TaskEventEntry, TaskIdStatusEntry,
-    TaskInfoEntry, F11_LEFT_PATH, F11_RIGHT_PATH, GTASK_CONDITION_PATH, GTASK_DIALOG_PATH,
-    GTASK_MAIN_PATH, GTASK_PRIZE_PATH, MAIN_EVENT_DESC_PATH, RANDOM_TASK_COLL_PATH,
-    RANDOM_TASK_KILL_PATH, RANDOM_TASK_TALK_PATH, SUB_EVENT_DESC_PATH, TASKID_STATUS_PATH,
-    TASK_EVENT_PATH, TASK_INFO_PATH,
+    GTaskMainEntry, GTaskPrizeEntry, LegacyTaskDef, LegacyTaskDetail, MainEventDef, QuestCatalog,
+    QuestCatalogError, RandomTaskEntry, RandomTaskKind, RepeatableChainDef, SubEventEntry,
+    TaskEventEntry, TaskIdStatusEntry, TaskInfoEntry, F11_LEFT_PATH, F11_RIGHT_PATH,
+    GTASK_CONDITION_PATH, GTASK_DIALOG_PATH, GTASK_MAIN_PATH, GTASK_PRIZE_PATH,
+    LEGACY_TASK_CHAIN_DESC_HASH, LEGACY_TASK_LIST_HASH, LEGACY_TASK_STEP_MAP_HASH,
+    MAIN_EVENT_DESC_PATH, RANDOM_TASK_COLL_PATH, RANDOM_TASK_KILL_PATH, RANDOM_TASK_TALK_PATH,
+    SUB_EVENT_DESC_PATH, TASKID_STATUS_PATH, TASK_EVENT_PATH, TASK_INFO_PATH,
 };
 pub use config_tables::{
     ActivityConditionEntry, ActivityConditionTable, LargeMsgEntry, LargeMsgTable, MonthlyGoalEntry,
@@ -33,5 +34,6 @@ pub use trigger::{
 };
 pub use view::{
     AcceptableQuestView, QuestActionPoint, QuestCategoryNodeView, QuestEntryView, QuestFamily,
-    QuestLogView, QuestStatus, QuestStepProgress, QuestTargetProgress, QuestTaskCanView,
+    QuestLogView, QuestStatus, QuestStepProgress, QuestStepView, QuestTargetProgress,
+    QuestTaskCanView,
 };

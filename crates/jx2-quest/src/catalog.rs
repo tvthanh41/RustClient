@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::str::FromStr;
 
 use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError, TabDocument};
-use jx2_vfs::Vfs;
+use jx2_vfs::{hash_bytes, Vfs, VfsError};
 
 use crate::view::{QuestActionPoint, QuestCategoryNodeView};
 
@@ -21,6 +22,10 @@ pub const RANDOM_TASK_KILL_PATH: &str = r"\settings\task\random\task_kill.txt";
 pub const RANDOM_TASK_COLL_PATH: &str = r"\settings\task\random\task_coll.txt";
 pub const RANDOM_TASK_TALK_PATH: &str = r"\settings\task\random\task_talk.txt";
 
+pub const LEGACY_TASK_LIST_HASH: u32 = 0x2083_717d;
+pub const LEGACY_TASK_STEP_MAP_HASH: u32 = 0xc9f6_f2c6;
+pub const LEGACY_TASK_CHAIN_DESC_HASH: u32 = 0xc492_be12;
+
 #[derive(Debug, thiserror::Error)]
 pub enum QuestCatalogError {
     #[error("cannot load quest catalog table {path}: {source}")]
@@ -29,6 +34,34 @@ pub enum QuestCatalogError {
         #[source]
         source: DataError,
     },
+    #[error("cannot load legacy quest table at hash {hash:#010x}: {source}")]
+    LegacyTable {
+        hash: u32,
+        #[source]
+        source: VfsError,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyTaskDef {
+    pub task_id: u32,
+    pub finish_step: i32,
+    pub name: String,
+    pub ini_gbk: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyTaskDetail {
+    pub brief: String,
+    pub steps: BTreeMap<i32, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatableChainDef {
+    pub task_id: u32,
+    pub name: String,
+    pub brief: String,
+    pub ini_gbk: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -259,6 +292,11 @@ pub struct QuestCatalog {
     pub(crate) main_events: BTreeMap<u16, MainEventDef>,
     main_event_descs: BTreeMap<u16, String>,
     explicit_finish_events: BTreeSet<u16>,
+    legacy_task_defs: BTreeMap<u32, LegacyTaskDef>,
+    legacy_task_steps: BTreeMap<(u16, i32), (u32, i32)>,
+    legacy_task_details: BTreeMap<u32, LegacyTaskDetail>,
+    repeatable_chains: BTreeMap<u32, RepeatableChainDef>,
+    repeatable_node_briefs: BTreeMap<(u32, i32), String>,
     pub(crate) sub_events: BTreeMap<u32, SubEventEntry>,
     pub(crate) f11_left: BTreeMap<u32, F11CategoryNode>,
     pub(crate) f11_right: BTreeMap<u16, F11TaskDetail>,
@@ -317,7 +355,152 @@ impl QuestCatalog {
         if let Some(bytes) = load_optional_tab(vfs, RANDOM_TASK_TALK_PATH)? {
             catalog.parse_random_task_talk_bytes(&bytes);
         }
+        catalog.load_legacy_quest_tables(vfs)?;
         Ok(catalog)
+    }
+
+    fn load_legacy_quest_tables(&mut self, vfs: &Vfs) -> Result<(), QuestCatalogError> {
+        if let Some(bytes) = load_optional_legacy_table(vfs, LEGACY_TASK_LIST_HASH)? {
+            self.parse_legacy_task_list_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_legacy_table(vfs, LEGACY_TASK_STEP_MAP_HASH)? {
+            self.parse_legacy_task_step_map_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_legacy_table(vfs, LEGACY_TASK_CHAIN_DESC_HASH)? {
+            self.parse_repeatable_chain_desc_bytes(&bytes);
+        }
+
+        let task_files: Vec<_> = self
+            .legacy_task_defs
+            .values()
+            .filter(|def| !def.ini_gbk.is_empty())
+            .map(|def| (def.task_id, hash_task_subfile(&def.ini_gbk)))
+            .collect();
+        let chain_files: Vec<_> = self
+            .repeatable_chains
+            .values()
+            .filter(|chain| !chain.ini_gbk.is_empty())
+            .map(|chain| (chain.task_id, hash_task_subfile(&chain.ini_gbk)))
+            .collect();
+        let mut cached_files = BTreeMap::new();
+        for (task_id, hash) in task_files {
+            if let Some(bytes) = cached_legacy_table(vfs, &mut cached_files, hash)? {
+                self.parse_legacy_task_detail_bytes(task_id, bytes);
+            }
+        }
+        for (task_id, hash) in chain_files {
+            if let Some(bytes) = cached_legacy_table(vfs, &mut cached_files, hash)? {
+                self.parse_repeatable_node_brief_bytes(task_id, bytes);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn parse_legacy_task_list_bytes(&mut self, bytes: &[u8]) {
+        let list: BTreeMap<_, _> = ini_section(bytes, b"List").collect();
+        let count: u32 = ini_value(&list, "Count").unwrap_or(0);
+        for index in 0..count {
+            let Some(task_id) = ini_value(&list, &format!("{index}_TaskID")) else {
+                continue;
+            };
+            self.legacy_task_defs.insert(
+                task_id,
+                LegacyTaskDef {
+                    task_id,
+                    finish_step: ini_value(&list, &format!("{index}_TaskFinishStep")).unwrap_or(0),
+                    name: ini_text(&list, &format!("${index}_Name")),
+                    ini_gbk: list
+                        .get(format!("{index}_Ini").as_bytes())
+                        .copied()
+                        .unwrap_or_default()
+                        .to_vec(),
+                },
+            );
+        }
+    }
+
+    pub fn parse_legacy_task_step_map_bytes(&mut self, bytes: &[u8]) {
+        for line in bytes.split(|&byte| byte == b'\n').skip(1) {
+            let mut columns = line.split(|&byte| byte == b'\t');
+            let (Some(var_id), Some(var_value), Some(task_id), Some(step_index)) = (
+                columns.next().and_then(parse_ascii),
+                columns.next().and_then(parse_ascii),
+                columns.next().and_then(parse_ascii),
+                columns.next().and_then(parse_ascii),
+            ) else {
+                continue;
+            };
+            self.legacy_task_steps
+                .insert((var_id, var_value), (task_id, step_index));
+        }
+    }
+
+    pub fn parse_legacy_task_detail_bytes(&mut self, task_id: u32, bytes: &[u8]) {
+        let mut brief = String::new();
+        let mut steps = BTreeMap::new();
+        for (key, value) in ini_section(bytes, task_id.to_string().as_bytes()) {
+            if key == b"$brief" {
+                brief = decode_tcvn3_or_utf8(value);
+            } else if let Some(index) = key.strip_prefix(b"$step_").and_then(parse_ascii) {
+                steps.insert(index, decode_tcvn3_or_utf8(value));
+            }
+        }
+        self.legacy_task_details
+            .insert(task_id, LegacyTaskDetail { brief, steps });
+    }
+
+    pub fn parse_repeatable_chain_desc_bytes(&mut self, bytes: &[u8]) {
+        let list: BTreeMap<_, _> = ini_section(bytes, b"List").collect();
+        let count: u32 = ini_value(&list, "Count").unwrap_or(0);
+        for index in 0..count {
+            let Some(task_id) = ini_value(&list, &format!("{index}_TaskID")) else {
+                continue;
+            };
+            self.repeatable_chains.insert(
+                task_id,
+                RepeatableChainDef {
+                    task_id,
+                    name: ini_text(&list, &format!("${task_id}_Name")),
+                    brief: ini_text(&list, &format!("${task_id}_Brief")),
+                    ini_gbk: list
+                        .get(format!("{task_id}_Ini").as_bytes())
+                        .copied()
+                        .unwrap_or_default()
+                        .to_vec(),
+                },
+            );
+        }
+    }
+
+    pub fn parse_repeatable_node_brief_bytes(&mut self, chain_task_id: u32, bytes: &[u8]) {
+        for (key, value) in ini_section(bytes, b"TaskNodeBrief") {
+            if let Some(node_id) = key.strip_prefix(b"$").and_then(parse_ascii) {
+                self.repeatable_node_briefs
+                    .insert((chain_task_id, node_id), decode_tcvn3_or_utf8(value));
+            }
+        }
+    }
+
+    pub fn legacy_task_step(&self, var_id: u16, var_value: i32) -> Option<(u32, i32)> {
+        self.legacy_task_steps.get(&(var_id, var_value)).copied()
+    }
+
+    pub fn legacy_task_def(&self, task_id: u32) -> Option<&LegacyTaskDef> {
+        self.legacy_task_defs.get(&task_id)
+    }
+
+    pub fn legacy_task_detail(&self, task_id: u32) -> Option<&LegacyTaskDetail> {
+        self.legacy_task_details.get(&task_id)
+    }
+
+    pub fn repeatable_chain(&self, chain_task_id: u32) -> Option<&RepeatableChainDef> {
+        self.repeatable_chains.get(&chain_task_id)
+    }
+
+    pub fn repeatable_node_brief(&self, chain_task_id: u32, node_id: i32) -> Option<&str> {
+        self.repeatable_node_briefs
+            .get(&(chain_task_id, node_id))
+            .map(String::as_str)
     }
 
     pub fn insert_main_event(&mut self, event_id: u16, def: MainEventDef) {
@@ -1047,6 +1230,76 @@ pub fn parse_action_points(text: &str) -> Vec<QuestActionPoint> {
         rest = &after_gt[close_idx + CLOSE_TAG.len()..];
     }
     points
+}
+
+fn load_optional_legacy_table(vfs: &Vfs, hash: u32) -> Result<Option<Vec<u8>>, QuestCatalogError> {
+    match vfs.read_file_by_hash(hash) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(VfsError::FileNotFound(_)) => Ok(None),
+        Err(source) => Err(QuestCatalogError::LegacyTable { hash, source }),
+    }
+}
+
+fn cached_legacy_table<'a>(
+    vfs: &Vfs,
+    cache: &'a mut BTreeMap<u32, Option<Vec<u8>>>,
+    hash: u32,
+) -> Result<Option<&'a [u8]>, QuestCatalogError> {
+    let bytes = match cache.entry(hash) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(load_optional_legacy_table(vfs, hash)?),
+    };
+    Ok(bytes.as_deref())
+}
+
+fn hash_task_subfile(ini_gbk: &[u8]) -> u32 {
+    let mut path = b"\\ui\\common\\task\\".to_vec();
+    path.extend(
+        ini_gbk
+            .iter()
+            .copied()
+            .skip_while(|&byte| matches!(byte, b'/' | b'\\')),
+    );
+    // The path hash normalizes forward slashes and ASCII case.
+    hash_bytes(&path)
+}
+
+fn ini_section<'a>(
+    bytes: &'a [u8],
+    section: &'a [u8],
+) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
+    let mut in_section = false;
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    bytes.split(|&byte| byte == b'\n').filter_map(move |line| {
+        let line = line.trim_ascii();
+        if line.is_empty() || line.starts_with(b";") || line.starts_with(b"//") {
+            return None;
+        }
+        if let Some(header) = line
+            .strip_prefix(b"[")
+            .and_then(|line| line.strip_suffix(b"]"))
+        {
+            in_section = header.trim_ascii().eq_ignore_ascii_case(section);
+            return None;
+        }
+        if !in_section {
+            return None;
+        }
+        let mut pair = line.splitn(2, |&byte| byte == b'=');
+        Some((pair.next()?.trim_ascii(), pair.next()?.trim_ascii()))
+    })
+}
+
+fn parse_ascii<T: FromStr>(value: &[u8]) -> Option<T> {
+    std::str::from_utf8(value.trim_ascii()).ok()?.parse().ok()
+}
+
+fn ini_value<T: FromStr>(list: &BTreeMap<&[u8], &[u8]>, key: &str) -> Option<T> {
+    parse_ascii(list.get(key.as_bytes())?)
+}
+
+fn ini_text(list: &BTreeMap<&[u8], &[u8]>, key: &str) -> String {
+    decode_tcvn3_or_utf8(list.get(key.as_bytes()).copied().unwrap_or_default())
 }
 
 pub(crate) fn load_optional_tab(

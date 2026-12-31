@@ -34,6 +34,15 @@ pub struct QuestTargetProgress {
     pub completed: bool,
 }
 
+/// Single step line in a legacy MainEvent quest detail (`\ui\Common\task\<ini>` `[<TaskID>] $step_%d`).
+/// Legacy anchor: `0x006f5df0`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestStepView {
+    pub index: i32,
+    pub text: String,
+    pub is_current: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestEntryView {
     pub family: QuestFamily,
@@ -48,6 +57,7 @@ pub struct QuestEntryView {
     pub live_progress: Vec<QuestTargetProgress>,
     pub status: QuestStatus,
     pub step: Option<QuestStepProgress>,
+    pub steps: Vec<QuestStepView>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

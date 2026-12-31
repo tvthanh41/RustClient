@@ -56,6 +56,7 @@ fn raw_frames_drive_empty_active_in_progress_completed() {
     assert_eq!(
         session.quest_log_view().entries,
         vec![QuestEntryView {
+            steps: Vec::new(),
             family: QuestFamily::GTask,
             quest_id: 2053,
             task_value_id: None,
@@ -83,6 +84,7 @@ fn raw_frames_drive_empty_active_in_progress_completed() {
         session.quest_log_view().entries,
         vec![
             QuestEntryView {
+                steps: Vec::new(),
                 family: QuestFamily::GTask,
                 quest_id: 2053,
                 task_value_id: None,
@@ -97,6 +99,7 @@ fn raw_frames_drive_empty_active_in_progress_completed() {
                 step: None,
             },
             QuestEntryView {
+                steps: Vec::new(),
                 family: QuestFamily::MainEvent,
                 quest_id: 7,
                 task_value_id: Some(7),
@@ -120,6 +123,7 @@ fn raw_frames_drive_empty_active_in_progress_completed() {
     assert_eq!(
         session.quest_log_view().entries[1],
         QuestEntryView {
+            steps: Vec::new(),
             family: QuestFamily::MainEvent,
             quest_id: 7,
             task_value_id: Some(7),
@@ -142,6 +146,7 @@ fn raw_frames_drive_empty_active_in_progress_completed() {
     assert_eq!(
         session.quest_log_view().entries,
         vec![QuestEntryView {
+            steps: Vec::new(),
             family: QuestFamily::MainEvent,
             quest_id: 7,
             task_value_id: Some(7),

@@ -24,6 +24,7 @@ fn base_entry(
         live_progress: Vec::new(),
         status,
         step,
+        steps: Vec::new(),
     }
 }
 
