@@ -663,7 +663,12 @@ fn ui_text_appends_without_temporary_vertices() {
 
     let prepared_before = renderer.build_batches(&list, &atlas);
     assert_eq!(prepared_before.stats.texts_drawn, 2);
-    assert_eq!(prepared_before.stats.glyphs_missing, 2);
+    let fallback = jx2_text::SystemFallbackFont::default_or_none();
+    let missing_cjk = "漢字"
+        .chars()
+        .filter(|&ch| fallback.glyph_at_height(u32::from(ch), 12).is_none())
+        .count();
+    assert_eq!(prepared_before.stats.glyphs_missing as usize, missing_cjk);
     assert!(prepared_before.batches.len() >= 3);
 
     let mut enc_warm = ctx

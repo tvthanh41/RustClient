@@ -275,6 +275,28 @@ fn build_font_pak_bytes(entries: &[(u32, u16)]) -> Vec<u8> {
 }
 
 #[test]
+fn startup_fonts_covers_full_printable_ascii_range() {
+    use jx2_text::{AdvanceMode, AsfMeasurer, TextMeasurer};
+
+    let fonts = jx2_screens::host::startup_fonts().expect("startup fonts");
+    let font = fonts.by_height(12).expect("12-pixel startup font");
+    for code in 32u8..=126 {
+        assert!(
+            !font.is_blank(u16::from(code)),
+            "missing offset for {:?}",
+            char::from(code)
+        );
+    }
+
+    let space = font.glyph(u16::from(b' ')).unwrap().unwrap();
+    assert!(space.is_empty());
+    assert_eq!(
+        AsfMeasurer::new(font, AdvanceMode::InkFit).advance(u32::from(' ')),
+        5.0
+    );
+}
+
+#[test]
 fn load_runtime_fonts_from_vfs_prefers_vfs_and_falls_back_to_startup_fonts() {
     let hashes = jx2_text::font::FONT_HASHES;
     let pak_bytes = build_font_pak_bytes(&[(hashes[0], 16), (hashes[1], 12), (hashes[2], 14)]);
