@@ -76,7 +76,9 @@ impl EntityRenderPipeline {
         scissor: Option<[u32; 4]>,
         clear_color: Option<wgpu::Color>,
     ) {
-        if models.is_empty() && trail_vertices.is_empty() && clear_color.is_none() {
+        // A following viewport effect pass loads this depth attachment even without models.
+        let can_skip_empty = clear_color.is_none() && (viewport.is_none() || depth_view.is_none());
+        if models.is_empty() && trail_vertices.is_empty() && can_skip_empty {
             self.bone_storage.last_uploaded_matrices = 0;
             self.last_morph_vertices_uploaded = 0;
             self.prepared_draws_scratch.clear();
@@ -158,7 +160,7 @@ impl EntityRenderPipeline {
         });
         let has_trail = self.stage_trail_draws(tex_cache, single_trail.as_slice()) > 0;
 
-        if self.prepared_draws_scratch.is_empty() && clear_color.is_none() {
+        if self.prepared_draws_scratch.is_empty() && can_skip_empty {
             self.last_morph_vertices_uploaded = 0;
             self.prepared_draws_scratch.clear();
             self.prepared_subsets_scratch.clear();

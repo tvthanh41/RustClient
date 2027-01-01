@@ -43,7 +43,7 @@ impl WorldGpuRenderer {
                     SceneLayer::Ground,
                     sh.sort_key,
                     entity_id,
-                    Arc::clone(&self.unit_quad_mesh),
+                    Arc::clone(&self.primitives.unit_quad_mesh),
                     empty_pose(),
                     Some(tex_key),
                     world_transform,
