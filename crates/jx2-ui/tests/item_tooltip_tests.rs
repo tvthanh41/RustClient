@@ -1068,12 +1068,20 @@ fn tooltip_renders_expire_time_from_resolved_attributes() {
         })
     };
 
-    assert!(tooltip(1_700_000_000).iter().any(|line| {
-        line.plain_text() == "Hết hạn: 1700000000" && line.first_color() == Some([235, 90, 90])
-    }));
-    assert!(!tooltip(0)
-        .iter()
-        .any(|line| line.plain_text().starts_with("Hết hạn:")));
+    for (timestamp, expected_text) in [
+        (1_700_000_000, "Có hiệu lực đến 2023-11-14 22 giờ"),
+        (1_709_164_800, "Có hiệu lực đến 2024-2-29 0 giờ"),
+    ] {
+        assert!(tooltip(timestamp).iter().any(|line| {
+            line.plain_text() == expected_text && line.first_color() == Some([255, 170, 144])
+        }));
+    }
+
+    for timestamp in [0, u32::MAX] {
+        assert!(!tooltip(timestamp)
+            .iter()
+            .any(|line| line.plain_text().starts_with("Có hiệu lực đến")));
+    }
 }
 
 #[test]

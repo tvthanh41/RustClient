@@ -246,6 +246,7 @@ const TOOLTIP_COLOR_TITLE: [u8; 3] = [238, 224, 196];
 const TOOLTIP_COLOR_UNIDENTIFIED: [u8; 3] = [72, 141, 255];
 const TOOLTIP_COLOR_NORMAL: [u8; 3] = [220, 220, 220];
 const TOOLTIP_COLOR_UNMET: [u8; 3] = [235, 90, 90];
+const TOOLTIP_COLOR_RED1: [u8; 3] = [255, 170, 144];
 const TOOLTIP_COLOR_GRAY: [u8; 3] = [156, 161, 170];
 const TOOLTIP_COLOR_AFFIX_ACTIVE: [u8; 3] = [130, 214, 165];
 const TOOLTIP_COLOR_DESC: [u8; 3] = [210, 200, 170];
@@ -676,6 +677,32 @@ fn append_book_mastery(lines: &mut Vec<TooltipLine>, input: &ItemTooltipInput<'_
         }
     }
 }
+
+fn format_item_expiry_utc(ts: u32) -> Option<String> {
+    if ts == 0 || ts > i32::MAX as u32 {
+        return None;
+    }
+
+    // Howard Hinnant's civil_from_days uses a March-based Gregorian year.
+    let days = ts / 86_400 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 {
+        march_month + 3
+    } else {
+        march_month - 9
+    };
+    let year = year_of_era + era * 400 + u32::from(month <= 2);
+    let hour = ts % 86_400 / 3_600;
+
+    Some(format!("Có hiệu lực đến {year}-{month}-{day} {hour} giờ"))
+}
+
 fn append_affixes_and_suit(
     lines: &mut Vec<TooltipLine>,
     input: &ItemTooltipInput<'_>,
@@ -698,13 +725,9 @@ fn append_affixes_and_suit(
         }
     }
     if resolved.has_expire_flag {
-        // Legacy expiry date format string is not yet anchored in docs/evidence/item-tooltip-formatting.md.
-        // TODO(FEAT-14-15): verify exact legacy expiry formatting at 0x004b6f60.
-        if let Some(ts) = resolved.expire_time {
-            lines.push(TooltipLine::solid(
-                format!("Hết hạn: {ts}"),
-                TOOLTIP_COLOR_UNMET,
-            ));
+        // Stage 1 Meta expiry branch (z_unpacked.exe 0x004b72f2..0x004b73b7, 0x9130a8).
+        if let Some(text) = resolved.expire_time.and_then(format_item_expiry_utc) {
+            lines.push(TooltipLine::solid(text, TOOLTIP_COLOR_RED1));
         }
     }
 }

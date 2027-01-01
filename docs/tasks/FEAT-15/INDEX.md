@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 170 | 169 | 0 | 1 |
+| 170 | 170 | 0 | 0 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -175,4 +175,4 @@
 | [TASK-15-50-03](Task-15-50-03.md) | Wire `.3e` Preview Render Pass for `WndEffect` & `RolePreviewRenderer::cached_effects` | [x] Completed | — |
 | [TASK-15-50-05](Task-15-50-05.md) | Wire `KUiSysMsgCentre` Banked `LevelUp` Producer, Click-Confirm Dispatch & Expiry Dedup | [x] Completed | — |
 | [TASK-15-50-07](Task-15-50-07.md) | Add `KUiInformation2` (`0x9e4a_9744`) & `KUiMsgSel` (`0xd7a9_5ff2`) to `can_open_ib_shop` Mutual-Exclusion Guard | [x] Completed | — |
-| [TASK-15-50-14](Task-15-50-14.md) | Match Legacy Item Tooltip Expiry Formatting (`0x004b72f2..0x004b73b7`, `0x9130a8`) | [ ] Planned | — |
+| [TASK-15-50-14](Task-15-50-14.md) | Match Legacy Item Tooltip Expiry Formatting (`0x004b72f2..0x004b73b7`, `0x9130a8`) | [x] Completed | — |
