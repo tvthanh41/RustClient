@@ -23,10 +23,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use jx2_render::text::{build_glyph_atlas, emit_text_vertices, GlyphAtlas};
+use jx2_render::text::{build_glyph_atlas, emit_text_vertices_with_fallback, GlyphAtlas};
 use jx2_text::{
-    layout_with_inline_pics, AdvanceMode, AsfMeasurer, FontSet, Rgba8, RichText, TextContext,
-    TextLayout,
+    layout_with_inline_pics, AdvanceMode, AsfMeasurer, FallbackFont, FontSet, Rgba8, RichText,
+    SystemFallbackFont, TextContext, TextLayout,
 };
 
 use crate::geometry::RectI;
@@ -151,9 +151,11 @@ pub struct UiRenderer {
     sampler: wgpu::Sampler,
     sprite_texture: wgpu::Texture,
     sprite_bind_group: wgpu::BindGroup,
+    glyph_texture: wgpu::Texture,
     glyph_bind_group: wgpu::BindGroup,
     external_bind_groups: HashMap<ExternalTextureId, wgpu::BindGroup>,
     glyph_atlas: GlyphAtlas,
+    fallback: Box<dyn FallbackFont>,
     fonts: FontSet,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
@@ -252,16 +254,14 @@ impl UiRenderer {
             "jx2_ui_sprite_bg",
         );
 
-        let glyph_bind_group = {
-            let glyph_texture = upload_glyph_rgba(device, queue, &glyph_atlas);
-            make_texture_bind_group(
-                device,
-                &texture_layout,
-                &sampler,
-                &glyph_texture,
-                "jx2_ui_glyph_bg",
-            )
-        };
+        let glyph_texture = upload_glyph_rgba(device, queue, &glyph_atlas);
+        let glyph_bind_group = make_texture_bind_group(
+            device,
+            &texture_layout,
+            &sampler,
+            &glyph_texture,
+            "jx2_ui_glyph_bg",
+        );
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("jx2_ui_pipeline_layout"),
@@ -336,9 +336,11 @@ impl UiRenderer {
             sampler,
             sprite_texture,
             sprite_bind_group,
+            glyph_texture,
             glyph_bind_group,
             external_bind_groups: HashMap::new(),
             glyph_atlas,
+            fallback: SystemFallbackFont::default_or_none(),
             fonts: fonts.clone(),
             vertex_buffer,
             vertex_capacity,
@@ -482,12 +484,13 @@ impl UiRenderer {
 
         let dy = rich_text_vertical_offset(cmd.rect, cmd.v_align, laid_out.height);
 
-        emit_text_vertices(
-            &self.glyph_atlas,
+        emit_text_vertices_with_fallback(
+            &mut self.glyph_atlas,
             rich,
             laid_out,
             [cmd.rect.x as f32, cmd.rect.y as f32 + dy],
             font_height,
+            self.fallback.as_ref(),
             |vertex| {
                 vertices.push(UiVertex {
                     pos: vertex.pos,
@@ -659,6 +662,9 @@ impl UiRenderer {
         let mut vertices = std::mem::take(&mut self.scratch_vertices);
         let mut batches = std::mem::take(&mut self.scratch_batches);
         let mut stats = self.build_batches_into(draw_list, atlas, &mut vertices, &mut batches);
+        if self.glyph_atlas.take_fallback_dirty() {
+            write_glyph_pixels(queue, &self.glyph_texture, &self.glyph_atlas);
+        }
 
         if vertices.is_empty() {
             if let Some(color) = clear {
@@ -904,22 +910,11 @@ fn upload_glyph_rgba(
     queue: &wgpu::Queue,
     glyph_atlas: &GlyphAtlas,
 ) -> wgpu::Texture {
-    let width = glyph_atlas.width().max(1);
-    let height = glyph_atlas.height().max(1);
-    let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
-    for (index, alpha) in glyph_atlas.pixels().iter().enumerate() {
-        let base = index * 4;
-        pixels[base] = 255;
-        pixels[base + 1] = 255;
-        pixels[base + 2] = 255;
-        pixels[base + 3] = *alpha;
-    }
-
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("jx2_ui_glyph_atlas"),
         size: wgpu::Extent3d {
-            width,
-            height,
+            width: glyph_atlas.width().max(1),
+            height: glyph_atlas.height().max(1),
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -929,9 +924,19 @@ fn upload_glyph_rgba(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    write_glyph_pixels(queue, &texture, glyph_atlas);
+    texture
+}
+
+fn write_glyph_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, glyph_atlas: &GlyphAtlas) {
+    let size = texture.size();
+    let mut pixels = Vec::with_capacity(glyph_atlas.pixels().len() * 4);
+    for &alpha in glyph_atlas.pixels() {
+        pixels.extend_from_slice(&[255, 255, 255, alpha]);
+    }
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
-            texture: &texture,
+            texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
@@ -939,16 +944,11 @@ fn upload_glyph_rgba(
         &pixels,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
+            bytes_per_row: Some(size.width * 4),
+            rows_per_image: Some(size.height),
         },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        size,
     );
-    texture
 }
 
 /// Co UV của khung đầy đủ theo một vùng nguồn con (px trong sprite).

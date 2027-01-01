@@ -392,8 +392,9 @@ fn resolve_glyph_slot_with_fallback(
     }
     if let Some(byte) = jx2_text::char_to_tcvn3(ch) {
         let key_code = u16::from(byte);
-        let slot = atlas.slot(font_height, key_code)?;
-        return Some((slot, Some(key_code)));
+        if let Some(slot) = atlas.slot(font_height, key_code) {
+            return Some((slot, Some(key_code)));
+        }
     }
     let slot = atlas.ensure_fallback_glyph(font_height, code, fallback)?;
     Some((slot, None))
@@ -868,5 +869,70 @@ impl TextRenderer {
         queue.submit(std::iter::once(encoder.finish()));
 
         missing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_text::{
+        layout, AdvanceMode, AsfAlphaMode, AsfFont, AsfMeasurer, GlyphBitmap, LayoutOptions,
+        TextContext,
+    };
+
+    struct VietnameseFallback;
+
+    impl FallbackFont for VietnameseFallback {
+        fn glyph(&self, code: u32) -> Option<GlyphBitmap> {
+            (code == u32::from('ệ')).then(|| GlyphBitmap {
+                width: 2,
+                height: 2,
+                alpha: vec![255; 4],
+                border: Vec::new(),
+            })
+        }
+
+        fn advance(&self, _code: u32) -> Option<f32> {
+            None
+        }
+
+        fn name(&self) -> &str {
+            "Vietnamese test fallback"
+        }
+    }
+
+    #[test]
+    fn emit_text_vertices_uses_fallback_for_missing_tcvn3_glyph() {
+        const FONT_HEIGHT: u16 = 12;
+        let tcvn3 = jx2_text::char_to_tcvn3('ệ').expect("Vietnamese TCVN3 byte");
+        let glyph_count = u32::from(tcvn3) + 1;
+        let mut asf = Vec::from(*b"ASF\0");
+        asf.extend_from_slice(&0u32.to_le_bytes());
+        asf.extend_from_slice(&glyph_count.to_le_bytes());
+        asf.extend_from_slice(&FONT_HEIGHT.to_le_bytes());
+        asf.extend_from_slice(&FONT_HEIGHT.to_le_bytes());
+        asf.resize(asf.len() + glyph_count as usize * 4, 0);
+        let fonts = FontSet::from_fonts(vec![AsfFont::parse(&asf, AsfAlphaMode::Exact).unwrap()]);
+        let font = fonts.by_height(FONT_HEIGHT).unwrap();
+        let mut atlas = build_glyph_atlas(&fonts).unwrap();
+        assert!(atlas.slot(FONT_HEIGHT, u16::from(tcvn3)).is_none());
+
+        let rich = RichText::parse("ệ", &TextContext::default());
+        let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
+        let laid_out = layout(&rich, &measurer, &LayoutOptions::default());
+        let mut vertices = Vec::new();
+        let missing = emit_text_vertices_with_fallback(
+            &mut atlas,
+            &rich,
+            &laid_out,
+            [0.0, 0.0],
+            FONT_HEIGHT,
+            &VietnameseFallback,
+            |vertex| vertices.push(vertex),
+        );
+
+        assert_eq!(missing, 0);
+        assert_eq!(vertices.len(), 6);
+        assert!(atlas.take_fallback_dirty());
     }
 }
