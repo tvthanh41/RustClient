@@ -370,7 +370,7 @@ impl ScreenHost {
     }
 
     fn sync_sys_msg_centre(&mut self, now_ms: u32) {
-        let (party_inv, trade_inv, mail_badge) = {
+        let (party_inv, trade_inv, mail_badge, banked_levels) = {
             let Some(world) = self.world.as_mut() else {
                 return;
             };
@@ -414,7 +414,12 @@ impl ScreenHost {
                 world_huds::SysMsgCategory::Other,
                 mail_badge.as_ref().map(|(k, _)| *k),
             );
-            (p, t, mail_badge)
+            let banked_levels = role_status_hud::compute_banked_exp_progress(&world.sim.session).0;
+            world.sim.sys_msg_centre.retain_live_source(
+                SysMsgCategory::LevelUp,
+                (banked_levels > 0).then_some(u64::from(banked_levels)),
+            );
+            (p, t, mail_badge, banked_levels)
         };
         if let Some((id, name)) = party_inv {
             self.push_sys_msg(
@@ -435,7 +440,15 @@ impl ScreenHost {
         if let Some((key, preview)) = mail_badge {
             self.push_sys_msg(world_huds::SysMsgCategory::Other, key, preview, now_ms);
         }
-        // TODO(FEAT-15-30-03): wire FriendRequest (FriendListStore incoming queue) and LevelUp (TASK-15-28-01 banked level-up).
+        if banked_levels > 0 {
+            self.push_sys_msg(
+                SysMsgCategory::LevelUp,
+                u64::from(banked_levels),
+                format!("Level up available ({banked_levels})"),
+                now_ms,
+            );
+        }
+        // TODO(FEAT-15-50-05): FriendRequest incoming queue requires S2C 0x3e producer (not yet in FriendListStore).
         if let (Some(w), Some(s)) = (
             self.world.as_ref(),
             self.shell

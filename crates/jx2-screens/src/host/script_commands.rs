@@ -282,7 +282,7 @@ impl ScreenHost {
         self.drain_shortcut_runtime_outputs();
     }
 
-    fn apply_open_window_command(
+    pub(super) fn apply_open_window_command(
         &mut self,
         target: &str,
         args: &[String],

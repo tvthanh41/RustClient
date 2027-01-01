@@ -98,11 +98,14 @@ impl SysMsgCentreState {
                 e.expires_after_ms
                     .is_some_and(|ttl| now_ms.saturating_sub(e.created_ms) >= ttl)
             }) {
-                // A live invite remains in the session after its notification expires.
+                // Session-backed notices need to stay dismissed while their source remains live.
                 if let Some(entry) = slot.take() {
                     if matches!(
                         entry.category,
-                        SysMsgCategory::PartyInvite | SysMsgCategory::TradeInvite
+                        SysMsgCategory::PartyInvite
+                            | SysMsgCategory::TradeInvite
+                            | SysMsgCategory::Other
+                            | SysMsgCategory::LevelUp
                     ) {
                         self.dismissed_keys
                             .insert((entry.category, entry.dedup_key));

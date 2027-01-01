@@ -189,7 +189,7 @@ impl MailUiState {
         self.compose_copper = copper;
     }
 
-    fn is_own_screen_hash(hash: u32) -> bool {
+    pub(super) fn is_own_screen_hash(hash: u32) -> bool {
         matches!(
             hash,
             LEGACY_POST_OFFICE_FRAME_HASH
