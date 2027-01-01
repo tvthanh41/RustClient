@@ -171,3 +171,20 @@
 | [TASK-15-48-04](Task-15-48-04.md) | Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal (`Origin: R-18A`) | [x] Completed | [TASK-15-48-03](Task-15-48-03.md) |
 | [TASK-15-48-05](Task-15-48-05.md) | Guard `KUiLoading` Map-Transition Overlay Against Missing VFS & `VfsFailure` (`Origin: TASK-15-48-02`) | [x] Completed | [TASK-15-48-02](Task-15-48-02.md) |
 | [TASK-15-49-01](Task-15-49-01.md) | Fix `ComposeItem` Recipe Selection, Overlapping Text, Item Icons & Vietnamese Labels | [x] Completed | — |
+| [TASK-15-50-01](Task-15-50-01.md) | Switch `AutoAlignAxis` Type-2 Scaling to Legacy Discrete Table (`0x008fbaf8`) | [ ] Planned | — |
+| [TASK-15-50-02](Task-15-50-02.md) | Expand `startup_fonts()` Fallback Coverage & OS Font Fallback When `font.pak` Is Absent | [ ] Planned | — |
+| [TASK-15-50-03](Task-15-50-03.md) | Wire `.3e` Render Pass for `WndEffect` / `RolePreviewRenderer::cached_effects` | [ ] Planned | — |
+| [TASK-15-50-04](Task-15-50-04.md) | Implement Dedicated `Behavior` & Draw Emission for `KWndChessBoard` and `KWndChessInfo` | [ ] Planned | — |
+| [TASK-15-50-05](Task-15-50-05.md) | Wire `KUiSysMsgCentre` Confirm Hooks & Queues (`FriendRequest`, `LevelUp`, `QuestNotice`, `GuildNotice`, `Other`/Mail) | [ ] Planned | — |
+| [TASK-15-50-06](Task-15-50-06.md) | Render `Btn3V3` `mm:ss` Countdown on `KUiNoticeFuncZone` | [ ] Planned | — |
+| [TASK-15-50-07](Task-15-50-07.md) | Add `KUiInformation2` & Roll/Loot Hashes to `can_open_ib_shop` Mutual-Exclusion Guard | [ ] Planned | — |
+| [TASK-15-50-08](Task-15-50-08.md) | Wire S2C Yinpiao Balance Sync into `KUiTrade` & `KUiIbFrame` | [ ] Planned | — |
+| [TASK-15-50-09](Task-15-50-09.md) | Wire `KUiItemLockOp` `BtnLock` Cursor Mode & `BtnViewLockItem` (`C2S 0x54` `0x0d`/`0x0e`) | [ ] Planned | — |
+| [TASK-15-50-10](Task-15-50-10.md) | Enable & Wire `KUiStoreBox` `BtnSortOut` Storage Sort (`U-3`) | [ ] Planned | — |
+| [TASK-15-50-11](Task-15-50-11.md) | Wire Server-Acked `WeaponEffectActive` & `.3e` Glow in `KUiBattleFieldInfo` | [ ] Planned | [TASK-15-50-03](Task-15-50-03.md) |
+| [TASK-15-50-12](Task-15-50-12.md) | Populate `KUiNewGather` Per-Map Drop Weights via `OperationRequest(0x80)` (`U-22-109-2`) | [ ] Planned | — |
+| [TASK-15-50-13](Task-15-50-13.md) | Wire World Map Locus Filter Options (`SCRIPT_WORLD_MAP_OPTION_1..3`) | [ ] Planned | — |
+| [TASK-15-50-14](Task-15-50-14.md) | Verify & Match Legacy Item Tooltip Expiry Formatting (`0x004b6f60`) | [ ] Planned | — |
+| [TASK-15-50-15](Task-15-50-15.md) | Implement PAK-Backed `KUiStrengthRank` (`0xeee4_eec9` / `0xc815_a842`) & Wire `KUiRoleStatus::BtnRank` | [ ] Planned | — |
+| [TASK-15-50-16](Task-15-50-16.md) | Implement PAK-Backed `KUiJbz` (`\ui\第三版\jbz.ini`, `0xa6b2_5939` — Tụ Bảo Trai) | [ ] Planned | — |
+| [TASK-15-50-17](Task-15-50-17.md) | Implement PAK-Backed `KUiFloatMsgWnd` (`0xc754_fae4`) & `KUiInformationTimeCount` (`0x9bfd_2164` / `0x874e_3551`) | [ ] Planned | — |
