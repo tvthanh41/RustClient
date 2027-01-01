@@ -168,3 +168,9 @@ Verified item expiry formatting branch in Stage 1 Meta (`0x004b6f60`, sub-branch
 - **Format string (`0x9130a8`):** TCVN3 bytes `43 e3 20 68 69 d6 75 20 6c f9 63 20 ae d5 6e 20 25 64 2d 25 64 2d 25 64 20 25 64 20 67 69 ea 00` = `"Có hiệu lực đến %d-%d-%d %d giờ"`, formatted (unpadded `%d`) with `(tm_year + 1900 [0x76c], tm_mon + 1, tm_mday, tm_hour)`.
 - **Note:** `0x004b6f60` is Stage 1 Meta (not `KItem::GetDesc` at `0x004b4230`).
 - **Used by:** [TASK-15-50-14](../tasks/FEAT-15/Task-15-50-14.md)
+
+## 2027-01-01 — TASK-15-50-14: Durability assertion scope
+
+The preflight sweep flagged `[235, 90, 90]` in two assertions outside `item_tooltip_tests.rs`, at `crates/jx2-ui/src/item_screen/tests.rs:501` and `:718`. Both assert the color of the durability line `Độ bền: 0/200`. The executor paused for clarification under the task's STOP clause.
+
+The options were to stop on any match for the RGB value or proceed if the assertions covered a different tooltip field. The coordinator chose to proceed and retain both durability assertions because the STOP clause protects assertions about the old expiry line. Durability and expiry have independent color requirements.
