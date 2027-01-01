@@ -620,7 +620,7 @@ impl Default for IbShopUiState {
 }
 
 /// Legacy `CanOpenIbShop` (`z_unpacked.exe 0x0066c0c0..0x0066c127`).
-/// See `docs/evidence/ibshop-end-to-end-parity.md` §3.1.
+/// See `docs/evidence/ibshop-end-to-end-parity.md` §3.1 and the 2027-01-01 addendum.
 pub(crate) fn can_open_ib_shop(shell: &DawnUiShell, session: &GameSession) -> bool {
     let blocked_by_screen = shell.screens().iter().any(|s| {
         jx2_ui::is_f4_screen_hash(s.hash)
@@ -628,11 +628,12 @@ pub(crate) fn can_open_ib_shop(shell: &DawnUiShell, session: &GameSession) -> bo
             || crate::host::storage::is_storage_panel_hash(s.hash)
             || crate::host::stall::is_stall_manage_hash(s.hash)
             || crate::host::stall::is_stall_buy_hash(s.hash)
+            || crate::npc_dialog_panel::is_npc_msg_sel_hash(s.hash)
+            || s.hash == crate::npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH
             || matches!(
                 s.hash,
                 crate::host::bounty::LEGACY_DICE_HASH | crate::host::bounty::LEGACY_DICE_FRAME_HASH
             )
-        // TODO(FEAT-15-44): add KUiInformation2 (提示2.ini) & Roll/Loot (滚动选择界面.ini) hashes once wired.
     });
     if blocked_by_screen {
         return false;
@@ -2172,6 +2173,59 @@ mod tests {
         assert!(session.feed_network_frame(&bytes));
         assert_eq!(session.local_ib_gold_coin(), amount);
         let _ = session.drain_outbound_packets();
+    }
+
+    #[test]
+    fn can_open_ib_shop_blocked_when_information2_or_msg_sel_open() {
+        use crate::npc_dialog_panel::{
+            LEGACY_NPC_MSG_SEL_HASH, LEGACY_NPC_TALK_INFO2_HASH, NPC_MSG_SEL_HASH,
+        };
+
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            vfs.add_package(PakArchive::open(pak_path).expect("open pak"));
+        }
+        let session = GameSession::new(WorldSimulation::new(Arc::new(vfs)).expect("sim"));
+
+        let hashes = [
+            LEGACY_NPC_TALK_INFO2_HASH,
+            LEGACY_NPC_MSG_SEL_HASH,
+            NPC_MSG_SEL_HASH,
+        ];
+        let docs = hashes
+            .into_iter()
+            .map(|hash| {
+                parse_layout(
+                    b"[Main]\n._WndType=WndWindow\nWidth=100\nHeight=100\n",
+                    hash,
+                )
+            })
+            .collect();
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+
+        assert!(can_open_ib_shop(&shell, &session));
+        for hash in hashes {
+            assert!(shell.open_modal(hash), "failed to open {hash:#010x}");
+            assert!(
+                !can_open_ib_shop(&shell, &session),
+                "{hash:#010x} must block IBShop"
+            );
+            assert_eq!(shell.close_top(), Some(hash));
+            assert!(can_open_ib_shop(&shell, &session));
+        }
     }
 
     #[test]
