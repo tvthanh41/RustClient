@@ -131,3 +131,13 @@ The disk-only help fixture returned `None` from `WorldSimulation::new` even with
 A `git grep -inE '0x4A58_3731|0x5d92_10a2' -- crates` sweep identified two additional isolated loaders. The F4 and interactive bar click tests now register the shipped simple and detailed layouts respectively and assert the specific destination hash. Loading just those documents preserves the tests' isolated UI stacks. Entering a full world would introduce unrelated HUDs into their hit tests. Normalization is verified in `host::help` and production loading in `system_huds_parity_tests`.
 
 Only trusteeship has a status destination (`txtSomeInfo`) in these bindings. Retaining the old shared overlay messages would display a submitted activation code in trusteeship when switching panels. Keep `status_line` scoped to trusteeship, preserve CD-key packet behavior, and omit the old overlay feedback instead of inventing a CD-key status widget.
+
+## Addendum (2027-01-01 — Task Review)
+
+Correction to §3 #9 (`KUiStateChess`). **Confidence:** observed (`z_unpacked.exe` disassembly + `jx2_vfs::hash_bytes` check against shipped PAKs).
+
+- `0x3fe8_b771` (`ui.pak`, 2,614 B) is an unrelated rich-text UI INI (`"Ta là nội dung chính"`, `<embedpic>`), **not** `KUiStateChess` (confirmed by `crates/jx2-ui/tests/real_ui_pak_tests.rs:148-187`, `widgets_real_tests.rs:217-245`, `shell_tests.rs:25`, and `crates/jx2-text/tests/tcvn3_tests.rs:232`).
+- Disassembly of `KUiStateChess::Initialize` (`z_unpacked.exe 0x006a2fc0..0x006a3065`) appends `0x00890b78` (`山河社稷图.ini`, GBK); exact hash of `\ui\第三版\山河社稷图.ini` is **`0x6135_72f2`** (present in `ui.pak` 13,632 B and `update_c.pak` 13,673 B).
+- `KUiStateChess::LoadScheme` (`0x006a2d10..0x006a2e60`) initializes `ImgMain`, `ChessDaily` (`KWndChessBoard`), `BtnClose`, and `[Settings]` (`MsgPrize`, `Msg_%d`).
+- `KWndChessBoard::Init` (`0x00762fad..0x00763140`) delegates to `KWndImage::Init` (`0x00690ed0`) and composes child widgets (`ImgBoard`, `WndChessInfo`, `BgInfo`, `ImgPiece`, `BtnDice`, `MdlDice`, `TxtRound`, `TxtTipMsg`, `TxtTipPrize`, `TxtPrizeExp`, `TxtBagCout`, `TxtPrizeEx`, `TxtPrizeCountEx`).
+- **Used by:** [R-21](../tasks/RESEARCH/R-21.md)

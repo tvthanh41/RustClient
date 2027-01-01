@@ -69,3 +69,10 @@ Re-verification against `docs/evidence/party-marriage-master-interaction-contrac
 - **`UI-HUD-07` (`KUiTeamOverview` click context menu) -> `FALSE_POSITIVE` (refuted by legacy binary):** `KUiTeamOverview::WndProc` (`z_unpacked.exe 0x0067d460..0x0067d570`) has **no** right-click context menu branch (only LeftClick whisper + Ctrl+LeftClick target). `crates/jx2-screens/src/host/party/hud_menu.rs` is orphaned dead code (`U-24-1`), not a missing legacy feature. No parity wiring task is created.
 - **`UI-HUD-16` (`KUiSysMsgCentre` confirm hooks) -> `VALID` (`TASK-15-50-05`):** Confirmed at `input_pre_shell.rs:962-963` (`_ => {}`) and `world_panel_sync.rs:436-438` (notably `mail_badge` already pushes `SysMsgCategory::Other`, which currently no-ops on click).
 - **`UI-HUD-21` (`KUiNoticeFuncZone` `Btn3V3` `mm:ss` countdown) -> `VALID` (`TASK-15-50-06`):** Confirmed at `world_huds.rs:1172` (`TODO(FEAT-15-29-02)`).
+
+## Addendum (2027-01-01 — Task Review)
+
+Independent code/binary review refines `UI-HUD-16` and `UI-HUD-21`:
+
+- **`UI-HUD-16` (`TASK-15-50-05` refined):** Actual symbols are `ScreenHost::sync_sys_msg_centre` (`crates/jx2-screens/src/host/world_panel_sync.rs:369`) and `ScreenHost::input_pre_shell` (`crates/jx2-screens/src/host/input_pre_shell.rs:4`). Banked `LevelUp` (`role_status_hud::compute_banked_exp_progress`), click-confirm open-not-toggle arms, and `SysMsgCentreState::expire` (`crates/jx2-screens/src/host/world_huds.rs:103-110`) dedup for `Other`/`LevelUp` are actionable now. `FriendRequest` incoming queue does not exist on `FriendListStore` (`S2C 0x3e`) and remains deferred.
+- **`UI-HUD-21` (`TASK-15-50-06` moved to `R-20`):** `U-HUD-1` (`OperationRequest(0xc6)` & backing S2C producer) remains unresolved (`S2C 0xaa` undecoded). In addition, `KUiNoticeFuncZone::PaintWindow` (`z_unpacked.exe 0x0066b770..0x0066b855`) renders `"%02d:%02d"` (`0x0088df34`) in yellow (`0xffffff00`, border `0xffff8001`) via `OutputText` at `(btn_x - 41, btn_y + 5)`, not by mutating `Btn3V3`'s `$Label`.

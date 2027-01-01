@@ -152,3 +152,19 @@ The existing `inventory_hover_and_drop_use_the_rendered_cell` integration test f
 The test now derives the visibility boundary from `DEFAULT_TOOLTIP_DELAY_MS` and checks the frame immediately before it and the frame at it. Using literal timestamps of 499 and 500 ms would duplicate the configured delay. Restoring the former runtime delay would conflict with the documented hover timing.
 
 The same test exercises the installed recycle table through the inventory draw path. The unmatched item now displays a gray `Tách` token beneath its unidentified title. The test checks both rows against the background and clipping rectangle. The 96 px width includes the current 6 px padding on each side of the 84 px title, and the two 12 px rows plus vertical padding give a 30 px height.
+
+## Addendum (2027-01-01 — Task Review)
+
+Verified item expiry formatting branch in Stage 1 Meta (`0x004b6f60`, sub-branch `0x004b72f2..0x004b73b7`, `z_unpacked.exe` 19,681,280 bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`). **Confidence:** observed.
+
+- **Reproduce:**
+  - `objdump -d -M intel --start-address=0x004b72f2 --stop-address=0x004b73c0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - `objdump -d -M intel --start-address=0x004b74c0 --stop-address=0x004b74e0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - `objdump -s --start-address=0x873b90 --stop-address=0x873bc8 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - `objdump -s --start-address=0x9130a8 --stop-address=0x9130c8 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+- **Guard:** `cmp DWORD PTR [eax+0x4e0], 0; jle 0x4b73b7` (`expire_time as i32 > 0`; `0` and values with sign bit set are skipped).
+- **Calendar conversion:** sign-extends `[item+0x4e0]` (`cdq`) to 64-bit `time_t` and calls `0x4b74c0` (`call DWORD PTR ds:0x85f5a8` -> `_localtime64`).
+- **Color tags:** prefix `0x873b98` = `"\n<color=Red1>"`, suffix `0x873ba8` = `"<color>\n"` (`Red1` = `Rgba8::rgb(255, 170, 144)` in `crates/jx2-text/src/rich_text/palette.rs:59`).
+- **Format string (`0x9130a8`):** TCVN3 bytes `43 e3 20 68 69 d6 75 20 6c f9 63 20 ae d5 6e 20 25 64 2d 25 64 2d 25 64 20 25 64 20 67 69 ea 00` = `"Có hiệu lực đến %d-%d-%d %d giờ"`, formatted (unpadded `%d`) with `(tm_year + 1900 [0x76c], tm_mon + 1, tm_mday, tm_hour)`.
+- **Note:** `0x004b6f60` is Stage 1 Meta (not `KItem::GetDesc` at `0x004b4230`).
+- **Used by:** [TASK-15-50-14](../tasks/FEAT-15/Task-15-50-14.md)

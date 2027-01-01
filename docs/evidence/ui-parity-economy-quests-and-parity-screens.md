@@ -141,3 +141,20 @@ Re-verification against `HEAD 0a38f025`, `docs/evidence/legacy-pak-ui-replacemen
   - `UI-MIS-02` (`KUiCityManager`) -> **`OUT_OF_SCOPE_OR_OBSOLETE`** (`城市管理界面.ini` has 0 hits in all 15 PAKs + loose disk, `guild-tong-city-melee-salary-contract.md:82`).
   - **4 Active PAK-Backed `MISSING` Screens (`VALID`):** `UI-MIS-21` `KUiStrengthRank` (`0xeee4_eec9`/`0xc815_a842` in `ui.pak`, toggled by `KUiRoleStatus::BtnRank` `0x0067fb9e` -> `TASK-15-50-15`), `UI-MIS-10` `KUiJbz` (`\ui\第三版\jbz.ini` `0xa6b2_5939` in `ui.pak`, Tụ Bảo Trai -> `TASK-15-50-16`), and `UI-MIS-04` `KUiFloatMsgWnd` (`0xc754_fae4`) + `UI-MIS-09` `KUiInformationTimeCount` (`0x9bfd_2164`/`0x874e_3551` in `ui.pak` -> `TASK-15-50-17`).
   - Remaining 18 `UI-MIS-*` classes have no verified 2021 PAK INI or active caller and remain dormant until observed.
+
+## Addendum (2027-01-01 — Task Review)
+
+Independent code/binary review refines economy, parity, and missing-screen allocations:
+
+- **`UI-ECO-09` (`TASK-15-50-07` updated):** `0x0070c270` (`\ui\第三版\滚动选择界面.ini`) is `KUiMsgSel` (`crate::npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH = 0xd7a9_5ff2` / `is_npc_msg_sel_hash`), not "Roll/Loot"; `KUiInformation2` is `crate::npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH` (`0x9e4a_9744`). See `docs/evidence/ibshop-end-to-end-parity.md` Addendum (2027-01-01 — Task Review).
+- **Moved to `R-19`:**
+  - `UI-ECO-05` / `UI-ECO-08` (`TASK-15-50-08`): `U-IB-1` / `U-1` has 0 S2C writers to `KPlayer+0x6684/+0x6688` in `z_unpacked.exe`; `trade.rs:279-294, 394-439` (`sync_yinpiao_row`) is already wired; `ib_shop.rs:1984` targets `KUiSilverPad` (`0x8a8b_42ee`), and `IbShopState::{little_yinpiao, big_yinpiao}` (`crates/jx2-app/src/shop.rs:1093-1096`) is also hardcoded to `0`.
+  - `UI-ECO-01` (`TASK-15-50-10`): `StorageSessionState::plan_storage_sort` (`crates/jx2-app/src/storage.rs:415-425`) already implements multi-step `C2S 0x25` planning (`0x005047e0`, 0 prod callers); `KUiStoreBox::OnSortOut` (`0x006fecb0`) page-vs-room & prompt behavior is unverified.
+  - `UI-PAR-04` (`TASK-15-50-12`): `U-22-109-2` (`OperationRequest(0x80)` and `skill_*_gather_list.ini` `Idx_%d -> (G,D,P)`) is unverified and may be client-local (`jx2-item/src/craft.rs`) rather than networked.
+- **Moved to `R-20`:**
+  - `UI-PAR-01` (`TASK-15-50-11`): `U-1` (`0x00644280` `0x37/0x39/0x3a`) is unverified and conflicts with `OperationRequest(0x37)` = `KUiOfflineTrade`; 3D `.3e` weapon glow belongs to `crates/jx2-world/src/render_bridge/cosmetics.rs:299`, not `battlefield.rs` / `role_preview.rs`.
+  - `UI-PAR-05` (`TASK-15-50-13`): `0xbeade0c7` sprites `寻路设置.spr` + `对勾_无有a.spr` indicate 3 pathfinding checkboxes, not a locus-filter dropdown; requires INI and `KUiWorldmap::WndProc` (`0x70eb48..0x711f41`) RE.
+- **Moved to `R-21`:**
+  - `UI-MIS-21` (`TASK-15-50-15`): `BtnRank` currently opens `LEGACY_XVX_RANK_HASH` (`0x23ea_02ba`), locked by `crates/jx2-screens/tests/role_status_parity_tests.rs:819-827`; 0 INI widget / rank opcode specs exist.
+  - `UI-MIS-10` (`TASK-15-50-16`): `Lua Open("JbzBox")` (`0x3f`, `0x0064be9a -> 0x00649890 -> 0x006a0fb0`) constructs `KUiJbz` (`vt 0x00890a90`), currently misrouted to `OpenTarget::Storage` at `crates/jx2-screens/src/script_bridge.rs:339` and locked at `crates/jx2-screens/tests/parity_hooks_tests.rs:622`; 0 draw opcodes / INI widget inventory exist.
+  - `UI-MIS-04` / `UI-MIS-09` (`TASK-15-50-17`): 0 INI / widget / caller / opcode evidence exists (`update_c.pak` shadows `0x9bfd_2164`).

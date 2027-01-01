@@ -55,3 +55,10 @@
 Re-verification against `HEAD 0a38f025` confirms both findings with exact scope notes:
 - **`UI-CHR-08` -> `VALID` (`TASK-15-50-09`):** `crates/jx2-ui/src/item_screen/binding.rs:806-810` explicitly disables `BtnLock` (noting `0x0` shipped rect) and `BtnViewLockItem` (`TODO(FEAT-14-15-02)`), and `crates/jx2-screens/src/host/item_protection.rs:521` defers cursor-click item locking and `C2S 0x54` ops `0x0d/0x0e` (`U-2`).
 - **`UI-CHR-17` -> `VALID` (`TASK-15-50-14`):** `crates/jx2-ui/src/item_screen/tooltip.rs:700-709` prints raw `format!("Hết hạn: {ts}")` with `TODO(FEAT-14-15): verify exact legacy expiry formatting at 0x004b6f60`.
+
+## Addendum (2027-01-01 — Task Review)
+
+Independent code/binary review refines `UI-CHR-08` and `UI-CHR-17`:
+
+- **`UI-CHR-08` (`TASK-15-50-09` moved to `R-19`):** `C2S 0x54` ops `0x0d`/`0x0e` are already verified as `OP_ALT_UNLOCK_SESSION`/`OP_ALT_SET_PASSWORD` (`crates/jx2-protocol/src/item/inventory.rs:1049-1050`, `docs/evidence/bag-and-skill-screen-actions.md:161-202`), **not** per-item cursor lock. Cursor mode `0x01000000`, `CoreShell(0x85)` (`BtnViewLockItem`), and `BtnLock`'s `0x0` rect in `update_c.pak` (`0xb0809fc5`) require RE in `R-19`.
+- **`UI-CHR-17` (`TASK-15-50-14` unblocked):** Exact legacy expiry formatting verified at `z_unpacked.exe 0x004b72f2..0x004b73b7` / `0x9130a8` (Stage 1 Meta `0x004b6f60`, not `KItem::GetDesc` `0x004b4230`); see `docs/evidence/item-tooltip-formatting.md` Addendum (2027-01-01 — Task Review).

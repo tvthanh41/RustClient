@@ -258,3 +258,12 @@ Observed during [TASK-22-102B](../tasks/FEAT-22/Task-22-102B.md) with the origin
 
 - `crates/jx2-ui/src/render/draw_list/emit.rs:458` emits `rich.raw` for `WndRichText`. `crates/jx2-ui/src/render/renderer.rs:1002` parses the markup later in `styled_rich_text`. Promoting `txtResult` alone therefore leaves tags in the draw command. The frame can use the same parser to emit colored runs before the draw list leaves the host. The presence of markup in an intermediate command alone does not establish what appears on screen.
 - `crates/jx2-app/src/shop.rs:1297–1323` clears old positions on a replacement `0x71`, but `resolve_item` falls back to the local catalog on a missing position. In the cart reconciliation fixture, replacing two items with one left `txtPage` at `1/2` when lookup used the catalog unconditionally. Positions beyond the replacement length must be discarded before lookup. Append packets retain earlier positions.
+
+## Addendum (2027-01-01 — Task Review)
+
+Correction to §3.1 (`can_open_ib_shop`, `z_unpacked.exe 0x0066c0c0..0x0066c127`). **Confidence:** observed.
+
+- `0x0066c0c0 -> 0x00650740` (`0xba7070`) is `KUiInformation2` (`\ui\第三版\提示2.ini`, Rust `crate::npc_dialog_panel::LEGACY_NPC_TALK_INFO2_HASH = 0x9e4a_9744`).
+- `0x0066c0ce -> 0x0070c270` (`ds:0xbd5e4c`) is **`KUiMsgSel`** (`\ui\第三版\滚动选择界面.ini`, Rust `crate::npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH = 0xd7a9_5ff2` / `is_npc_msg_sel_hash`), **not** "Roll/Loot UI" (previously mislabeled in §3.1).
+- Remaining 4 checks in `0x0066c0c0..0x0066c127` (`KUiStall` `0x6e3740`, `KUiShop` `0x6fa930`, `KUiStoreBox` `0x6fd800`, `KUiItem` `0x6c0a30`) are already checked in `can_open_ib_shop`.
+- **Used by:** [TASK-15-50-07](../tasks/FEAT-15/Task-15-50-07.md)
