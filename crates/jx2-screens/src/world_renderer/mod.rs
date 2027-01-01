@@ -40,13 +40,13 @@ const ISOMETRIC_DEPTH_RANGE: f32 = 50000.0;
 const MAX_TERRAIN_ATLAS_DIM: u32 = 8192;
 
 mod afterimage_shadow;
-mod cache;
+pub(crate) mod cache;
 mod environment;
 #[cfg(test)]
 mod tests;
 mod trails;
-mod vfx_3e;
-mod vfx_math;
+pub(crate) mod vfx_3e;
+pub(crate) mod vfx_math;
 
 #[cfg(test)]
 use afterimage_shadow::SHADOW_TEX_KEY_BASE;
@@ -59,7 +59,6 @@ use environment::{parse_missile_light_color, WEATHER_SNOW_TEX_KEY, WEATHER_TEX_K
 use trails::ActiveBladeTrailState;
 #[cfg(test)]
 use vfx_3e::MISSILE_BLUR_FALLBACK_TEX_KEY;
-use vfx_math::build_unit_quad_mesh;
 pub use vfx_math::{
     build_3e_socket_world_transform, build_3e_world_transform, resolve_sfx_virtual_path,
 };
@@ -121,9 +120,7 @@ pub struct WorldGpuRenderer {
     spr_frame_cache: LruCacheMap<(u32, usize), CachedSprFrame>,
     mesh_cache: LruCacheMap<u32, Option<Arc<MeshFile>>>,
     ani_cache: LruCacheMap<u32, Option<Arc<AnimationSetFile>>>,
-    unit_quad_mesh: Arc<MeshFile>,
-    unit_sphere_cache: HashMap<(u32, u32), Arc<MeshFile>>,
-    unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
+    primitives: vfx_3e::PrimitiveMeshes,
     type6_model_cache: LruCacheMap<(u32, u32), Model3D>,
     vfx_scene: SceneQueue,
     weather_table: Option<WeatherTable>,
@@ -184,9 +181,7 @@ impl WorldGpuRenderer {
             spr_frame_cache: LruCacheMap::new(SPR_FRAME_CACHE_CAP),
             mesh_cache: LruCacheMap::new(VFX_CACHE_CAP),
             ani_cache: LruCacheMap::new(VFX_CACHE_CAP),
-            unit_quad_mesh: Arc::new(build_unit_quad_mesh()),
-            unit_sphere_cache: HashMap::new(),
-            unit_cylinder_cache: HashMap::new(),
+            primitives: vfx_3e::PrimitiveMeshes::new(),
             type6_model_cache: LruCacheMap::new(VFX_CACHE_CAP),
             vfx_scene: SceneQueue::new(),
             weather_table: None,

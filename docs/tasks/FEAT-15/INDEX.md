@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 170 | 166 | 0 | 4 |
+| 170 | 167 | 0 | 3 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -172,7 +172,7 @@
 | [TASK-15-48-05](Task-15-48-05.md) | Guard `KUiLoading` Map-Transition Overlay Against Missing VFS & `VfsFailure` (`Origin: TASK-15-48-02`) | [x] Completed | [TASK-15-48-02](Task-15-48-02.md) |
 | [TASK-15-49-01](Task-15-49-01.md) | Fix `ComposeItem` Recipe Selection, Overlapping Text, Item Icons & Vietnamese Labels | [x] Completed | — |
 | [TASK-15-50-02](Task-15-50-02.md) | Fix `startup_fonts()` Printable ASCII Coverage (`32..=126`) & Wire OS Font Fallback in `TextRenderer` / `UiRenderer` | [x] Completed | — |
-| [TASK-15-50-03](Task-15-50-03.md) | Wire `.3e` Preview Render Pass for `WndEffect` & `RolePreviewRenderer::cached_effects` | [ ] Planned | — |
+| [TASK-15-50-03](Task-15-50-03.md) | Wire `.3e` Preview Render Pass for `WndEffect` & `RolePreviewRenderer::cached_effects` | [x] Completed | — |
 | [TASK-15-50-05](Task-15-50-05.md) | Wire `KUiSysMsgCentre` Banked `LevelUp` Producer, Click-Confirm Dispatch & Expiry Dedup | [ ] Planned | — |
 | [TASK-15-50-07](Task-15-50-07.md) | Add `KUiInformation2` (`0x9e4a_9744`) & `KUiMsgSel` (`0xd7a9_5ff2`) to `can_open_ib_shop` Mutual-Exclusion Guard | [ ] Planned | — |
 | [TASK-15-50-14](Task-15-50-14.md) | Match Legacy Item Tooltip Expiry Formatting (`0x004b72f2..0x004b73b7`, `0x9130a8`) | [ ] Planned | — |

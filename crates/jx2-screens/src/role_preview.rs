@@ -5,6 +5,8 @@
 //! (`RolePreviewTarget::CreateRole`) into any `wgpu::TextureView` and viewport rectangle.
 //! See `docs/evidence/role-select-wire-and-3d-preview.md` (§4 and Addendum §3).
 
+mod effects;
+use effects::{PreviewEffects, PreviewFrame};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -19,6 +21,8 @@ use jx2_render::{
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{decorate_effect_slot_key, mount_aura_decorate_key};
+
+const GROUND_EFFECT_KEY: &str = "3DEffect";
 
 /// VFS path to the legacy role preview resource INI.
 pub const ROLE_RESOURCE_INI_PATH: &str = r"\ui\common\role_resource.ini";
@@ -188,7 +192,7 @@ impl RoleResourceConfig {
                         cfg.role_detail_scale = v;
                     }
                 }
-            } else if current_section.eq_ignore_ascii_case("3DEffect") {
+            } else if current_section.eq_ignore_ascii_case(GROUND_EFFECT_KEY) {
                 if key.eq_ignore_ascii_case("File") {
                     cfg.ground_effect_file = val.to_string();
                 } else if key.eq_ignore_ascii_case("Height") {
@@ -450,6 +454,7 @@ pub struct RolePreviewRenderer {
     npc_res: Arc<NpcResRegistry>,
     cached_models: HashMap<(RolePreviewTarget, bool), Vec<Model3D>>,
     cached_model_sockets: HashMap<(RolePreviewTarget, bool), Vec<Option<&'static str>>>,
+    effects: PreviewEffects,
     cached_effects: HashMap<RolePreviewTarget, Vec<PreviewEffectDescriptor>>,
     missing_textures: HashSet<u32>,
 }
@@ -524,6 +529,7 @@ impl RolePreviewRenderer {
             npc_res,
             cached_models: HashMap::new(),
             cached_model_sockets: HashMap::new(),
+            effects: PreviewEffects::new(),
             cached_effects: HashMap::new(),
             missing_textures: HashSet::new(),
         }
@@ -632,7 +638,7 @@ impl RolePreviewRenderer {
                 1.0
             };
             effects.push(PreviewEffectDescriptor {
-                key: "3DEffect".into(),
+                key: GROUND_EFFECT_KEY.into(),
                 effect_path: path.into(),
                 slot_name: String::new(),
                 local_transform: decorate_trans_matrix(
@@ -706,7 +712,6 @@ impl RolePreviewRenderer {
                 self.load_target_models(device, queue, vfs, target, state.action_selected);
             self.cached_models.insert(cache_key.clone(), models);
             self.cached_model_sockets.insert(cache_key.clone(), sockets);
-            // TODO(FEAT-15-46-03): Render cached effects in a .3e pass.
             self.cached_effects
                 .insert(target.clone(), self.resolve_target_effects(target));
         }
@@ -797,6 +802,79 @@ impl RolePreviewRenderer {
             Some(scissor),
             clear_color,
         );
+
+        let Some(descriptors) = self.cached_effects.get(target).filter(|d| !d.is_empty()) else {
+            return;
+        };
+        let elapsed_ms = match target {
+            RolePreviewTarget::EffectPreview {
+                ani_speed_milli, ..
+            } => elapsed_ms * (*ani_speed_milli as f32 / 1000.0),
+            _ => elapsed_ms,
+        };
+        let viewport_size = (
+            viewport[2].round().max(1.0) as u32,
+            viewport[3].round().max(1.0) as u32,
+        );
+        let mut frame = PreviewFrame {
+            device,
+            queue,
+            vfs,
+            textures: &mut self.tex_cache,
+            elapsed_ms,
+            view_proj,
+            viewport_size,
+            ortho_world_height,
+        };
+        let mut scene = jx2_render::SceneQueue::new();
+        for (index, descriptor) in descriptors.iter().enumerate() {
+            // KUiSelPlayer positions the ring separately at ModelPos.EffTop (docs/evidence/role-select-wire-and-3d-preview.md).
+            if descriptor.key == GROUND_EFFECT_KEY {
+                continue;
+            }
+            let slot = descriptor.slot_name.trim();
+            let socket = if slot.is_empty() {
+                None
+            } else {
+                models.iter().zip(sockets).find_map(|(model, attached)| {
+                    model.get_socket_world_matrix(slot).or_else(|| {
+                        attached
+                            .is_some_and(|s| s.eq_ignore_ascii_case(slot))
+                            .then_some(model.world_transform)
+                    })
+                })
+            };
+            self.effects.append(
+                &mut frame,
+                &mut scene,
+                index as u64,
+                descriptor,
+                socket,
+                world_transform,
+            );
+        }
+        if !scene.is_empty() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("preview_effects"),
+            });
+            self.entity_pipeline.record_scene_queues_in_viewport(
+                device,
+                queue,
+                &mut encoder,
+                target_view,
+                Some(&self.depth_view),
+                wgpu::LoadOp::Load,
+                viewport_size,
+                &scene_uniforms,
+                &self.tex_cache,
+                &[&scene],
+                &[],
+                Some(viewport),
+                Some(scissor),
+                wgpu::LoadOp::Load,
+            );
+            queue.submit([encoder.finish()]);
+        }
     }
 
     fn load_target_models(

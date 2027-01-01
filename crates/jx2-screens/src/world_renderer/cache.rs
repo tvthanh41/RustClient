@@ -8,10 +8,10 @@ pub(super) const TEX_CACHE_CAP: usize = 1024;
 pub const DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CachedSprFrame {
-    pub(super) tex_key: u32,
-    pub(super) width: f32,
-    pub(super) height: f32,
+pub(crate) struct CachedSprFrame {
+    pub(crate) tex_key: u32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 struct LruEntry<V> {
@@ -306,35 +306,7 @@ impl WorldGpuRenderer {
         effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
         let (spr, fallback_path) = self.spr_cache.get(&spr_hash, self.frame_counter)?;
-        let frame_count = spr.frame_count().max(1);
-        // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms;
-        // when `tex_fps <= 0` (`0x1001e9a8`), use `effect_duration_ms / frame_count`, adding `tex_loop` as start offset.
-        let frame_interval_ms = match tex_fps {
-            Some(fps) if fps > 0.0 && fps.is_finite() => f32::from(spr.interval().max(1)) * fps,
-            Some(_) if effect_duration_ms > 0 => effect_duration_ms as f32 / frame_count as f32,
-            Some(_) => 1000.0 / 18.0,
-            None => {
-                let interval = spr.interval();
-                if interval == 0 {
-                    DEFAULT_TICK_MS
-                } else {
-                    f32::from(interval) * DEFAULT_TICK_MS
-                }
-            }
-        };
-        let step = if frame_count <= 1 || !frame_interval_ms.is_finite() || frame_interval_ms <= 0.0
-        {
-            0
-        } else {
-            let ratio = elapsed_ms.max(0.0) / frame_interval_ms.max(1e-3);
-            if ratio >= usize::MAX as f32 {
-                0
-            } else {
-                ratio as usize
-            }
-        };
-        let frame_idx = (step.wrapping_add(tex_loop as usize)) % frame_count;
-
+        let frame_idx = spr_frame_index(spr, elapsed_ms, tex_fps, tex_loop, effect_duration_ms);
         if let Some(&cached) = self
             .spr_frame_cache
             .get(&(spr_hash, frame_idx), self.frame_counter)
@@ -418,4 +390,40 @@ impl WorldGpuRenderer {
             .insert(hash, parsed.as_ref().map(Arc::clone), self.frame_counter);
         parsed
     }
+}
+
+pub(crate) fn spr_frame_index(
+    spr: &SprFile,
+    elapsed_ms: f32,
+    tex_fps: Option<f32>,
+    tex_loop: u32,
+    effect_duration_ms: u32,
+) -> usize {
+    let frame_count = spr.frame_count().max(1);
+    // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms;
+    // when `tex_fps <= 0` (`0x1001e9a8`), use `effect_duration_ms / frame_count`, adding `tex_loop` as start offset.
+    let frame_interval_ms = match tex_fps {
+        Some(fps) if fps > 0.0 && fps.is_finite() => f32::from(spr.interval().max(1)) * fps,
+        Some(_) if effect_duration_ms > 0 => effect_duration_ms as f32 / frame_count as f32,
+        Some(_) => 1000.0 / 18.0,
+        None => {
+            let interval = spr.interval();
+            if interval == 0 {
+                DEFAULT_TICK_MS
+            } else {
+                f32::from(interval) * DEFAULT_TICK_MS
+            }
+        }
+    };
+    let step = if frame_count <= 1 || !frame_interval_ms.is_finite() || frame_interval_ms <= 0.0 {
+        0
+    } else {
+        let ratio = elapsed_ms.max(0.0) / frame_interval_ms.max(1e-3);
+        if ratio >= usize::MAX as f32 {
+            0
+        } else {
+            ratio as usize
+        }
+    };
+    (step.wrapping_add(tex_loop as usize)) % frame_count
 }

@@ -13,6 +13,7 @@ impl EntityRenderPipeline {
         target_view: &wgpu::TextureView,
         depth_view: Option<&wgpu::TextureView>,
         color_load_op: wgpu::LoadOp<wgpu::Color>,
+        depth_load_op: wgpu::LoadOp<f32>,
     ) {
         if !matches!(color_load_op, wgpu::LoadOp::Clear(_)) {
             return;
@@ -21,7 +22,7 @@ impl EntityRenderPipeline {
             depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
                 view: dv,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: depth_load_op,
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -131,7 +132,47 @@ impl EntityRenderPipeline {
         scenes: &[&SceneQueue],
         trails: &[BladeTrailDraw<'_>],
     ) {
-        if scenes.iter().all(|s| s.is_empty()) && trails.iter().all(|t| t.vertices.is_empty()) {
+        self.record_scene_queues_in_viewport(
+            device,
+            queue,
+            encoder,
+            target_view,
+            depth_view,
+            color_load_op,
+            viewport_size,
+            scene_uniforms,
+            tex_cache,
+            scenes,
+            trails,
+            None,
+            None,
+            wgpu::LoadOp::Clear(1.0),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_scene_queues_in_viewport(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        color_load_op: wgpu::LoadOp<wgpu::Color>,
+        viewport_size: (u32, u32),
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        scenes: &[&SceneQueue],
+        trails: &[BladeTrailDraw<'_>],
+        viewport: Option<[f32; 4]>,
+        scissor: Option<[u32; 4]>,
+        depth_load_op: wgpu::LoadOp<f32>,
+    ) {
+        let degenerate_rect = viewport.is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0)
+            || scissor.is_some_and(|[_, _, w, h]| w == 0 || h == 0);
+        if degenerate_rect
+            || (scenes.iter().all(|s| s.is_empty()) && trails.iter().all(|t| t.vertices.is_empty()))
+        {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
@@ -143,7 +184,13 @@ impl EntityRenderPipeline {
             for bucket in &mut self.phase_draws_scratch {
                 bucket.clear();
             }
-            Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
+            Self::record_scene_clear_only_pass(
+                encoder,
+                target_view,
+                depth_view,
+                color_load_op,
+                depth_load_op,
+            );
             return;
         }
 
@@ -158,7 +205,13 @@ impl EntityRenderPipeline {
             for bucket in &mut self.phase_draws_scratch {
                 bucket.clear();
             }
-            Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
+            Self::record_scene_clear_only_pass(
+                encoder,
+                target_view,
+                depth_view,
+                color_load_op,
+                depth_load_op,
+            );
             return;
         }
 
@@ -168,13 +221,13 @@ impl EntityRenderPipeline {
             depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
                 view: dv,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: depth_load_op,
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             });
 
-        let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("jx2_scene_queue_render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target_view,
@@ -191,6 +244,12 @@ impl EntityRenderPipeline {
             multiview_mask: None,
         });
 
+        if let Some([x, y, w, h]) = viewport {
+            rpass.set_viewport(x, y, w, h, 0.0, 1.0);
+        }
+        if let Some([x, y, w, h]) = scissor {
+            rpass.set_scissor_rect(x, y, w, h);
+        }
         self.record_scene_phases(rpass, tex_cache, phase_classifications);
     }
     fn sort_scene_indices(&mut self, scenes: &[&SceneQueue]) {

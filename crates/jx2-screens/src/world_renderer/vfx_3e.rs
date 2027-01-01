@@ -26,14 +26,17 @@ struct EmitterContext<'a> {
     looping: bool,
 }
 
-struct EmitterSample {
-    pos: [f32; 3],
-    rot_y: f32,
-    scale_xyz: [f32; 3],
-    color: [f32; 4],
+pub(crate) struct EmitterSample {
+    pub(crate) pos: [f32; 3],
+    pub(crate) rot_y: f32,
+    pub(crate) scale_xyz: [f32; 3],
+    pub(crate) color: [f32; 4],
 }
 
-fn sample_emitter(emitter: &EffectEmitterDef, track_time_ms: f32) -> Option<EmitterSample> {
+pub(crate) fn sample_emitter(
+    emitter: &EffectEmitterDef,
+    track_time_ms: f32,
+) -> Option<EmitterSample> {
     let pos_delta = sample_vec3_track(
         &emitter.tracks.pos_times,
         &emitter.tracks.pos_values,
@@ -84,7 +87,10 @@ fn sample_emitter(emitter: &EffectEmitterDef, track_time_ms: f32) -> Option<Emit
     })
 }
 
-fn emitter_size(emitter: &EffectEmitterDef, spr_frame: Option<CachedSprFrame>) -> (f32, f32) {
+pub(crate) fn emitter_size(
+    emitter: &EffectEmitterDef,
+    spr_frame: Option<CachedSprFrame>,
+) -> (f32, f32) {
     let raw_w = if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
         emitter.base_size[0]
     } else {
@@ -102,8 +108,50 @@ fn emitter_size(emitter: &EffectEmitterDef, spr_frame: Option<CachedSprFrame>) -
     (raw_w, raw_h)
 }
 
-impl WorldGpuRenderer {
-    fn primitive_mesh(
+pub(crate) struct PrimitiveMeshes {
+    pub(super) unit_quad_mesh: Arc<MeshFile>,
+    unit_sphere_cache: HashMap<(u32, u32), Arc<MeshFile>>,
+    unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
+}
+impl PrimitiveMeshes {
+    pub(crate) fn new() -> Self {
+        Self {
+            unit_quad_mesh: Arc::new(build_unit_quad_mesh()),
+            unit_sphere_cache: HashMap::new(),
+            unit_cylinder_cache: HashMap::new(),
+        }
+    }
+    fn cached_unit_sphere_mesh(&mut self, seg_u: u32, seg_v: u32) -> Arc<MeshFile> {
+        let stacks = (if seg_u >= 3 { seg_u } else { 12 }).min(48);
+        let slices = (if seg_v >= 3 { seg_v } else { 16 }).min(48);
+        Arc::clone(
+            self.unit_sphere_cache
+                .entry((stacks, slices))
+                .or_insert_with(|| Arc::new(build_unit_sphere_mesh(stacks, slices))),
+        )
+    }
+
+    fn cached_unit_cylinder_mesh(
+        &mut self,
+        seg_u: u32,
+        q_top: i16,
+        q_bottom: i16,
+    ) -> Arc<MeshFile> {
+        let slices = (if seg_u >= 3 { seg_u } else { 16 }).min(48);
+        Arc::clone(
+            self.unit_cylinder_cache
+                .entry((slices, q_top, q_bottom))
+                .or_insert_with(|| {
+                    Arc::new(build_unit_cylinder_mesh(
+                        slices,
+                        f32::from(q_top) / 1000.0,
+                        f32::from(q_bottom) / 1000.0,
+                    ))
+                }),
+        )
+    }
+
+    pub(crate) fn primitive_mesh(
         &mut self,
         emitter: &EffectEmitterDef,
         scale_xyz: [f32; 3],
@@ -179,7 +227,8 @@ impl WorldGpuRenderer {
             _ => None,
         }
     }
-
+}
+impl WorldGpuRenderer {
     /// Clones `frame.scene`, appends evaluated missile and skill `.3e`/`.spr` items, and sorts.
     pub fn compose_scene_queue(
         &mut self,
@@ -546,7 +595,7 @@ impl WorldGpuRenderer {
         let (raw_w, raw_h) = emitter_size(emitter, spr_frame);
         match emitter.emitter_type {
             1..=4 => {
-                let Some((mesh, world_transform)) = self.primitive_mesh(
+                let Some((mesh, world_transform)) = self.primitives.primitive_mesh(
                     emitter,
                     scale_xyz,
                     (raw_w, raw_h),
@@ -633,7 +682,7 @@ impl WorldGpuRenderer {
                     .as_deref()
                     .map(str::trim)
                     .filter(|p| !p.is_empty());
-                let Some(evaluated) = self.evaluate_type6_mesh(
+                let Some(evaluated) = self.resolve_type6_mesh(
                     vfs,
                     mesh_path,
                     ani_path,
@@ -689,37 +738,7 @@ impl WorldGpuRenderer {
         Some(arc)
     }
 
-    fn cached_unit_sphere_mesh(&mut self, seg_u: u32, seg_v: u32) -> Arc<MeshFile> {
-        let stacks = (if seg_u >= 3 { seg_u } else { 12 }).min(48);
-        let slices = (if seg_v >= 3 { seg_v } else { 16 }).min(48);
-        Arc::clone(
-            self.unit_sphere_cache
-                .entry((stacks, slices))
-                .or_insert_with(|| Arc::new(build_unit_sphere_mesh(stacks, slices))),
-        )
-    }
-
-    fn cached_unit_cylinder_mesh(
-        &mut self,
-        seg_u: u32,
-        q_top: i16,
-        q_bottom: i16,
-    ) -> Arc<MeshFile> {
-        let slices = (if seg_u >= 3 { seg_u } else { 16 }).min(48);
-        Arc::clone(
-            self.unit_cylinder_cache
-                .entry((slices, q_top, q_bottom))
-                .or_insert_with(|| {
-                    Arc::new(build_unit_cylinder_mesh(
-                        slices,
-                        f32::from(q_top) / 1000.0,
-                        f32::from(q_bottom) / 1000.0,
-                    ))
-                }),
-        )
-    }
-
-    fn evaluate_type6_mesh(
+    fn resolve_type6_mesh(
         &mut self,
         vfs: &VirtualFileSystem,
         mesh_path: &str,
@@ -753,29 +772,43 @@ impl WorldGpuRenderer {
         let model = self
             .type6_model_cache
             .get_mut(&cache_key, self.frame_counter)?;
-        if let Some(first_clip) = model.anim_set.as_ref().and_then(|a| a.clips.first()) {
-            let clip_dur = first_clip.total_duration_ms();
-            model.set_looping(looping);
-            model.elapsed_ms = if effect_duration_ms > 0 && clip_dur > 0.0 {
-                (track_time_ms / (effect_duration_ms as f32)) * clip_dur
-            } else {
-                track_time_ms
+        Some(evaluate_type6_mesh(
+            model,
+            track_time_ms,
+            effect_duration_ms,
+            looping,
+        ))
+    }
+}
+
+pub(crate) fn evaluate_type6_mesh(
+    model: &mut Model3D,
+    track_time_ms: f32,
+    effect_duration_ms: u32,
+    looping: bool,
+) -> EvaluatedType6Mesh {
+    if let Some(first_clip) = model.anim_set.as_ref().and_then(|a| a.clips.first()) {
+        let clip_dur = first_clip.total_duration_ms();
+        model.set_looping(looping);
+        model.elapsed_ms = if effect_duration_ms > 0 && clip_dur > 0.0 {
+            (track_time_ms / (effect_duration_ms as f32)) * clip_dur
+        } else {
+            track_time_ms
+        };
+
+        if let Some(morph_overrides) = model.evaluate_morph_overrides() {
+            return EvaluatedType6Mesh {
+                mesh: Arc::clone(&model.mesh),
+                pose: empty_pose(),
+                morph_overrides,
             };
-
-            if let Some(morph_overrides) = model.evaluate_morph_overrides() {
-                return Some(EvaluatedType6Mesh {
-                    mesh: Arc::clone(&model.mesh),
-                    pose: empty_pose(),
-                    morph_overrides,
-                });
-            }
         }
+    }
 
-        let pose = model.evaluate_pose();
-        Some(EvaluatedType6Mesh {
-            mesh: Arc::clone(&model.mesh),
-            pose,
-            morph_overrides: Vec::new(),
-        })
+    let pose = model.evaluate_pose();
+    EvaluatedType6Mesh {
+        mesh: Arc::clone(&model.mesh),
+        pose,
+        morph_overrides: Vec::new(),
     }
 }

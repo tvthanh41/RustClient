@@ -1,12 +1,12 @@
 use super::*;
 
-pub(super) struct EvaluatedType6Mesh {
-    pub(super) mesh: Arc<MeshFile>,
-    pub(super) pose: SkeletalPose,
-    pub(super) morph_overrides: Vec<(u32, [f32; 3])>,
+pub(crate) struct EvaluatedType6Mesh {
+    pub(crate) mesh: Arc<MeshFile>,
+    pub(crate) pose: SkeletalPose,
+    pub(crate) morph_overrides: Vec<(u32, [f32; 3])>,
 }
 
-pub(super) fn empty_pose() -> SkeletalPose {
+pub(crate) fn empty_pose() -> SkeletalPose {
     SkeletalPose {
         bone_palette: Vec::new(),
         socket_matrices: Vec::new(),
@@ -119,7 +119,7 @@ pub(super) fn build_unit_cylinder_mesh(slices: u32, norm_top: f32, norm_bottom: 
     make_static_mesh(MeshId::next(), vertices, indices)
 }
 
-fn build_3e_local_srt_with_pivot(
+pub(crate) fn build_3e_local_srt_with_pivot(
     pos: [f32; 3],
     rot_y: f32,
     x_pitch: f32,
@@ -237,7 +237,7 @@ pub fn build_3e_socket_world_transform(
     )
 }
 
-pub(super) fn build_3e_socket_world_transform_with_pivot(
+pub(crate) fn build_3e_socket_world_transform_with_pivot(
     socket_world: [[f32; 4]; 4],
     pos: [f32; 3],
     rot_y: f32,
@@ -270,7 +270,7 @@ pub(super) fn sample_scalar_track(times: &[u32], values: &[f32], t_ms: f32, defa
 
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(super) fn push_centered_sprite_quad(
+pub(crate) fn push_centered_sprite_quad(
     scene: &mut SceneQueue,
     layer: SceneLayer,
     sort_key: f64,
@@ -311,7 +311,7 @@ pub(super) fn push_centered_sprite_quad(
 }
 
 #[inline]
-pub(super) fn spr_frame_tex_key(spr_hash: u32, frame_idx: usize) -> u32 {
+pub(crate) fn spr_frame_tex_key(spr_hash: u32, frame_idx: usize) -> u32 {
     if frame_idx == 0 {
         return spr_hash;
     }
@@ -327,7 +327,7 @@ pub(super) fn spr_frame_tex_key(spr_hash: u32, frame_idx: usize) -> u32 {
 }
 
 #[inline]
-pub(super) fn evaluate_track_time_ms(elapsed_ms: f32, duration_ms: u32, looping: bool) -> f32 {
+pub(crate) fn evaluate_track_time_ms(elapsed_ms: f32, duration_ms: u32, looping: bool) -> f32 {
     if duration_ms == 0 {
         return 0.0;
     }
