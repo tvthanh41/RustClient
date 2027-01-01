@@ -935,7 +935,27 @@ impl ScreenHost {
                         {
                             world_huds::sync_sys_msg_centre_hud(s, &world.sim.sys_msg_centre);
                         }
+                        let mut result = ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
                         if *button == MouseButton::Left {
+                            let mut open_if_closed = |host: &mut Self, legacy, fallback, target| {
+                                if !host
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .any(|s| s.hash == legacy || s.hash == fallback)
+                                {
+                                    host.apply_open_window_command(
+                                        target,
+                                        &[],
+                                        &mut result,
+                                        now_ms,
+                                    );
+                                }
+                            };
                             match entry.category {
                                 world_huds::SysMsgCategory::PartyInvite => {
                                     let _ = open_preferred_world_screen(
@@ -959,15 +979,51 @@ impl ScreenHost {
                                         self.game_transport.is_connected(),
                                     );
                                 }
-                                // TODO(FEAT-15-30-03): FriendRequest / LevelUp / QuestNotice / GuildNotice / Other confirm hooks.
-                                _ => {}
+                                SysMsgCategory::LevelUp => {
+                                    open_if_closed(
+                                        self,
+                                        LEGACY_F3_FRAME_HASH,
+                                        F3_EQUIPMENT_HASH,
+                                        "status",
+                                    );
+                                }
+                                SysMsgCategory::QuestNotice => {
+                                    open_if_closed(
+                                        self,
+                                        quest_log::LEGACY_F11_QUEST_FRAME_HASH,
+                                        quest_log::F11_QUEST_LOG_HASH,
+                                        "tasknote",
+                                    );
+                                }
+                                SysMsgCategory::GuildNotice => {
+                                    self.open_guild_panel_and_sync();
+                                }
+                                SysMsgCategory::FriendRequest => {
+                                    open_if_closed(
+                                        self,
+                                        friends::LEGACY_CHAT_CENTRE_HASH,
+                                        friends::FRIENDS_PANEL_HASH,
+                                        "friend",
+                                    );
+                                }
+                                SysMsgCategory::Other => {
+                                    if !self
+                                        .shell
+                                        .screens()
+                                        .iter()
+                                        .any(|s| mail::MailUiState::is_own_screen_hash(s.hash))
+                                    {
+                                        self.apply_open_window_command(
+                                            "mailbox",
+                                            &[],
+                                            &mut result,
+                                            now_ms,
+                                        );
+                                    }
+                                }
                             }
                         }
-                        return Some(ShellResult {
-                            consumed: true,
-                            redraw: true,
-                            ..ShellResult::default()
-                        });
+                        return Some(result);
                     }
                 }
             }

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use economy_legacy_common::{
-    click_widget, enter_legacy_economy_world, feed_world_s2c, legacy_data_dir, make_item_sync,
-    press_key, LOCAL_DW_ID, PARTNER_DW_ID,
+    click_widget, click_widget_no_tick, enter_legacy_economy_world, feed_world_s2c,
+    legacy_data_dir, make_item_sync, press_key, LegacyEconomyHarness, LOCAL_DW_ID, PARTNER_DW_ID,
 };
 use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_audio::{AudioEngine, Bus};
@@ -15,8 +15,8 @@ use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::bishop::{route_to_faction, BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
 use jx2_protocol::{
     ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog,
-    S2cGTaskNotify, S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat,
-    S2cSyncWorld, S2cTeamSync, S2cUiNoticeSync, ServerPacket,
+    S2cGTaskNotify, S2cItemSync, S2cMailOperation, S2cNpcTagValueSync, S2cOpenUiSync,
+    S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync, S2cUiNoticeSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
 use jx2_screens::connect_info::{
@@ -25,10 +25,12 @@ use jx2_screens::connect_info::{
     SCRIPT_CONNECT_INFO_WEB,
 };
 use jx2_screens::host::{
-    bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, ScreenHost,
+    bind_legacy_interactive_bar_widgets, compute_banked_exp_progress,
+    prepare_legacy_interactive_bar_layout, ScreenHost, SysMsgCategory,
     LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH, LEGACY_COMPOSE_PROGRESS_HASH,
-    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_INTERACTIVE_BAR_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH,
-    LEGACY_PARTY_HUD_HASH, LEGACY_TOP_SCORE_HASH, LEGACY_XVX_3V3_HASH,
+    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_GUILD_PANEL_HASH,
+    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH, LEGACY_PARTY_HUD_HASH,
+    LEGACY_SYS_MSG_CENTRE_HASH, LEGACY_TOP_SCORE_HASH, LEGACY_XVX_3V3_HASH, SYS_MSG_EXPIRY_MS,
 };
 use jx2_screens::login::{LoginScreen, LEGACY_LOGIN_HASH, MAX_RECENT_REALMS};
 use jx2_screens::options::{
@@ -42,6 +44,7 @@ use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, LayoutLoader, OpenScreen, PointI, RectI, ScreenLayer, WidgetFlags,
+    LEGACY_F3_FRAME_HASH,
 };
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use winit::{dpi::PhysicalSize, event::WindowEvent};
@@ -697,6 +700,162 @@ fn item_sync_with_durability(
     pkt.max_durability = max_durability;
     pkt.cur_durability = cur_durability;
     ServerPacket::ItemSync(Box::new(pkt))
+}
+
+#[test]
+fn sys_msg_centre_dispatches_levelup_quest_guild_friend_and_mail_clicks() {
+    const LEGACY_CHAT_CENTRE_HASH: u32 = 0x701d_2957;
+    const LEGACY_POST_OFFICE_FRAME_HASH: u32 = 0xde6a_8fb0;
+
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping system notification test: legacy data dir missing");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+    // Keep the notification icons reachable when the target panel is already open.
+    h.host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(1280, 720)),
+        h.now_ms,
+        &metrics,
+    );
+    let icon_hidden = |h: &LegacyEconomyHarness, icon| {
+        widget_flags(hud_screen(h, LEGACY_SYS_MSG_CENTRE_HASH), icon).contains(WidgetFlags::HIDDEN)
+    };
+    let set_banked_exp = |host: &mut ScreenHost, levels: u16| {
+        let session = host.world_session_mut().unwrap();
+        let world = &mut session.sim.world;
+        let level = 50;
+        let experience: u64 = (level..level + levels)
+            .map(|lv| world.level_exp.next_level_exp(lv, 0).unwrap() as u64)
+            .sum();
+        let player = world.get_mut(world.local_player.unwrap()).unwrap();
+        player.level = level;
+        player.reborn_hi = 0;
+        player.player_normal_sync_mirror.experience = experience;
+        assert_eq!(compute_banked_exp_progress(session).0, u32::from(levels));
+    };
+    let announce_mail = |host: &mut ScreenHost, sender: &str| {
+        feed_world_s2c(
+            host,
+            &ServerPacket::MailOperation(Box::new(S2cMailOperation::NewMailAnnounce {
+                sender: sender.to_owned(),
+            })),
+        );
+    };
+
+    assert!(icon_hidden(&h, "MsgIcon_2"));
+    assert!(icon_hidden(&h, "MsgIcon_7"));
+    set_banked_exp(&mut h.host, 1);
+    announce_mail(&mut h.host, "First sender");
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(!icon_hidden(&h, "MsgIcon_2"));
+    assert!(!icon_hidden(&h, "MsgIcon_7"));
+    let mail_key = h.host.world_session().unwrap().mail_view().epoch.max(1);
+
+    h.now_ms += SYS_MSG_EXPIRY_MS;
+    h.host.tick(h.now_ms);
+    assert!(icon_hidden(&h, "MsgIcon_2"));
+    assert!(icon_hidden(&h, "MsgIcon_7"));
+    assert!(!h
+        .host
+        .push_sys_msg(SysMsgCategory::LevelUp, 1, "Duplicate", h.now_ms));
+    assert!(!h
+        .host
+        .push_sys_msg(SysMsgCategory::Other, mail_key, "Duplicate", h.now_ms));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(icon_hidden(&h, "MsgIcon_2"));
+    assert!(icon_hidden(&h, "MsgIcon_7"));
+
+    set_banked_exp(&mut h.host, 2);
+    announce_mail(&mut h.host, "Second sender");
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(!icon_hidden(&h, "MsgIcon_2"));
+    assert!(!icon_hidden(&h, "MsgIcon_7"));
+
+    for (category, icon, hash, has_live_source) in [
+        (
+            SysMsgCategory::LevelUp,
+            "MsgIcon_2",
+            LEGACY_F3_FRAME_HASH,
+            true,
+        ),
+        (
+            SysMsgCategory::Other,
+            "MsgIcon_7",
+            LEGACY_POST_OFFICE_FRAME_HASH,
+            true,
+        ),
+        (
+            SysMsgCategory::QuestNotice,
+            "MsgIcon_5",
+            LEGACY_F11_QUEST_FRAME_HASH,
+            false,
+        ),
+        (
+            SysMsgCategory::GuildNotice,
+            "MsgIcon_6",
+            LEGACY_GUILD_PANEL_HASH,
+            false,
+        ),
+        (
+            SysMsgCategory::FriendRequest,
+            "MsgIcon_4",
+            LEGACY_CHAT_CENTRE_HASH,
+            false,
+        ),
+    ] {
+        if !has_live_source {
+            assert!(h.host.push_sys_msg(category, 1, "Test notice", h.now_ms));
+        }
+        assert!(!h
+            .host
+            .shell()
+            .screens()
+            .iter()
+            .any(|screen| screen.hash == hash));
+        assert!(!icon_hidden(&h, icon));
+        click_widget_no_tick(
+            &mut h.host,
+            LEGACY_SYS_MSG_CENTRE_HASH,
+            icon,
+            &mut h.now_ms,
+            &metrics,
+        );
+        let panel_id = hud_screen(&h, hash).id;
+        assert!(icon_hidden(&h, icon));
+
+        assert!(h
+            .host
+            .push_sys_msg(category, u64::MAX, "Another notice", h.now_ms));
+        click_widget_no_tick(
+            &mut h.host,
+            LEGACY_SYS_MSG_CENTRE_HASH,
+            icon,
+            &mut h.now_ms,
+            &metrics,
+        );
+        assert!(
+            icon_hidden(&h, icon),
+            "second {category:?} click must be handled"
+        );
+        assert_eq!(
+            hud_screen(&h, hash).id,
+            panel_id,
+            "second {category:?} click must keep the panel open"
+        );
+
+        press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+        assert!(!h
+            .host
+            .shell()
+            .screens()
+            .iter()
+            .any(|screen| screen.hash == hash));
+    }
 }
 
 #[test]
