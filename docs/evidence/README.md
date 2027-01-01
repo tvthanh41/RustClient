@@ -204,6 +204,7 @@ replace the Binary line with the artifact path, size, and hash.
 | [yinpiao-balance-writer-chain.md](yinpiao-balance-writer-chain.md) | Yinpiao balance writer chain (`KPlayer+0x6684/+0x6688`, `0x48AE80`, `0x495AA0`) & S2C dispatch candidate `0x4E2A90` | [R-19](../tasks/RESEARCH/R-19.md), [R-19B](../tasks/RESEARCH/R-19B.md) |
 | [storage-sort-and-item-lock-handlers.md](storage-sort-and-item-lock-handlers.md) | `KUiStoreBox::WndProc` (`0x6FECB0`) command switch, `BtnSortOut` -> `0x5047E0`, `BtnLock` handler `0x6C19B1` | [R-19](../tasks/RESEARCH/R-19.md), [R-19B](../tasks/RESEARCH/R-19B.md) |
 | [gather-drop-weights-pak-schema.md](gather-drop-weights-pak-schema.md) | Gather drop-weight PAK schema (`skill_famu_gather_list.ini`, `skill_famu_drop_rate.txt`, `gather_map.ini`) & `OperationRequest(0x80)` routing | [R-19](../tasks/RESEARCH/R-19.md), [R-19B](../tasks/RESEARCH/R-19B.md) |
+| [world-hud-3v3-weapon-effect-worldmap-re.md](world-hud-3v3-weapon-effect-worldmap-re.md) | `Btn3V3` countdown (`0x66b5e0` query, `0x417780` dispatcher gate `[this+0x202308]`, S2C `0xaa` -> `0xc6`), `WeaponEffectActive` script command `0x644280` (`vtbl+0x50`), & `KUiWorldmap` options (open) | [R-20](../tasks/RESEARCH/R-20.md), [R-20B](../tasks/RESEARCH/R-20B.md) |
 
 Legacy note: `docs/tasks/FEAT-*/RE-FINDINGS.md` and `GHIDRA-FINDINGS.md` files are
 frozen planning-stage research from before this convention. They are not updated
