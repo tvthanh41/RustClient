@@ -4,7 +4,7 @@
 - **Date:** 2027-01-01
 - **Confidence:** schema **observed** (two independent methods: PAK index walk + NRV2B decode with output size equal to recorded uncompressed size); routing **partial** (handler arm not located).
 - **Reproduce:** PAK index walk over `settings.pak` using the `jx2-vfs` hash algorithm (`crates/jx2-vfs/src/hash.rs`; magic `0x49504F45` "EOPI"); decompress with the NRV2B decoder in `crates/jx2-vfs/src/decompress.rs`; `objdump -d -M intel --start-address=0x40aef8 --stop-address=0x40af60 <z_unpacked.exe>`.
-- **Used by:** [R-19](../tasks/RESEARCH/R-19.md), [R-19B](../tasks/RESEARCH/R-19B.md)
+- **Used by:** [R-19](../tasks/RESEARCH/R-19.md), [R-19B](../tasks/RESEARCH/R-19B.md), [TASK-05-22](../tasks/FEAT-05/Task-05-22.md), [TASK-15-51](../tasks/FEAT-15/Task-15-51.md)
 
 ## 1. PAK entries (verified)
 
@@ -53,3 +53,42 @@
 ## Addendum (2027-01-01)
 
 - None yet.
+
+## Addendum (2027-01-02 — R-19B Resolution of `U-22-109-2`: `C2S 0x26/0x24` -> `S2C 0x77` Server Round-Trip)
+
+- **Comparison binary:** `D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin` — `25,399,296` bytes — SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`.
+- **Confidence:** **observed** for all client and server VAs, wire framing, and `KUiNewGather` display math.
+- **Reproduce:**
+  - `objdump -d -M intel --start-address=0x41B0B6 --stop-address=0x41B0C9 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`OperationRequest 0x80`)
+  - `objdump -d -M intel --start-address=0x50BE60 --stop-address=0x50BEC4 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`C2S 0x26/0x24`)
+  - `objdump -d -M intel --start-address=0x4E3F30 --stop-address=0x4E3F5E C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`S2C 0x77`)
+  - `objdump -d -M intel --start-address=0x6CD200 --stop-address=0x6CD26D C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`KUiNewGather::OnGatherListSync`)
+  - `objdump -d -M intel --start-address=0x6CA610 --stop-address=0x6CA6A5 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`CanGather`/`MayGather` array scans)
+  - `objdump -d -M intel --start-address=0x6CB5F2 --stop-address=0x6CB7A5 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` (`KUiNewGather::OnSelectRecipe` percentage math)
+  - `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x666072 --stop-address=0x666131 D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin` (`C2S 0x26/0x24`)
+  - `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x650458 --stop-address=0x65051D D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin` (`S2C 0x77` builder)
+
+### 1. Refutation of Client-Local `OperationRequest(0x80)` Hypothesis
+
+1. **Wrong function checked in R-19:** `0x40AE60` is `ICoreShell::vtable[+0x30]`. `KUiNewGather` (`0x6CE3C8`, `0x6CE52D`) calls **`ICoreShell::OperationRequest`** (`vtable[+0x0c]` = `0x417780`, jump table `0x41CA88` indexed by `uOper - 1`, valid `1..=0xD6`).
+2. **`OperationRequest(0x80, gather_skill_id, 0)` emits 6-byte `C2S 0x26/0x24`:**
+   - `0x41CA88[0x7F]` = **`0x41B0B6`** -> calls `0x50BE60(gather_skill_id)` -> sends **`[0x26, 0x24, gather_skill_id:u32 LE]`** (6 bytes).
+3. **Server handler (`SO2GameSvrD 0x00666072..0x0066612C`) replies with `S2C 0x77` (`0x00650458..0x0065051C`):**
+   - Server looks up `KGatherSkill(gather_skill_id)` via `0x6C0140`, invokes `vtable[+0x30](mode=6, player->map_id [0x4DCEF4], out_buf)`, and calls `0x650458` to send **`S2C 0x77`** (variable `u32` length at `+1`):
+     - `+0x00`: `u8 opcode = 0x77`
+     - `+0x01..+0x05`: `u32 LE w_len = 5 + count * 4` (`total_len = w_len + 1 = 6 + count * 4`)
+     - `+0x05`: `u8 count` (`0..=255`, client clamps to `<= 256` u32 entries)
+     - `+0x06..`: `count` × `u32 LE` entries
+4. **Client `S2C 0x77` (`0x4E1C4D -> 0x4E3F30..0x4E3F5B`) -> `CoreDataChanged(0x75)` -> `KUiNewGather` (`0x6CD200..0x6CD26A`):**
+   - `0x4E3F30` forwards `CoreDataChanged(0x75, &pkt[6], pkt[5])` -> `0x634861..0x634873` -> `0x6CD200`, which zeroes `[this+0x3abc]` (`u32[256]`) and copies `min(count, 256)` entries from the packet, then refreshes `ListRecipe_List` (`0x6CCAF0`) or current selection (`0x6CBE00`).
+5. **Exact `S2C 0x77` payload semantics & `KUiNewGather` percentage math (`0x6CA610`, `0x6CA660`, `0x6CCBD5`, `0x6CB5F2..0x6CB79F`):**
+   - Packed key format (`0x6CCBD5..0x6CCBE2`, `0x6CB634..0x6CB642`): `((genre as u32) << 24) | ((detail as u32) << 16) | (particular as u32 & 0xFFFF)`.
+   - `entries[0] = split_idx` (`u32`).
+   - `entries[1..split_idx]` (`0x6CA610`, stopping at first `0`): packed keys gatherable on the **current map**.
+   - `entries[split_idx..count]` (`0x6CA660`, stopping at first `0`): packed keys gatherable by this skill on **other maps / levels**.
+   - **`KUiNewGather::OnSelectRecipe` (`0x6CB62D..0x6CB766`) does NOT read `skill_*_drop_rate.txt`:** For each recipe ingredient `Stuff[i]`:
+     - If `0x6CA610(packed_gdp) != 0` (gatherable on current map): stores `weight[i] = Stuff[i].count` (the recipe's required ingredient count). After scanning all 4 ingredients, `sum = sum(weight[j] for weight[j] > 0)`, and displays `CommonString.CanGather` with `pct = (weight[i] * 100) / sum` (or `CommonString.QuestItemGather` if `recipe.belong_skill_id == 50`).
+     - Else if `0x6CA660(packed_gdp) != 0` (gatherable on another map/level): displays `CommonString.MayGather` (`weight[i] = -1`).
+     - Else: displays `CommonString.CanNotGather` formatted with `gather_skill.name` (`weight[i] = -2`).
+   - Client `KGatherSkill::Init` (`0x59E180..0x59E856`) loads `GatherListFile` and `DropRateFile` purely from shared client/server C++ class code (`0x59E4C4..0x59E839`), and `0x403ACE` loads `gather_map.ini`; `KUiNewGather` never queries those client-side arrays for drop percentages.
+   - Rust gap confirmed: `crates/jx2-protocol` maps `S2C 0x77` to untyped `S2cOpcode::ActiveS2c0x77` (`S2cActiveVariable`), `C2S 0x26/0x24` is `ActiveUnwired`, and `crates/jx2-screens/src/host/crafting.rs:1006` (`TODO(FEAT-22-109B)`) lacks the `C2S 0x26/0x24` -> `S2C 0x77` consumer. `U-22-109-2` is **CLOSED**.

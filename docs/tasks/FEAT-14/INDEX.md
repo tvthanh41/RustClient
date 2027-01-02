@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 32 | 0 | 0 |
+| 34 | 32 | 0 | 2 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -38,3 +38,5 @@
 | [TASK-14-16-02](Task-14-16-02.md) | Load LeftPearl 6-table rule catalog (AES/TSV) in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-01](Task-14-16-01.md) |
 | [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-02](Task-14-16-02.md) |
 | [TASK-14-16-04](Task-14-16-04.md) | Wire `ProgressionCatalog` into `jx2-world` `WorldState` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-03](Task-14-16-03.md) |
+| [TASK-14-17](Task-14-17.md) | Wire `KUiStoreBox` `BtnSortOut` Confirmation Modal & Authoritative `ROOM_STORAGE` Sort Runner (`C2S 0x25`) (`Origin: R-19B`) | Medium | [ ] Planned | — |
+| [TASK-14-18](Task-14-18.md) | Wire `KUiLockItem` `BtnViewLockItem` Highlight Toggle & F4 Per-Item Lock/Unlock Cursor Mode (`C2S 0x26/0x28, 0x29, 0x2a`) (`Origin: R-19B`) | High | [ ] Planned | [TASK-05-22](../FEAT-05/Task-05-22.md), [TASK-14-17](Task-14-17.md) |

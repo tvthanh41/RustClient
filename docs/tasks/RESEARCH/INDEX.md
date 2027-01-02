@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `31` | Completed: `28` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `3`
+- **Aggregate Counts:** Total: `31` | Completed: `29` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `2`
 
 ## Research Queue & Status
 
@@ -34,7 +34,7 @@
 | [R-18A](R-18A.md) | `P2` | Startup/Video Screens, Auth Security (2FA/AntiPlug), Cipher Modes & Network Resilience | `U-GAP-8` | `FEAT-04`, `FEAT-15`, `FEAT-02` | `[x]` Completed | — |
 | [R-18B](R-18B.md) | `P2` | VFS Precedence, `UiConfig.ini` / `config.ini` Persistence, IME & Cross-Platform Packaging | — | `FEAT-01`, `FEAT-02`, `FEAT-03`, `FEAT-19` | `[x]` Completed | — |
 | [R-19](R-19.md) | `P1` | Economy, Item Lock, Storage Sort & Gather Drop-Weight Parity | `U-IB-1`, `U-1`, `U-2`, `U-3`, `U-22-109-2` | `FEAT-15`, `FEAT-14`, `FEAT-17`, `FEAT-05` | `[x]` Completed | — |
-| [R-19B](R-19B.md) | `P1` | Follow-Up: Yinpiao S2C Sync, Item Lock Cursor Mode, Storage Sort Scope & Gather `0x80` Routing | `U-IB-1`, `U-1`, `U-2`, `U-3`, `U-22-109-2` | `FEAT-17`, `FEAT-14`, `FEAT-15`, `FEAT-05` | `[ ]` Planned | - |
+| [R-19B](R-19B.md) | `P1` | Follow-Up: Yinpiao S2C Sync, Item Lock Cursor Mode, Storage Sort Scope & Gather `0x80` Routing | `U-IB-1`, `U-1`, `U-2`, `U-3`, `U-22-109-2` | `FEAT-17`, `FEAT-14`, `FEAT-15`, `FEAT-05` | `[x]` Completed | - |
 | [R-20](R-20.md) | `P1` | HUD 3v3 Countdown, `WeaponEffectActive` Wire State & `KUiWorldmap` Options Parity | `U-HUD-1`, `U-1`, `U-WMAP-1` | `FEAT-15`, `FEAT-05`, `FEAT-12`, `FEAT-07` | `[x]` Completed | — |
 | [R-20B](R-20B.md) | `P1` | Follow-Up: HUD 3v3 Countdown Producer (S2C `0xaa`), `WeaponEffectActive` Toggle Vtable & `KUiWorldmap` Options | `U-HUD-1`, `U-1`, `U-WMAP-1` | `FEAT-15`, `FEAT-05`, `FEAT-12`, `FEAT-07` | `[ ]` Planned | - |
 | [R-21](R-21.md) | `P2` | Active Missing PAK-Backed `KUi*` Screens (`StrengthRank`, `Jbz`, `FloatMsgWnd`, `InformationTimeCount`, `StateChess`) | `U-SCR-1`..`U-SCR-4` | `FEAT-15`, `FEAT-05`, `FEAT-18` | `[x]` Completed | — |

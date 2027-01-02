@@ -47,3 +47,35 @@ Note: the earlier reference to `network_dispatch.rs:650` was wrong; the actual h
 ## Addendum (2027-01-01)
 
 - None yet.
+
+## Addendum (2027-01-02 — R-19B Validation & Double-Negation Closure)
+
+- **Comparison binary:** `D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin` — `25,399,296` bytes — SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`.
+- **Confidence:** **observed** for all VAs, xref scans, and server callers; **derived** for the 2021 currency replacement note.
+- **Reproduce:**
+  - `objdump -d -M intel --start-address=0x4E17F7 --stop-address=0x4E1845 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+  - `objdump -d -M intel --start-address=0x4E2A90 --stop-address=0x4E2B65 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+  - `objdump -d -M intel --start-address=0x495660 --stop-address=0x4957A5 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+  - `objdump -d -M intel --start-address=0x702040 --stop-address=0x7020D8 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+  - `objdump -d -M intel --start-address=0x758520 --stop-address=0x758560 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+  - `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x4CB5EA --stop-address=0x4CB6DA D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin`
+  - `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x4E2A44 --stop-address=0x4E2C14 D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin`
+
+### 1. Refutation of the `0x4E2A90 -> 0x495660 -> 0x495AA0` S2C Hypothesis
+
+1. **`0x4E2A90` (`[ecx+0x8c]` in `0x4E1821`) is `S2C 0x23` (`SyncPlayer`), not a Yinpiao handler:** `0x4E17FA..0x4E1835` populates `KProtocolProcess` at `opcode * 4`: `[+0x80] = 0x4E28E0` (`S2C 0x20`), `[+0x84] = 0x4E2980` (`S2C 0x21` SyncEnd), `[+0x88] = 0x4E2830` (`S2C 0x22` SyncWorld), `[+0x8c] = 0x4E2A90` (`S2C 0x23` SyncPlayer). Disassembly of `0x4E2B85..0x4E3043` confirms `S2C 0x23` writes only NPC/player identity, route, appearance, and flags — never `+0x6684`/`+0x6688`.
+2. **`0x495660` is `KPlayerSet::Add(body_type)`, not a dispatcher to `0x495AA0`:** `0x4956F8` switches on body type `0..=3` (`0x9072a8..0x9075a8`) and calls `KNpcSet::Add` (`0x494F90`). `0x495AA0` is merely the adjacent function in `.text`.
+3. **`0x495AA0` is `KPlayerSet::TransferYinpiao(kind, src_player, dst_player, amount)` with 0 client callers:** Matches server `SO2GameSvrD 0x004CB5EA` instruction-for-instruction (subtracts `amount` from `src_player`, adds to `dst_player`, rolls back on failure). Confirmed unreachable in `z_unpacked.exe` by 3 independent methods:
+   - `.text` `E8` rel32 scan: `0x495AA0` = **0 hits**; `0x48AE80` (`KPlayer::AddYinPiao`) = **4 hits**, all inside `0x495AA0` (`0x495ACF`, `0x495AFB`, `0x495B48`, `0x495B63`).
+   - All-section (`19,681,280` B) absolute dword scan for `0x495AA0` and `0x48AE80`: **0 hits**.
+   - `.text` displacement scan across `0x6670..0x668F`: `0x6680` = **0 hits** (no struct-base indirection); `0x6684` (7 hits) and `0x6688` (7 hits) appear only in zero-resets (`0x488CAA/0x488CB7`, `0x4897D3/0x4897E0`), `0x48AE80`, and getter `0x48AF30`.
+4. **Client UI getters confirmed (`GetGameData 0x4B / 0x4C`):** `GetGameData` (`0x40EB70`, jump table `0x4146F4`, indexed by `id - 1`) maps `0x4B` (`0x41481C -> 0x411673`) to `KPlayer::GetYinPiao(0)` (`+0x6684`) and `0x4C` (`0x414820 -> 0x41168B`) to `KPlayer::GetYinPiao(1)` (`+0x6688`). Both are read by `KUiTrade` (`0x702054`/`0x7020A4`) and `KUiSilverPad` (`0x758553`/`0x75853A`). `S2C 0x34` (`0x4EAB50 -> 0x5087B0`) tags `0x1e` (`0x509151 -> 0x50AB70`) and `0x1f` (`0x509170`, attr `0x2d`) do not touch `+0x6684`/`+0x6688`.
+
+### 2. Server Double-Confirmation (`SO2GameSvrD_unpacked.bin`)
+
+- `KPlayer::AddYinPiao` (`0x004E2A44`, magic `0x6ABF52B1`) modifies server `KPlayer+0x871E8` (kind `0`, Little), `+0x871F0` (kind `1`, Big), `+0x871EC` (kind `2`), `+0x871F4` (kind `3`) and emits **no S2C packet**.
+- Exhaustive scan of all `33` callers of `KPlayer::GetYinPiao` (`0x004E2BBA`), all `9` callers of `KPlayerSet::TransferYinpiao` (`0x004CB5EA`), all `4` callers of `0x004E2A44`, and all `.text` displacements `0x871E8` (`18`), `0x871F0` (`16`), `0x871EC` (`12`), `0x871F4` (`14`) accounts for 100% of server usages: DB load/save (`0x5205C0`, `0x521BB0`, `0x5251A0`), Trade offer/commit validation (`0x542100`, `0x543260`), IBShop check/deduct (`0x4E4FC2`, `0x9797B0`, `0x979CC0`), and Lua `GetYinPiao`/`AddYinPiao`/`DecYinPiao` (`0xE5D750..0xE5EE30`). **Zero S2C packets** in `SO2GameSvrD_unpacked.bin` transmit self Yinpiao balances to the client.
+
+### 3. Status of `U-IB-1`
+
+- **U-IB-1 (NOT OBSERVED IN 2021 BINARY PAIR — NO IMPLEMENTATION TASK GENERATED):** Self Little/Big Yinpiao S2C sync does not exist statically in either `z_unpacked.exe` or `SO2GameSvrD_unpacked.bin` (derived hypothesis: deprecated in the 2021 build where Account Gold Coin `S2C 0x34 0x59..0x5c` and `JinJuan`/`YinJuan` tasks `3138`/`3139` carry live balances). Verification plan if ever revisited: trigger server Lua `AddYinPiao(0, 100)` on the live VM and capture S2C traffic to confirm zero packets are sent; until observed, `shop.rs:1093-1096` and `trade.rs:1144` must not invent a synthetic S2C opcode.
