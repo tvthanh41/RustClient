@@ -140,4 +140,15 @@ Correction to §3 #9 (`KUiStateChess`). **Confidence:** observed (`z_unpacked.ex
 - Disassembly of `KUiStateChess::Initialize` (`z_unpacked.exe 0x006a2fc0..0x006a3065`) appends `0x00890b78` (`山河社稷图.ini`, GBK); exact hash of `\ui\第三版\山河社稷图.ini` is **`0x6135_72f2`** (present in `ui.pak` 13,632 B and `update_c.pak` 13,673 B).
 - `KUiStateChess::LoadScheme` (`0x006a2d10..0x006a2e60`) initializes `ImgMain`, `ChessDaily` (`KWndChessBoard`), `BtnClose`, and `[Settings]` (`MsgPrize`, `Msg_%d`).
 - `KWndChessBoard::Init` (`0x00762fad..0x00763140`) delegates to `KWndImage::Init` (`0x00690ed0`) and composes child widgets (`ImgBoard`, `WndChessInfo`, `BgInfo`, `ImgPiece`, `BtnDice`, `MdlDice`, `TxtRound`, `TxtTipMsg`, `TxtTipPrize`, `TxtPrizeExp`, `TxtBagCout`, `TxtPrizeEx`, `TxtPrizeCountEx`).
-- **Used by:** [R-21](../tasks/RESEARCH/R-21.md)
+- **Used by:** [R-21](../tasks/RESEARCH/R-21.md), [R-21B](../tasks/RESEARCH/R-21B.md)
+
+## Addendum (2027-01-02 — R-21B)
+
+Corrections to §3 #9, #13, #14, #15, and #18 (`z_unpacked.exe` SHA-256 `83ba1862…`, `HEAD e42c8f5b`). **Confidence:** `observed`.
+
+- **§3 #9 (`KUiStateChess`):** Confirmed `\ui\第三版\山河社稷图.ini` (`0x6135_72F2`); opened by `Open("chess")` (`0x008FBBA0[0x3A]`, `0x0064BDD3`) and `KUiInteractiveBar` `BntStateChess` (`0x00674DE5`); protocol fully resolved (`C2S 0x26/0x54..0x5F,0x65`, `S2C 0x9F`, `S2C 0x32/0x49..0x4B`).
+- **§3 #13 (`KUiFloatMsgWnd`):** Path confirmed as `\ui\第三版\漂浮消息.ini` (`0xC754_FAE4`, `0x00651518`); triggered via `GDCNI 0x28` (`nParam == 3`, `S2C 0x42` IDs `1500..=1598`).
+- **§3 #14 (`KUiInformationTimeCount`):** Loads **only** `\ui\第三版\提示4.ini` (`0x9BFD_2164`, `0x00655D84`, `update_c.pak` / `shiina.pak`; absent from `ui.pak`), NOT `0x874E_3551`. Triggered exclusively by `KUiSys` 15 s logout countdown (`C2S 0x26/0x1B` start, `0x1C` cancel).
+- **§3 #15 (`KUiTimeGuage`):** Loads `\ui\第三版\时间进度提示.ini` (`0x874E_3551`, `0x00656150`, `vt 0x0088C9B4`, singleton `0x00BAC5B4`), **not** `\ui\第三版\提示.ini` (`0x6C93_2E86`).
+- **§3 #18 (`KUiStrengthRank`):** Loads `\ui\第三版\排名.ini` (`0xEEE4_EEC9`, `0x006F28A4`) and `\ui\排名ID.ini` (`0xC815_A842`, `0x006F1FCC`, `update_c.pak`); toggled directly by `KUiRoleStatus::BtnRank` (`0x0067FB9E`); wired via `C2S 0x47`, `S2C 0x61`, `S2C 0x32/0x24`.
+- **Used by:** [R-21B](../tasks/RESEARCH/R-21B.md), [TASK-05-24](../tasks/FEAT-05/Task-05-24.md), [TASK-18-13](../tasks/FEAT-18/Task-18-13.md), [TASK-15-55](../tasks/FEAT-15/Task-15-55.md), [TASK-15-56](../tasks/FEAT-15/Task-15-56.md), [TASK-15-57](../tasks/FEAT-15/Task-15-57.md), [TASK-15-58](../tasks/FEAT-15/Task-15-58.md)

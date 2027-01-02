@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 174 | 170 | 0 | 4 |
+| 178 | 170 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -180,3 +180,7 @@
 | [TASK-15-52](Task-15-52.md) | Wire `S2C 0x9A` `K3V3Hall` Countdown & Render `Btn3V3` `"%02d:%02d"` on `KUiNoticeFuncZone` (`Origin: R-20B`) | [ ] Planned | [TASK-05-23](../FEAT-05/Task-05-23.md), [TASK-15-51](Task-15-51.md) |
 | [TASK-15-53](Task-15-53.md) | Wire `WeaponEffectActive` (`C2S 0x26/0x34`) & `S2C 0x85` Live `packed_23` Sync (`Origin: R-20B`) | [ ] Planned | [TASK-05-23](../FEAT-05/Task-05-23.md), [TASK-15-52](Task-15-52.md) |
 | [TASK-15-54](Task-15-54.md) | Wire `KUiWorldmap` `BtnOption1..3` Pathfinding Checkboxes & `WorldPathOptions` Sync (`Origin: R-20B`) | [ ] Planned | [TASK-12-08](../FEAT-12/Task-12-08.md) |
+| [TASK-15-55](Task-15-55.md) | Implement PAK-Backed `KUiStrengthRank` (`0xEEE4EEC9`/`0xC815A842`), Wire `C2S 0x47`/`S2C 0x61`/`S2C 0x32/0x24` & Re-Route `BtnRank` (`Origin: R-21B`) | [ ] Planned | [TASK-05-24](../FEAT-05/Task-05-24.md), [TASK-18-13](../FEAT-18/Task-18-13.md), [TASK-15-53](Task-15-53.md) |
+| [TASK-15-56](Task-15-56.md) | Implement PAK-Backed `KUiJbz` (`0xA6B25939`, Tụ Bảo Trai) & Wire `C2S 0x26/0x62,0x63,0x33` / `S2C 0xA1` / `S2C 0x32/0x4D` (`Origin: R-21B`) | [ ] Planned | [TASK-05-24](../FEAT-05/Task-05-24.md), [TASK-18-13](../FEAT-18/Task-18-13.md), [TASK-15-55](Task-15-55.md) |
+| [TASK-15-57](Task-15-57.md) | Implement PAK-Backed `KUiFloatMsgWnd` (`0xC754FAE4`, `S2C 0x42` IDs `1500..=1598`) & `KUiInformationTimeCount` (`0x9BFD2164`, 15 s Logout Countdown) (`Origin: R-21B`) | [ ] Planned | [TASK-05-24](../FEAT-05/Task-05-24.md), [TASK-15-56](Task-15-56.md) |
+| [TASK-15-58](Task-15-58.md) | Implement PAK-Backed `KUiStateChess` (`0x613572F2`) & `KWndChessBoard`/`KWndChessInfo` Protocol (`C2S 0x26/0x54..0x5F,0x65`, `S2C 0x9F`, `S2C 0x32/0x49..0x4B`) (`Origin: R-21B`) | [ ] Planned | [TASK-05-24](../FEAT-05/Task-05-24.md), [TASK-18-13](../FEAT-18/Task-18-13.md), [TASK-15-57](Task-15-57.md) |
