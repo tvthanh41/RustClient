@@ -6,7 +6,7 @@
 - **Reproduce:**
   - `cargo test -p jx2-screens --test hud_resolution_anchoring_tests --test hud_zorder_layering_tests --test role_status_parity_tests --test chat_legacy_layout_tests --test system_huds_parity_tests -- --nocapture`
   - Python PAK audit across all 27 legacy hashes in this group against `D:\Games\Volam\Client-2021-Offline-Original\EopiVip.ini`
-- **Used by:** `TASK-15-50-01`, `TASK-15-50-02`
+- **Used by:** `TASK-15-50-01`, `TASK-15-50-02`, `TASK-15-50-05`, `TASK-05-23`, `TASK-15-52`
 
 ## 1. Element Inventory
 
@@ -76,3 +76,7 @@ Independent code/binary review refines `UI-HUD-16` and `UI-HUD-21`:
 
 - **`UI-HUD-16` (`TASK-15-50-05` refined):** Actual symbols are `ScreenHost::sync_sys_msg_centre` (`crates/jx2-screens/src/host/world_panel_sync.rs:369`) and `ScreenHost::input_pre_shell` (`crates/jx2-screens/src/host/input_pre_shell.rs:4`). Banked `LevelUp` (`role_status_hud::compute_banked_exp_progress`), click-confirm open-not-toggle arms, and `SysMsgCentreState::expire` (`crates/jx2-screens/src/host/world_huds.rs:103-110`) dedup for `Other`/`LevelUp` are actionable now. `FriendRequest` incoming queue does not exist on `FriendListStore` (`S2C 0x3e`) and remains deferred.
 - **`UI-HUD-21` (`TASK-15-50-06` moved to `R-20`):** `U-HUD-1` (`OperationRequest(0xc6)` & backing S2C producer) remains unresolved (`S2C 0xaa` undecoded). In addition, `KUiNoticeFuncZone::PaintWindow` (`z_unpacked.exe 0x0066b770..0x0066b855`) renders `"%02d:%02d"` (`0x0088df34`) in yellow (`0xffffff00`, border `0xffff8001`) via `OutputText` at `(btn_x - 41, btn_y + 5)`, not by mutating `Btn3V3`'s `$Label`.
+
+## Addendum (2027-01-02 — R-20B)
+
+- **`UI-HUD-21` (`U-HUD-1` RESOLVED -> `TASK-05-23`, `TASK-15-52`):** `S2C 0xAA` (`0x4EE520`) is refuted as the 3v3 producer (it routes `CoreDataChanged(0xC6)` to `c沧海遗珠.ini` at `0x635C07`). The authoritative producer is **`S2C 0x9A`** (`0x4EDFD0`, `module_id == 0`) -> `K3V3Hall_Client::Require` (`0x547F80`, ops `1, 0x64, 0x66, 0x69`) -> `CoreDataChanged(0xAF/0xB0)` -> `KUiNoticeFuncZone` (`0x66B5E0`/`0x66B650`/`0x66B920`), rendering yellow `"%02d:%02d"` at `(btn_x - 41, btn_y + 5)` for `1..=5400` frames (`18` TPS). See [`world-hud-3v3-weapon-effect-worldmap-re.md`](world-hud-3v3-weapon-effect-worldmap-re.md) Addendum (2027-01-02).

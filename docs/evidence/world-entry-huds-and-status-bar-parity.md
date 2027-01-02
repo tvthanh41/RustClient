@@ -6,7 +6,7 @@
 - **Date:** 2026-12-16
 - **Confidence:** **observed** for all VAs, RTTI, PAK hashes, INI sections, SPR headers, and Rust source anchors; **derived** for Rust-to-legacy gap mapping
 - **Reproduce:** `objdump -d -M intel --start-address=0x623338 --stop-address=0x623392 z_unpacked.exe` (world-entry HUD census), `0x673b60..0x675be0` (`KUiInteractiveBar`), `0x67da70..0x680100` (`KUiRoleStatus`), `0x636980..0x638120` (`KUiSysMsgCentre`), `0x40eb70` / `0x40ae60` / `0x414990` (`KCoreShell` VT `0x00860d84`), `0x5a6b90..0x5a6df0` (`KEnergy` / `KAntiEnthrallment`); Kingsoft `g_FileName2Id` (`crates/jx2-vfs/src/hash.rs`) over `data/*.pak`
-- **Used by:** `TASK-21-19-01`, `TASK-21-19-02`, `TASK-15-27`, `TASK-15-28-01`, `TASK-15-28-02`, `TASK-15-29-01`, `TASK-15-29-02`, `TASK-15-30-01`, `TASK-15-30-02`, `TASK-15-30-03`
+- **Used by:** `TASK-21-19-01`, `TASK-21-19-02`, `TASK-15-27`, `TASK-15-28-01`, `TASK-15-28-02`, `TASK-15-29-01`, `TASK-15-29-02`, `TASK-15-30-01`, `TASK-15-30-02`, `TASK-15-30-03`, `TASK-05-23`, `TASK-15-52`
 
 ---
 
@@ -230,3 +230,7 @@ Use `build_draw_list_at` on the mounted news screen's tree to verify the root's 
 
 - **Fix:** Exposed `WorldMapRuntime::has_failed_vfs_load(map_id)` (`crates/jx2-screens/src/world_map_runtime.rs`) and updated `ScreenHost::tick_with` (`crates/jx2-screens/src/host.rs`) so map-transition `KUiLoading` (`LEGACY_LOADING_HASH`) is neither opened when `vfs_ref.is_none()` / `has_failed_vfs_load(subworld_id)` nor left stuck open after a fresh `VfsFailure` or `subworld_id == 0`.
 - **Verification:** All 7 previously failing HUD tests (`chat_legacy_layout_tests`, `hud_resolution_anchoring_tests`, `hud_zorder_layering_tests`, `social_legacy_interactions_tests`) plus `role_preview_tests`, `login_flow_tests` (extended with cached `VfsFailure(200)`, fresh `VfsFailure(9999)`, and post-failure `BtnRoleInfo` click assertions), `map_change_f3_and_visual_tests`, `world_entry_tests`, and `jx2-screens --lib` pass (200/200 green). `TASK-15-30-02` is unblocked.
+
+## Addendum (2027-01-02 — R-20B: `KUiNoticeFuncZone` §3.5 `Btn3V3` Countdown Producer)
+
+- **Clarification to §3.5 (`KUiNoticeFuncZone` `0xd0b47632`):** `OperationRequest(0xC6)` (`0x41C807 -> 0x548110`) is a client-local getter on `TSingleton<K3V3Hall_Client>` (`0x547E40`), not a wire send. Its network producer is **`S2C 0x9A`** (`0x4EDFD0`, `module_id == 0`) -> `K3V3Hall_Client::Require` (`0x547F80`: `op=0x64` active state, `op=0x66` remaining frames, `op=0x69` `CoreDataChanged(0xAF)` refresh, `op=1` `CoreDataChanged(0xB0)` clear), ticked `-1/tick` at 18 TPS by `0x547ED0` and drawn at `(btn_x - 41, btn_y + 5)` in yellow (`0xFFFFFF00`, border `0xFFFF8001`, font `16`) for `1..=5400` frames (`"mm:ss"`). See [`world-hud-3v3-weapon-effect-worldmap-re.md`](world-hud-3v3-weapon-effect-worldmap-re.md) Addendum (2027-01-02) (`TASK-05-23`, `TASK-15-52`).

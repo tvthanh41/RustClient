@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 171 | 170 | 0 | 1 |
+| 174 | 170 | 0 | 4 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -177,3 +177,6 @@
 | [TASK-15-50-07](Task-15-50-07.md) | Add `KUiInformation2` (`0x9e4a_9744`) & `KUiMsgSel` (`0xd7a9_5ff2`) to `can_open_ib_shop` Mutual-Exclusion Guard | [x] Completed | — |
 | [TASK-15-50-14](Task-15-50-14.md) | Match Legacy Item Tooltip Expiry Formatting (`0x004b72f2..0x004b73b7`, `0x9130a8`) | [x] Completed | — |
 | [TASK-15-51](Task-15-51.md) | Wire `KUiNewGather` `C2S 0x26/0x24` Query & `S2C 0x77` Per-Map Gather Filter / Ingredient Share Display (`Origin: R-19B`) | [ ] Planned | [TASK-05-22](../FEAT-05/Task-05-22.md) |
+| [TASK-15-52](Task-15-52.md) | Wire `S2C 0x9A` `K3V3Hall` Countdown & Render `Btn3V3` `"%02d:%02d"` on `KUiNoticeFuncZone` (`Origin: R-20B`) | [ ] Planned | [TASK-05-23](../FEAT-05/Task-05-23.md), [TASK-15-51](Task-15-51.md) |
+| [TASK-15-53](Task-15-53.md) | Wire `WeaponEffectActive` (`C2S 0x26/0x34`) & `S2C 0x85` Live `packed_23` Sync (`Origin: R-20B`) | [ ] Planned | [TASK-05-23](../FEAT-05/Task-05-23.md), [TASK-15-52](Task-15-52.md) |
+| [TASK-15-54](Task-15-54.md) | Wire `KUiWorldmap` `BtnOption1..3` Pathfinding Checkboxes & `WorldPathOptions` Sync (`Origin: R-20B`) | [ ] Planned | [TASK-12-08](../FEAT-12/Task-12-08.md) |

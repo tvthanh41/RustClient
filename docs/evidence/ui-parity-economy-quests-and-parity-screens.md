@@ -6,7 +6,7 @@
 - **Reproduce:**
   - `cargo test -p jx2-screens --test economy_legacy_skin_tests -- --nocapture` (`1 passed, 0 failed`)
   - Python PAK + RTTI audit against `z_unpacked.exe` (`249` `KUi*` classes = `217` covered in Rust + `9` internal non-screen sub-widgets + `24` truly `MISSING` player-facing screens; `255` Rust hash constants checked against `14` PAKs)
-- **Used by:** `TASK-15-50-02`, `TASK-15-50-04`
+- **Used by:** `TASK-15-50-02`, `TASK-15-50-04`, `TASK-15-50-07`, `TASK-05-23`, `TASK-12-08`, `TASK-15-53`, `TASK-15-54`
 
 ## 1. Economy, Quests, Dialogs & Parity Screens Inventory (`35` rows: `26 MATCH`, `9 MISMATCH`)
 
@@ -158,3 +158,8 @@ Independent code/binary review refines economy, parity, and missing-screen alloc
   - `UI-MIS-21` (`TASK-15-50-15`): `BtnRank` currently opens `LEGACY_XVX_RANK_HASH` (`0x23ea_02ba`), locked by `crates/jx2-screens/tests/role_status_parity_tests.rs:819-827`; 0 INI widget / rank opcode specs exist.
   - `UI-MIS-10` (`TASK-15-50-16`): `Lua Open("JbzBox")` (`0x3f`, `0x0064be9a -> 0x00649890 -> 0x006a0fb0`) constructs `KUiJbz` (`vt 0x00890a90`), currently misrouted to `OpenTarget::Storage` at `crates/jx2-screens/src/script_bridge.rs:339` and locked at `crates/jx2-screens/tests/parity_hooks_tests.rs:622`; 0 draw opcodes / INI widget inventory exist.
   - `UI-MIS-04` / `UI-MIS-09` (`TASK-15-50-17`): 0 INI / widget / caller / opcode evidence exists (`update_c.pak` shadows `0x9bfd_2164`).
+
+## Addendum (2027-01-02 — R-20B)
+
+- **`UI-PAR-01` (`U-1` RESOLVED -> `TASK-05-23`, `TASK-15-53`):** `WeaponEffectActive` (`0x644280`) calls `KCoreShell::vtbl+0x50` (`0x41E560`) ops `0x39`/`0x3A`/`0x37`, sending **`C2S 0x26` sub `0x34` param `0/1`** (`0x50BD80`). Live server ack is **`S2C 0x85`** (`0x4ED310`, `Fixed(7)`, `[0x85, dwID:u32, packed_23:i16]`) updating `[KNpc+0x3930]` (`entity.equipment.packed_23`), which `crates/jx2-world/src/render_bridge/cosmetics.rs:297-306` already consumes.
+- **`UI-PAR-05` (`U-WMAP-1` RESOLVED -> `TASK-12-08`, `TASK-15-54`):** Extracted `ui.pak` `0xBEADE0C7` (`SHA-256 cb45bd13…`) confirms `[BtnOption1..3]` are three independent `CheckBox=1` pathfinding options (`"Dùng xa phu, môn phái hộ tống nhân"`, `"Dùng Hồi phù"`, `"Dùng Thần hành bảo điển, mật tịch"`) read at `KUiWorldmap::FindPath` (`0x70DFA0`) into the 4-bit mask passed to `0x5FC280` (`allow_paid`, `allow_scrolls`, `allow_rapid`), not a locus-filter dropdown. See [`world-hud-3v3-weapon-effect-worldmap-re.md`](world-hud-3v3-weapon-effect-worldmap-re.md) Addendum (2027-01-02).

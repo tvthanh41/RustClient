@@ -56,5 +56,6 @@
 - [x] [`Task-05-21-01.md`](./Task-05-21-01.md) — Add C2S `0x26` 111-subcommand registry (`C2sNotifySubOpcode`) & named builders (`Complexity: Medium`; Depends on: `TASK-05-14-03`, `TASK-05-20-01`; `Origin: R-06B`).
 - [x] [`Task-05-21-02.md`](./Task-05-21-02.md) — Migrate 11 inline `C2S 0x26` callers in `jx2-app` & `jx2-screens` to named `C2sNotify` builders (`Complexity: Medium`; Depends on: `TASK-05-21-01`; `Origin: R-06B`).
 - [ ] [`Task-05-22.md`](./Task-05-22.md) — Type `S2C 0x77` (`S2cGatherItemListSync`) & add `C2S 0x26` builders (`0x24` gather query, `0x28`/`0x29`/`0x2a` per-item lock/unlock) (`Complexity: Medium`; Depends on: None; `Origin: R-19B`).
+- [ ] [`Task-05-23.md`](./Task-05-23.md) — Type `S2C 0x85` (`S2cWeaponEffectSync`), `S2C 0x9A` (`S2cSubModuleSync`) & add `C2S 0x26/0x34` (`WeaponEffectActive`) (`Complexity: Medium`; Depends on: `TASK-05-22`; `Origin: R-20B`).
 
 
